@@ -273,6 +273,38 @@ it.layer(layerTest)("CodexDriver", (it) => {
   );
 
   it.effect.skipIf(windowsHost)(
+    "does not offer an in-place updater for Codex bundled with ChatGPT.app",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-chatgpt-codex-" });
+        const binaryPath = NodePath.join(
+          root,
+          "ChatGPT.app",
+          "Contents",
+          "Resources",
+          "codex-cli",
+          "bin",
+          "codex",
+        );
+        yield* fs.makeDirectory(NodePath.dirname(binaryPath), { recursive: true });
+        yield* fs.writeFileString(binaryPath, "#!/bin/sh\n");
+        yield* fs.chmod(binaryPath, 0o755);
+        const instance = yield* CodexDriver.create({
+          instanceId: ProviderInstanceId.make("codex-chatgpt-bundled"),
+          displayName: "Codex embedded",
+          enabled: false,
+          environment: [],
+          config: { ...CodexDriver.defaultConfig(), binaryPath },
+        });
+        expect((yield* instance.snapshot.resolveMaintenance()).update).toBeNull();
+      }).pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn),
+        Effect.scoped,
+      ),
+  );
+
+  it.effect.skipIf(windowsHost)(
     "runs the standalone updater against the shared home, not the shadow home",
     () =>
       Effect.gen(function* () {

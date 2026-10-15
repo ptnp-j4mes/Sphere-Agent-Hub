@@ -58,6 +58,7 @@ import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/
 import {
   enrichProviderSnapshotWithVersionAdvisory,
   makeCachedProviderMaintenanceResolution,
+  makeManualOnlyProviderMaintenanceCapabilities,
   makePackageManagedProviderMaintenanceResolver,
   normalizeCommandPath,
   resolveProviderMaintenanceCapabilitiesEffect,
@@ -94,7 +95,7 @@ function isCodexStandaloneCommandPath(commandPath: string): boolean {
  * runs against `sharedHomePath` rather than the instance's effective home.
  */
 function makeCodexMaintenanceResolver(sharedHomePath: string) {
-  return makePackageManagedProviderMaintenanceResolver({
+  const resolver = makePackageManagedProviderMaintenanceResolver({
     provider: DRIVER_KIND,
     npmPackageName: "@openai/codex",
     nativeUpdate: {
@@ -103,6 +104,27 @@ function makeCodexMaintenanceResolver(sharedHomePath: string) {
       env: { CODEX_HOME: sharedHomePath },
     },
   });
+  return {
+    resolve: (context: Parameters<typeof resolver.resolve>[0]) => {
+      // The Codex binary inside ChatGPT.app is owned by the app bundle.
+      // Never run its self-updater against an installed signed app.
+      const isBundled =
+        context !== null &&
+        [context.resolvedCommandPath, context.realCommandPath].some((candidate) =>
+          /\/chatgpt\.app\/contents\/resources\/codex-cli\/bin\/|\/chatgpt\.app\/contents\/resources\/codexcli\.app\//i.test(
+            normalizeCommandPath(candidate),
+          ),
+        );
+      return isBundled
+        ? Effect.succeed(
+            makeManualOnlyProviderMaintenanceCapabilities({
+              provider: DRIVER_KIND,
+              packageName: "@openai/codex",
+            }),
+          )
+        : resolver.resolve(context);
+    },
+  };
 }
 
 /**
