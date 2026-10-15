@@ -866,11 +866,11 @@ function ManagedCodexSetup({
               >
                 Use a different account
               </Button>
-            ) : !authActive && !authenticated && allowExistingCli ? (
+            ) : !authenticated && allowExistingCli ? (
               <Button
                 size="sm"
                 variant="ghost-muted"
-                disabled={readOnly || busy}
+                disabled={readOnly}
                 onClick={() => onModeChange("existing")}
               >
                 Use existing CLI

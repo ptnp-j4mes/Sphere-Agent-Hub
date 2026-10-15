@@ -78,7 +78,7 @@ import { getProviderSummary } from "../settings/providerStatus";
 import { providerClients } from "../settings/providerDriverMeta";
 import { ChatGptWelcomeCoordinator } from "../settings/ChatGptWelcomeCoordinator";
 import { AddManagedCodexAccountDialog, CodexSetupSection } from "../settings/CodexSetupSection";
-import { readCodexSetupMode } from "../settings/CodexSetupSection.logic";
+import { preferredCodexOnboardingMode } from "../settings/CodexSetupSection.logic";
 import { buildProviderInstanceUpdatePatch } from "../settings/SettingsPanels.logic";
 import { TerminalViewport } from "../ThreadTerminalDrawer";
 import { CloudEnvironmentConnectRows } from "../cloud/CloudEnvironmentConnectList";
@@ -904,13 +904,8 @@ function OnboardingCodexSetup({
     driver: ProviderDriverKind.make("codex"),
     config: createdAccount ? { enabled: true, setupMode: "managed" } : {},
   };
-  const mode = readCodexSetupMode(instance.config);
-  const existingChosen =
-    mode === "existing" &&
-    instance.config !== null &&
-    typeof instance.config === "object" &&
-    "setupMode" in instance.config &&
-    instance.config.setupMode === "existing";
+  const mode = createdAccount ? "managed" : preferredCodexOnboardingMode(instance.config, provider);
+  const existingChosen = mode === "existing";
   const changeMode = (setupMode: "managed" | "existing") => {
     void update({
       environmentId,
