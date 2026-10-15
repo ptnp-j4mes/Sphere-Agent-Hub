@@ -94,6 +94,12 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { resolveAttachmentPath, resolveAttachmentPathById } from "../../attachmentStore.ts";
 import { getCodexServiceTierOptionValue } from "../../codexModelOptions.ts";
+import {
+  nativeTeamThreadConfig,
+  nativeTeamInstructions,
+  resolveNativeTeam,
+  type NativeTeamSettings,
+} from "../../provider/CodexNativeTeam.ts";
 import { ServerConfig } from "../../config.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import {
@@ -718,6 +724,7 @@ function codexRuntimeModeTurnDefaults(runtimeMode: RuntimeMode): {
 }
 
 export function buildCodexTurnStartParams(input: {
+  readonly nativeTeam?: NativeTeamSettings;
   readonly nativeThreadId: string;
   readonly codexInput: ReadonlyArray<CodexSchema.V2TurnStartParams__UserInput>;
   readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
@@ -751,9 +758,14 @@ export function buildCodexTurnStartParams(input: {
         ? undefined
         : getCodexServiceTierOptionValue(input.modelSelection);
     const developerInstructions =
-      input.hasT3Mcp !== true
-        ? undefined
-        : buildCodexDeveloperInstructions(input.runtimePolicy.interactionMode);
+      [
+        input.hasT3Mcp === true
+          ? buildCodexDeveloperInstructions(input.runtimePolicy.interactionMode)
+          : undefined,
+        nativeTeamInstructions(input.nativeTeam, input.runtimePolicy.interactionMode),
+      ]
+        .filter((part): part is string => part !== undefined)
+        .join("\n\n") || undefined;
     // An app's context is text an MCP server wrote, so it goes in as untrusted
     // context: Codex renders it as quoted user-side input, never as developer
     // instructions. Codex resends it only when it changes.
@@ -1329,6 +1341,7 @@ export const CODEX_THREAD_CONFIG = {
 const CODEX_T3_MCP_TOOL_TIMEOUT_SEC = 65 * 60;
 
 export function codexThreadRuntimeParams(input: {
+  readonly nativeTeam?: NativeTeamSettings;
   readonly mcpSession: McpProviderSession.McpProviderSessionConfig | undefined;
   readonly modelSelection?: { readonly model: string };
   readonly runtimePolicy?: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
@@ -1343,6 +1356,7 @@ export function codexThreadRuntimeParams(input: {
     ...(input.modelSelection === undefined ? {} : { model: input.modelSelection.model }),
     config: {
       ...CODEX_THREAD_CONFIG,
+      ...nativeTeamThreadConfig(input.nativeTeam),
       ...(mcpSession === undefined
         ? {}
         : {
@@ -1729,6 +1743,22 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
     openSession: (input) =>
       Effect.gen(function* () {
         const scope = yield* Scope.Scope;
+        const nativeTeam = adapterOptions.settings;
+        yield* Effect.try({
+          try: () =>
+            resolveNativeTeam({
+              ...nativeTeam,
+              ...(adapterOptions.resolveRuntime === undefined
+                ? {}
+                : { setupMode: "managed" as const }),
+            }),
+          catch: (cause) =>
+            new ProviderAdapter.ProviderAdapterOpenSessionError({
+              driver: CODEX_PROVIDER,
+              providerSessionId: input.providerSessionId,
+              cause,
+            }),
+        });
         const resolvedRuntime =
           adapterOptions.resolveRuntime === undefined
             ? undefined
@@ -6279,6 +6309,43 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           );
         });
 
+        // Metadata-only readiness; no paid inference and no silent worker-model fallback.
+        let nativeTeamCatalogValidated = false;
+        const ensureNativeTeamReady = Effect.gen(function* () {
+          if (nativeTeam.nativeTeamEnabled !== true || nativeTeamCatalogValidated) return;
+          const models: CodexSchema.V2ModelListResponse__Model[] = [];
+          const cursors = new Set<string>();
+          let cursor: string | undefined;
+          do {
+            const page: CodexSchema.V2ModelListResponse = yield* client.request(
+              "model/list",
+              cursor ? { cursor } : {},
+            );
+            models.push(...page.data);
+            const next = page.nextCursor ?? undefined;
+            if (next !== undefined && (cursors.has(next) || cursors.size >= 100)) {
+              return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+                driver: CODEX_PROVIDER,
+                detail:
+                  "Codex model catalog pagination did not finish; native team launch stopped.",
+                cause: "Repeated cursor or page limit reached",
+              });
+            }
+            if (next !== undefined) cursors.add(next);
+            cursor = next;
+          } while (cursor !== undefined);
+          yield* Effect.try({
+            try: () => nativeTeamThreadConfig(nativeTeam, models),
+            catch: (cause) =>
+              new ProviderAdapter.ProviderAdapterProtocolError({
+                driver: CODEX_PROVIDER,
+                detail: "Native team worker readiness check failed.",
+                cause,
+              }),
+          });
+          nativeTeamCatalogValidated = true;
+        });
+
         /** Starts a native turn with this run's full turn configuration. */
         const startNativeTurn = (
           turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
@@ -6286,8 +6353,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         ) =>
           Effect.gen(function* () {
             const threadId = yield* getNativeThreadId(turnInput.providerThread);
+            yield* ensureNativeTeamReady;
             const mcpSession = yield* mcpSessions.read(turnInput.threadId);
             const turnStartParams = yield* buildCodexTurnStartParams({
+              nativeTeam,
               nativeThreadId: threadId,
               codexInput,
               runtimePolicy: turnInput.runtimePolicy,
@@ -6570,6 +6639,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 client.request(
                   "thread/start",
                   codexThreadRuntimeParams({
+                    nativeTeam,
                     mcpSession,
                     modelSelection: threadInput.modelSelection,
                     runtimePolicy: threadInput.runtimePolicy,
@@ -6603,6 +6673,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 threadId: nativeThreadId,
                 excludeTurns: true,
                 ...codexThreadRuntimeParams({
+                  nativeTeam,
                   mcpSession: yield* readMcpSession(
                     threadInput.threadId ?? threadInput.providerThread.appThreadId,
                   ),
@@ -7334,6 +7405,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   threadId,
                   excludeTurns: true,
                   ...codexThreadRuntimeParams({
+                    nativeTeam,
                     mcpSession: yield* readMcpSession(threadInput.providerThread.appThreadId),
                     modelSelection: input.modelSelection,
                     runtimePolicy: input.runtimePolicy,
@@ -7383,6 +7455,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                       ? {}
                       : { lastTurnId: boundary.lastTurnId }),
                     ...codexThreadRuntimeParams({
+                      nativeTeam,
                       mcpSession: yield* mcpSessions.read(threadInput.targetThreadId),
                       ...(threadInput.modelSelection === undefined
                         ? {}

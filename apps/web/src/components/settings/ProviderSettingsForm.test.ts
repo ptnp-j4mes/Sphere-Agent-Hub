@@ -17,7 +17,25 @@ describe("ProviderSettingsForm helpers", () => {
       "homePath",
       "shadowHomePath",
       "launchArgs",
+      "nativeTeamEnabled",
+      "nativeTeamAutoDelegate",
+      "nativeTeamWorkerModel",
+      "nativeTeamWorkerEffort",
     ]);
+  });
+
+  it("shows opt-in team controls with an explicit worker effort selector", () => {
+    const codex = providerClients.get(ProviderDriverKind.make("codex"));
+    const fields = deriveProviderSettingsFields(codex!);
+    expect(fields.find((f) => f.key === "nativeTeamEnabled")?.control).toBe("switch");
+    expect(fields.find((f) => f.key === "nativeTeamAutoDelegate")?.control).toBe("switch");
+    expect(fields.find((f) => f.key === "nativeTeamAutoDelegate")?.description).toContain(
+      "does not guarantee",
+    );
+    expect(fields.find((f) => f.key === "nativeTeamWorkerEffort")?.control).toBe("select");
+    expect(fields.find((f) => f.key === "nativeTeamWorkerModel")?.description).toContain(
+      "model ID",
+    );
   });
 
   it("sources labels and descriptions from schema annotations", () => {

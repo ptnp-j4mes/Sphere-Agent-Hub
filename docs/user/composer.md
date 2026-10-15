@@ -232,6 +232,9 @@ Provider commands must start the message to run. T3 Code commands such as
 Send `/compact` in an existing conversation to reduce context usage when the
 provider supports it. Web and desktop also offer compaction from the context meter.
 
+For a coordinator model that delegates bounded work to another Codex model, see
+[Native Codex agent teams](native-agent-teams.md). This is an opt-in experimental mode.
+
 ## Goals
 
 With Codex and Claude, send `/goal` followed by what "done" means, for example

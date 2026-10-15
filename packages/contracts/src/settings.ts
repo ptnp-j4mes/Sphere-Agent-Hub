@@ -655,13 +655,67 @@ export const CodexSettings = makeProviderSettingsSchema(
         description: "Additional CLI arguments passed to codex app-server on session start.",
       }),
     ),
+    nativeTeamEnabled: Schema.optionalKey(Schema.Boolean).pipe(
+      Schema.annotateKey({
+        title: "Native agent team (experimental)",
+        description:
+          "Keep the chat model as coordinator and delegate to native Codex subagents. Existing CLI instances only; restart the agent and start a new thread after changes. Approval and one-writer rules are guidance, not an additional sandbox.",
+        providerSettingsForm: { control: "switch" },
+      }),
+    ),
+    nativeTeamAutoDelegate: Schema.optionalKey(Schema.Boolean).pipe(
+      Schema.annotateKey({
+        title: "Auto Delegation Mode (experimental)",
+        description:
+          "Guide Sol to delegate nontrivial repository exploration and bounded work to Luna first. This does not guarantee a spawn or enforce read-only child access; verify native subagent activity.",
+        providerSettingsForm: { control: "switch" },
+      }),
+    ),
+    nativeTeamWorkerModel: Schema.optionalKey(TrimmedString.check(Schema.isMaxLength(200))).pipe(
+      Schema.annotateKey({
+        title: "Team worker model ID",
+        description:
+          "Exact model ID from this instance's model catalog. Required when team mode is enabled; no silent fallback. Select the coordinator model in the chat composer.",
+        providerSettingsForm: {
+          placeholder: "Copy a worker model ID from Models",
+          clearWhenEmpty: "omit",
+        },
+      }),
+    ),
+    nativeTeamWorkerEffort: Schema.optionalKey(
+      Schema.Literals(["low", "medium", "high", "xhigh"]),
+    ).pipe(
+      Schema.annotateKey({
+        title: "Team worker reasoning",
+        description:
+          "Default reasoning for native subagents. Must be supported by the worker model. Explicit native spawn settings can override defaults.",
+        providerSettingsForm: {
+          control: "select",
+          options: [
+            { value: "medium", label: "Medium (default)" },
+            { value: "low", label: "Low" },
+            { value: "high", label: "High" },
+            { value: "xhigh", label: "Extra high" },
+          ],
+        },
+      }),
+    ),
     customModels: Schema.Array(CustomModelSetting).pipe(
       Schema.withDecodingDefault(Effect.succeed([])),
       Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
     ),
   },
   {
-    order: ["binaryPath", "homePath", "shadowHomePath", "launchArgs"],
+    order: [
+      "binaryPath",
+      "homePath",
+      "shadowHomePath",
+      "launchArgs",
+      "nativeTeamEnabled",
+      "nativeTeamAutoDelegate",
+      "nativeTeamWorkerModel",
+      "nativeTeamWorkerEffort",
+    ],
   },
 );
 export type CodexSettings = typeof CodexSettings.Type;
