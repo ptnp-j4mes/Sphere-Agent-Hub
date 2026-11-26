@@ -1,0 +1,38 @@
+{
+  "name": "T3 Commander Engine",
+  "version": "0.1.0",
+  "upstream": "https://github.com/wonderwhy-er/DesktopCommanderMCP",
+  "commit": "60ecf19f7849cb08da4fe908fcc9682148bb5bfc",
+  "license": "MIT",
+  "compiler": "6.0.3",
+  "dependencies": {
+    "fastest-levenshtein": "1.0.16"
+  },
+  "sources": [
+    {
+      "source": "src/utils/files/text.ts",
+      "output": "text.mjs",
+      "sha256": "1191d5b5ed9aa69add434f171bbb68274d1e3eb9e1bde0dd7aa4a40af1bbd48e"
+    },
+    {
+      "source": "src/utils/lineEndingHandler.ts",
+      "output": "line-ending.mjs",
+      "sha256": "181f79d6ee9cdcc76f35ee9128f3a91a1dda268ba5ad67e19f2db4cfbed5f1a0"
+    },
+    {
+      "source": "src/tools/fuzzySearchCore.ts",
+      "output": "fuzzy.mjs",
+      "sha256": "db9d8b9d088de324d831a27f9937099d43cceb85ddbd2eea8b0491ee99d173de"
+    },
+    {
+      "source": "src/utils/rename.ts",
+      "output": "rename.mjs",
+      "sha256": "f990200dae2359fa12ef88f3a032870845834942501bf710f7384fcecdbf2c45"
+    },
+    {
+      "source": "src/utils/atomic-write.ts",
+      "output": "atomic-write.mjs",
+      "sha256": "8e4f07bed1a4aea3830803ec1b134a6fe57ca091eb061008558c537d8ed23daa"
+    }
+  ]
+}

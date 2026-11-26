@@ -1,0 +1,45 @@
+# Merge into your Dev Nginx http configuration. Replace example hostname,
+# certificate paths and local port. Do NOT expose port 44080 directly.
+# Put the map in http context, not in server context.
+map $http_upgrade $t3_relay_connection {
+    default upgrade;
+    '' close;
+}
+server {
+    listen 443 ssl;
+    server_name mcp-dev.example.com;
+    ssl_certificate /etc/letsencrypt/live/mcp-dev.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/mcp-dev.example.com/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    server_tokens off;
+    # OAuth requests contain credentials; never record URL queries or bodies.
+    access_log off;
+    error_log /var/log/nginx/t3-relay-error.log crit;
+    client_max_body_size 2m;
+    client_body_timeout 15s;
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    location = /device/connect {
+        proxy_pass http://127.0.0.1:44080;
+        proxy_http_version 1.1;
+        proxy_set_header Host $server_name;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $t3_relay_connection;
+        proxy_read_timeout 75s;
+        proxy_send_timeout 75s;
+        proxy_buffering off;
+    }
+    location ~ ^/(mcp|device/pair|oauth/mcp/(register|authorize|token)|\.well-known/oauth-(authorization-server|protected-resource(/mcp)?))$ {
+        proxy_pass http://127.0.0.1:44080;
+        proxy_http_version 1.1;
+        proxy_set_header Host $server_name;
+        proxy_set_header Connection "";
+        proxy_buffering off;
+        proxy_request_buffering on;
+        proxy_read_timeout 200s;
+        proxy_send_timeout 200s;
+        proxy_cache off;
+        gzip off;
+        add_header X-Accel-Buffering no always;
+    }
+    location / { return 404; }
+}

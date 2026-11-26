@@ -49,6 +49,9 @@ export type T3McpToolSummaryAction =
   | "project-update"
   | "project-delete"
   | "project-clone"
+  | "desktop-file-list"
+  | "desktop-file-read"
+  | "desktop-action"
   | "environment-read"
   | "environment-update"
   | "attachment-prepare"
@@ -315,6 +318,52 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
     "environment-update",
   ),
   t3_thread_launch: tool(["Launch", "Launching", "Launched", "a project thread"], "thread-create"),
+  t3_commander_read_lines: tool(
+    ["Read", "Reading", "Read", "approved source lines"],
+    "desktop-file-read",
+  ),
+  t3_commander_search: tool(
+    ["Search", "Searching", "Searched", "approved source snapshots"],
+    "desktop-action",
+  ),
+  t3_commander_suggest_match: tool(
+    ["Find", "Finding", "Found", "a suggested edit anchor"],
+    "desktop-action",
+  ),
+  t3_harness_request: tool(["Queue", "Queuing", "Queued", "a harness task"], "desktop-action"),
+  t3_harness_get: tool(["Read", "Reading", "Read", "a harness task"], "desktop-action"),
+  t3_harness_browse: tool(
+    ["Browse", "Browsing", "Browsed", "harness workspace names"],
+    "desktop-action",
+  ),
+  t3_harness_snapshot: tool(
+    ["Read", "Reading", "Read", "approved source snapshot"],
+    "desktop-action",
+  ),
+  t3_harness_submit_plan: tool(
+    ["Submit", "Submitting", "Submitted", "a harness plan"],
+    "desktop-action",
+  ),
+  t3_harness_submit_result: tool(
+    ["Submit", "Submitting", "Submitted", "a harness proposal"],
+    "desktop-action",
+  ),
+  t3_harness_list: tool(["List", "Listing", "Listed", "harness tasks"], "desktop-action"),
+  t3_desktop_list_files: tool(["List", "Listing", "Listed", "export files"], "desktop-file-list"),
+  t3_desktop_read_text: tool(["Read", "Reading", "Read", "an export file"], "desktop-file-read"),
+  t3_desktop_list_recipes: tool(["List", "Listing", "Listed", "host recipes"], "desktop-action"),
+  t3_desktop_request_write: tool(
+    ["Request", "Requesting", "Requested", "a file edit"],
+    "desktop-action",
+  ),
+  t3_desktop_request_recipe: tool(
+    ["Request", "Requesting", "Requested", "a host recipe"],
+    "desktop-action",
+  ),
+  t3_desktop_action_status: tool(
+    ["Check", "Checking", "Checked", "a host action"],
+    "desktop-action",
+  ),
   t3_project_list: tool(["List", "Listing", "Listed", "projects"], "project-list"),
   t3_project_read: tool(["Read", "Reading", "Read", "a project"], "project-read"),
   t3_project_create: tool(["Register", "Registering", "Registered", "a project"], "project-create"),

@@ -1,0 +1,34 @@
+services:
+  relay:
+    build: .
+    environment:
+      RELAY_PUBLIC_HOST: ${RELAY_PUBLIC_HOST:?Set the public DNS hostname}
+      RELAY_STATE: /app/state
+      RELAY_LISTEN: 0.0.0.0
+      RELAY_PORT: "44080"
+    ports:
+      - "127.0.0.1:${RELAY_BIND_PORT:-44080}:44080"
+    volumes:
+      - relay-state:/app/state
+    restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 256m
+    pids_limit: 100
+    healthcheck:
+      test: ["CMD","node","-e","fetch('http://127.0.0.1:44080/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+volumes:
+  relay-state:

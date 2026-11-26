@@ -56,6 +56,10 @@ import {
   DeviceScreenshotToolkit,
   DeviceStandardToolkit,
 } from "./toolkits/device/tools.ts";
+import * as DesktopCommanderHandlers from "./toolkits/desktopCommander/handlers.ts";
+import { DesktopCommanderToolkit } from "./toolkits/desktopCommander/tools.ts";
+import { HarnessToolkit } from "./toolkits/harness/tools.ts";
+import * as HarnessHandlers from "./toolkits/harness/handlers.ts";
 import * as HtmlHandlers from "./toolkits/html/handlers.ts";
 import { HtmlPreviewTool, HtmlPreviewToolkit, HtmlRenderToolkit } from "./toolkits/html/tools.ts";
 
@@ -858,6 +862,13 @@ export const layerDeviceToolkit = Layer.mergeAll(
   layerDeviceScreenshotRegistration,
 );
 
+export const layerDesktopCommanderToolkit = toolkitRegistration(
+  DesktopCommanderToolkit,
+  DesktopCommanderHandlers.layer,
+);
+
+export const layerHarnessToolkit = toolkitRegistration(HarnessToolkit, HarnessHandlers.layer);
+
 export const layerMcpTransport = McpServer.layerHttp({
   name: "T3 Code",
   version: packageJson.version,
@@ -878,4 +889,6 @@ export const layer = Layer.mergeAll(
   layerPullRequestsToolkit,
   layerDeviceToolkit,
   layerHtmlToolkit,
+  layerDesktopCommanderToolkit,
+  layerHarnessToolkit,
 ).pipe(Layer.provideMerge(layerMcpTransport));

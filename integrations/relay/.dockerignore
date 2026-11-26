@@ -1,0 +1,8 @@
+*
+!Dockerfile
+!package.json
+!package-lock.json
+!relay.mjs
+!registry.mjs
+!protocol.mjs
+!admin.mjs

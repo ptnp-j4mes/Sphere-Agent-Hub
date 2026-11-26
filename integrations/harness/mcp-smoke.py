@@ -1,0 +1,18 @@
+"""Local fixture only: exercise packaged T3 MCP through real reverse relay."""
+import importlib.util
+import sys
+from pathlib import Path
+root=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(root/"desktop-commander"))
+spec=importlib.util.spec_from_file_location("launcher",root/"desktop-commander"/"t3-hub.py")
+launcher=importlib.util.module_from_spec(spec)
+spec.loader.exec_module(launcher)
+old=launcher.cli_env
+def fixture_env(home=launcher.HUB):
+    env=old(home)
+    env["T3_HARNESS_MODULE"]=str(launcher.APP/"Contents/Resources/agent-hub/harness/store.mjs")
+    env["T3_HARNESS_STATE"]=str(home/"agent-hub"/"harness")
+    return env
+launcher.cli_env=fixture_env
+from t3_hub_ngrok_test import run
+run(launcher,native=True,harness=True,mcp_driven=True)

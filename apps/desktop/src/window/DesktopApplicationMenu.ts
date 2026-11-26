@@ -12,6 +12,7 @@ import * as ElectronMenu from "../electron/ElectronMenu.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopUpdates from "../updates/DesktopUpdates.ts";
 import * as DesktopWindow from "./DesktopWindow.ts";
+import { openNativeRemotePanel, openNativeHarnessPanel } from "../remote/DesktopNativeRemote.ts";
 
 export class DesktopApplicationMenuActionError extends Schema.TaggedError<DesktopApplicationMenuActionError>()(
   "DesktopApplicationMenuActionError",
@@ -280,6 +281,66 @@ export const make = Effect.gen(function* () {
       },
     );
 
+    if (
+      environment.platform === "darwin" &&
+      environment.isPackaged &&
+      environment.appVersion.includes("-agenthub.")
+    ) {
+      const remoteMenu: Electron.MenuItemConstructorOptions = {
+        label: "Remote",
+        submenu: [
+          {
+            label: "Dev Relay...",
+            click: () =>
+              runMenuEffect(
+                "open-dev-relay",
+                Effect.tryPromise(() => openNativeRemotePanel()).pipe(
+                  Effect.catch(() =>
+                    Effect.gen(function* () {
+                      const dialog = yield* ElectronDialog.ElectronDialog;
+                      yield* dialog.showMessageBox({
+                        type: "warning",
+                        title: "Remote Relay",
+                        message: "The local Remote Relay panel is unavailable.",
+                        detail: "Wait for the primary local environment to start, then try again.",
+                        buttons: ["OK"],
+                      });
+                    }),
+                  ),
+                ),
+              ),
+          },
+        ],
+      };
+      const harnessMenu: Electron.MenuItemConstructorOptions = {
+        label: "Harness",
+        submenu: [
+          {
+            label: "Standalone Harness...",
+            click: () =>
+              runMenuEffect(
+                "open-standalone-harness",
+                Effect.tryPromise(() => openNativeHarnessPanel()).pipe(
+                  Effect.catch(() =>
+                    Effect.gen(function* () {
+                      const dialog = yield* ElectronDialog.ElectronDialog;
+                      yield* dialog.showMessageBox({
+                        type: "warning",
+                        title: "Standalone Harness",
+                        message: "The local Harness panel is unavailable.",
+                        detail: "Wait for the local environment to start and try again.",
+                        buttons: ["OK"],
+                      });
+                    }),
+                  ),
+                ),
+              ),
+          },
+        ],
+      };
+      const windowIndex = template.findIndex((item) => item.role === "windowMenu");
+      template.splice(windowIndex < 0 ? template.length : windowIndex, 0, remoteMenu, harnessMenu);
+    }
     yield* electronMenu.setApplicationMenu(template);
   }).pipe(Effect.withSpan("desktop.menu.configure"));
 

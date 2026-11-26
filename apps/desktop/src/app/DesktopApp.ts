@@ -19,6 +19,12 @@ import * as DesktopApplicationMenu from "../window/DesktopApplicationMenu.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
 import * as PreviewPasskeys from "../preview/Passkeys.ts";
 import * as DesktopBackendPool from "../backend/DesktopBackendPool.ts";
+import * as DesktopLocalEnvironmentAuth from "../backend/DesktopLocalEnvironmentAuth.ts";
+import {
+  configureNativeRemote,
+  closeNativeRemotePanel,
+  initializeNativeRuntime,
+} from "../remote/DesktopNativeRemote.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import * as DesktopLegacyLocalStorage from "./DesktopLegacyLocalStorage.ts";
 import * as DesktopLifecycle from "./DesktopLifecycle.ts";
@@ -253,6 +259,56 @@ const bootstrap = Effect.gen(function* () {
     }
     yield* primaryBackend.start;
     yield* logBootstrapInfo("bootstrap backend start requested");
+    if (
+      environment.platform === "darwin" &&
+      environment.isPackaged &&
+      environment.appVersion.includes("-agenthub.")
+    ) {
+      const localAuth = yield* DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth;
+      const runRemotePromise = Effect.runPromiseWith(yield* Effect.context<never>());
+      configureNativeRemote({
+        modulePath: environment.path.join(
+          environment.resourcesPath,
+          "agent-hub",
+          "remote",
+          "native-panel.mjs",
+        ),
+        harnessModulePath: environment.path.join(
+          environment.resourcesPath,
+          "agent-hub",
+          "harness",
+          "harness-panel.mjs",
+        ),
+        baseDir: environment.baseDir,
+        backend: async () => {
+          const url = await runRemotePromise(
+            Effect.gen(function* () {
+              const config = yield* primaryBackend.currentConfig;
+              const snapshot = yield* primaryBackend.snapshot;
+              return Option.isNone(config) || !snapshot.ready
+                ? null
+                : config.value.httpBaseUrl.href;
+            }),
+          );
+          if (url === null) throw new Error("The primary T3 backend is not ready.");
+          return url;
+        },
+        bearer: () => runRemotePromise(localAuth.getBearerToken),
+      });
+      yield* Effect.addFinalizer(() =>
+        Effect.promise(() => closeNativeRemotePanel().catch(() => {})),
+      );
+      // The main app owns the native Commander/relay lifetime. Start after
+      // requesting the primary backend, without requiring a menu click.
+      yield* Effect.forkScoped(
+        Effect.tryPromise(() => initializeNativeRuntime()).pipe(
+          Effect.tap(() => logBootstrapInfo("native Commander runtime initialized")),
+          Effect.catch(() =>
+            logBootstrapWarning("native Commander runtime initialization incomplete"),
+          ),
+        ),
+      );
+    }
     yield* appActivation.start.pipe(
       Effect.tap(() => logBootstrapInfo("desktop app control socket ready")),
       Effect.catch((error) => logStartupError("desktop app control socket unavailable", { error })),

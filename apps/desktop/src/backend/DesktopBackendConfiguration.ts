@@ -600,6 +600,28 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
       cwd: environment.backendCwd,
       env: {
         ...backendChildEnvPatch(),
+        ...(environment.isPackaged && environment.appVersion.includes("-agenthub.")
+          ? {
+              T3_HARNESS_MODULE: environment.path.join(
+                environment.resourcesPath,
+                "agent-hub",
+                "harness",
+                "store.mjs",
+              ),
+              T3_HARNESS_STATE: environment.path.join(environment.baseDir, "agent-hub", "harness"),
+              T3_AGENT_HUB_DC_NODE: process.execPath,
+              T3_AGENT_HUB_DC_BRIDGE: environment.path.join(
+                environment.resourcesPath,
+                "agent-hub",
+                "bridge.mjs",
+              ),
+              T3_AGENT_HUB_DC_CONFIG: environment.path.join(
+                environment.baseDir,
+                "agent-hub",
+                "config.json",
+              ),
+            }
+          : {}),
         ELECTRON_RUN_AS_NODE: "1",
         // The server names this launcher in commands it asks a person to run.
         T3CODE_CLI_PATH: Option.getOrUndefined(input.cliPath),

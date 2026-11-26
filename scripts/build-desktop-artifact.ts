@@ -2703,7 +2703,9 @@ export function resolveDesktopUpdateChannel(version: string): "latest" | "nightl
 // install can be pointed at one of these releases, and the build itself
 // reports that no update feed is configured instead of polling.
 export function isDesktopPreviewVersion(version: string): boolean {
-  return /-pr\./.test(version) || /-preview\.\d{8}\.\d+$/.test(version);
+  return (
+    /-pr\./.test(version) || /-preview\.\d{8}\.\d+$/.test(version) || version.includes("-agenthub.")
+  );
 }
 
 export function resolveDesktopWebAssetBrand(version: string): WebAssetBrand {
@@ -2744,6 +2746,7 @@ export function resolvePackageManagerUserAgent(packageManager: string): string {
 }
 
 export function resolveDesktopProductName(version: string): string {
+  if (version.includes("-agenthub.")) return "T3 Agent Hub";
   return resolveDesktopUpdateChannel(version) === "nightly"
     ? "T3 Code (Nightly)"
     : (desktopPackageJson.productName ?? "T3 Code");
@@ -2769,9 +2772,11 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   arch?: typeof BuildArch.Type,
 ) {
   const buildConfig: Record<string, unknown> = {
-    appId: DESKTOP_APP_ID,
+    appId: version.includes("-agenthub.") ? "local.t3.agenthub" : DESKTOP_APP_ID,
     productName: resolveDesktopProductName(version),
-    artifactName: "T3-Code-${version}-${arch}.${ext}",
+    artifactName: version.includes("-agenthub.")
+      ? "T3-Agent-Hub-${version}-${arch}.${ext}"
+      : "T3-Code-${version}-${arch}.${ext}",
     electronLanguages: [...DESKTOP_ELECTRON_LANGUAGES],
     files: [
       ...DESKTOP_FILE_EXCLUSIONS,
@@ -2792,6 +2797,9 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       : {}),
     extraResources: [
       ...DESKTOP_EXTRA_RESOURCES,
+      ...(version.includes("-agenthub.")
+        ? [{ from: "apps/desktop/prod-resources/agent-hub", to: "agent-hub" }]
+        : []),
       ...(platform === "linux" ? LINUX_CAPTURE_EXTRA_RESOURCES : []),
       ...(platform === "linux" ? LINUX_BROWSER_SECRET_EXTRA_RESOURCES : []),
       ...(platform === "win" ? WINDOWS_SERVER_EXTRA_RESOURCES : []),
@@ -2838,19 +2846,21 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
           },
         ],
       },
-      protocols: [
-        {
-          name: "T3 Code",
-          schemes: ["t3code", "t3code-dev"],
-        },
-        // Lets people choose T3 Code as their default web browser, which opens
-        // each link in a new thread's browser panel.
-        {
-          name: "Web site URL",
-          schemes: ["http", "https"],
-          role: "Viewer",
-        },
-      ],
+      protocols: version.includes("-agenthub.")
+        ? []
+        : [
+            {
+              name: "T3 Code",
+              schemes: ["t3code", "t3code-dev"],
+            },
+            // Lets people choose T3 Code as their default web browser, which opens
+            // each link in a new thread's browser panel.
+            {
+              name: "Web site URL",
+              schemes: ["http", "https"],
+              role: "Viewer",
+            },
+          ],
       ...(signed ? { sign: path.join(repoRoot, "scripts/sign-macos.ts") } : {}),
       ...(macPasskeySigning
         ? {
@@ -3797,6 +3807,108 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
   // electron-builder is filtering out stageResourcesDir directory in the AppImage for production
   const stageProdResourcesDir = path.join(stageAppDir, "apps/desktop/prod-resources");
   yield* fs.copy(stageResourcesDir, stageProdResourcesDir);
+  if (appVersion.includes("-agenthub.")) {
+    const integrationRoot = path.join(repoRoot, "integrations/desktop-commander");
+    const sidecar = path.join(stageProdResourcesDir, "agent-hub");
+    yield* fs.makeDirectory(sidecar, { recursive: true });
+    for (const name of [
+      "bridge.mjs",
+      "child.mjs",
+      "guard.mjs",
+      "actions.mjs",
+      "admin.mjs",
+      "LICENSE.desktop-commander",
+      "README.md",
+      "package.json",
+      "package-lock.json",
+    ]) {
+      yield* fs.copy(path.join(integrationRoot, name), path.join(sidecar, name));
+    }
+    // electron-builder excludes nested node_modules from extraResources.
+    // Ship the locked runtime as an archive; init extracts it locally.
+    yield* runCommand(
+      ChildProcess.make("/usr/bin/tar", [
+        "-czf",
+        path.join(sidecar, "runtime.tar.gz"),
+        "-C",
+        integrationRoot,
+        "bridge.mjs",
+        "child.mjs",
+        "guard.mjs",
+        "actions.mjs",
+        "node_modules",
+      ]),
+      { label: "archive Agent Hub runtime", verbose: options.verbose },
+    );
+    yield* fs.copyFile(
+      path.join(integrationRoot, "bootstrap.mjs"),
+      path.join(sidecar, "bridge.mjs"),
+    );
+    // Bundle the native relay into extraResources. It runs in Electron's
+    // main process and reuses the already-running primary T3 backend.
+    const relayRoot = path.join(repoRoot, "integrations/relay");
+    const nativeRemote = path.join(sidecar, "remote");
+    yield* fs.makeDirectory(nativeRemote, { recursive: true });
+    for (const name of [
+      "protocol.mjs",
+      "native-gateway.mjs",
+      "native-controller.mjs",
+      "native-panel.mjs",
+      "remote-preload.cjs",
+      "remote-panel.html",
+      "remote-panel.css",
+      "remote-panel.js",
+    ]) {
+      yield* fs.copyFile(path.join(relayRoot, name), path.join(nativeRemote, name));
+    }
+    // ws is pure JS. Preserve its package layout/license under a vendor path
+    // rather than node_modules (filtered by electron-builder).
+    const vendorWs = path.join(nativeRemote, "vendor", "ws");
+    yield* fs.makeDirectory(vendorWs, { recursive: true });
+    yield* fs.copy(path.join(relayRoot, "node_modules/ws"), vendorWs);
+    const deviceSource = yield* fs.readFileString(path.join(relayRoot, "device.mjs"));
+    yield* fs.writeFileString(
+      path.join(nativeRemote, "device.mjs"),
+      deviceSource.replace('from "ws"', 'from "./vendor/ws/wrapper.mjs"'),
+    );
+    // Standalone runtime and supervised workflow panel. The official Claude
+    // platform binary is provisioned privately on the user's machine, not
+    // modified or redistributed inside this preview installer.
+    const harnessRoot = path.join(repoRoot, "integrations/harness");
+    const harnessResources = path.join(sidecar, "harness");
+    yield* fs.makeDirectory(harnessResources, { recursive: true });
+    for (const name of [
+      "store.mjs",
+      "mcp-driven.mjs",
+      "models.mjs",
+      "controller.mjs",
+      "harness-panel.mjs",
+      "harness-preload.cjs",
+      "harness.html",
+      "harness.css",
+      "harness.js",
+    ]) {
+      yield* fs.copyFile(path.join(harnessRoot, name), path.join(harnessResources, name));
+    }
+    // MIT-derived local Commander engine; source provenance and licenses
+    // travel with the build. No upstream cloud, telemetry or server entrypoint.
+    yield* fs.copy(path.join(harnessRoot, "commander"), path.join(harnessResources, "commander"));
+    const harnessVendor = path.join(harnessResources, "vendor");
+    yield* fs.makeDirectory(harnessVendor, { recursive: true });
+    const tsParser = path.join(harnessRoot, "node_modules", "typescript");
+    yield* fs.copyFile(
+      path.join(tsParser, "lib", "typescript.js"),
+      path.join(harnessVendor, "typescript.cjs"),
+    );
+    yield* fs.copyFile(
+      path.join(tsParser, "LICENSE.txt"),
+      path.join(harnessVendor, "LICENSE.typescript.txt"),
+    );
+    yield* fs.copyFile(
+      path.join(tsParser, "ThirdPartyNoticeText.txt"),
+      path.join(harnessVendor, "ThirdPartyNoticeText.typescript.txt"),
+    );
+  }
 
   const configuredMacPasskeySigning =
     options.platform === "mac" && options.signed
@@ -3851,6 +3963,11 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
           arch: options.arch,
           fffNodeVersion: serverPackageJson.dependencies["@ff-labs/fff-node"],
         });
+  if (appVersion.includes("-agenthub.") && stageDependencies["node-pty"] !== undefined) {
+    // Match the patched version from the source checkout lockfile. The stage
+    // has no lockfile and a new prerelease resolution would discard the patch.
+    stageDependencies["node-pty"] = "1.2.0-beta.15";
+  }
   const stagePatchedDependencies = createStagePatchedDependencies(
     workspacePatchedDependencies,
     stageDependencies,
@@ -3860,7 +3977,7 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
       ? path.join(stageAppDir, WINDOWS_SERVER_RESOURCE_SOURCE_DIR, WINDOWS_SERVER_ASAR_RESOURCE)
       : undefined;
   const stagePackageJson: StagePackageJson = {
-    name: "t3code",
+    name: appVersion.includes("-agenthub.") ? "t3-agent-hub" : "t3code",
     version: appVersion,
     buildVersion: appVersion,
     t3codeCommitHash: commitHash,
