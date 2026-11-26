@@ -330,6 +330,84 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
     ["Find", "Finding", "Found", "a suggested edit anchor"],
     "desktop-action",
   ),
+  t3_dc_read_file: tool(["Queue", "Queuing", "Queued", "DC read file"], "desktop-action"),
+  t3_dc_read_multiple_files: tool(
+    ["Queue", "Queuing", "Queued", "DC read multiple files"],
+    "desktop-action",
+  ),
+  t3_dc_write_file: tool(["Queue", "Queuing", "Queued", "DC write file"], "desktop-action"),
+  t3_dc_write_pdf: tool(["Queue", "Queuing", "Queued", "DC write pdf"], "desktop-action"),
+  t3_dc_create_directory: tool(
+    ["Queue", "Queuing", "Queued", "DC create directory"],
+    "desktop-action",
+  ),
+  t3_dc_list_directory: tool(["Queue", "Queuing", "Queued", "DC list directory"], "desktop-action"),
+  t3_dc_move_file: tool(["Queue", "Queuing", "Queued", "DC move file"], "desktop-action"),
+  t3_dc_get_file_info: tool(["Queue", "Queuing", "Queued", "DC get file info"], "desktop-action"),
+  t3_dc_edit_block: tool(["Queue", "Queuing", "Queued", "DC edit block"], "desktop-action"),
+  t3_dc_start_search: tool(["Queue", "Queuing", "Queued", "DC start search"], "desktop-action"),
+  t3_dc_get_more_search_results: tool(
+    ["Queue", "Queuing", "Queued", "DC get more search results"],
+    "desktop-action",
+  ),
+  t3_dc_stop_search: tool(["Queue", "Queuing", "Queued", "DC stop search"], "desktop-action"),
+  t3_dc_list_searches: tool(["Queue", "Queuing", "Queued", "DC list searches"], "desktop-action"),
+  t3_dc_start_process: tool(["Queue", "Queuing", "Queued", "DC start process"], "desktop-action"),
+  t3_dc_read_process_output: tool(
+    ["Queue", "Queuing", "Queued", "DC read process output"],
+    "desktop-action",
+  ),
+  t3_dc_interact_with_process: tool(
+    ["Queue", "Queuing", "Queued", "DC interact with process"],
+    "desktop-action",
+  ),
+  t3_dc_force_terminate: tool(
+    ["Queue", "Queuing", "Queued", "DC force terminate"],
+    "desktop-action",
+  ),
+  t3_dc_list_sessions: tool(["Queue", "Queuing", "Queued", "DC list sessions"], "desktop-action"),
+  t3_dc_list_processes: tool(["Queue", "Queuing", "Queued", "DC list processes"], "desktop-action"),
+  t3_dc_kill_process: tool(["Queue", "Queuing", "Queued", "DC kill process"], "desktop-action"),
+  t3_dc_get_config: tool(["Read", "Reading", "Read", "DC session policy"], "desktop-action"),
+  t3_dc_get_usage_stats: tool(
+    ["Read", "Reading", "Read", "DC request statistics"],
+    "desktop-action",
+  ),
+  t3_dc_get_recent_tool_calls: tool(
+    ["Read", "Reading", "Read", "DC session history"],
+    "desktop-action",
+  ),
+  t3_dc_get_result: tool(["Read", "Reading", "Read", "approved DC output"], "desktop-action"),
+  t3_dc_list_requests: tool(["List", "Listing", "Listed", "DC requests"], "desktop-action"),
+  t3_commander_start_process: tool(
+    ["Queue", "Queuing", "Queued", "a project command"],
+    "desktop-action",
+  ),
+  t3_commander_list_processes: tool(
+    ["List", "Listing", "Listed", "project commands"],
+    "desktop-action",
+  ),
+  t3_commander_read_process_output: tool(
+    ["Read", "Reading", "Read", "approved process output"],
+    "desktop-action",
+  ),
+  t3_commander_terminate_process: tool(
+    ["Cancel", "Cancelling", "Requested cancellation of", "a project command"],
+    "desktop-action",
+  ),
+  t3_harness_request_batch: tool(["Queue", "Queuing", "Queued", "a batch edit"], "desktop-action"),
+  t3_harness_batch_snapshot: tool(
+    ["Read", "Reading", "Read", "approved batch sources"],
+    "desktop-file-read",
+  ),
+  t3_harness_submit_batch_plan: tool(
+    ["Submit", "Submitting", "Submitted", "a batch plan"],
+    "desktop-action",
+  ),
+  t3_harness_submit_batch_result: tool(
+    ["Submit", "Submitting", "Submitted", "batch changes"],
+    "desktop-action",
+  ),
   t3_harness_request: tool(["Queue", "Queuing", "Queued", "a harness task"], "desktop-action"),
   t3_harness_get: tool(["Read", "Reading", "Read", "a harness task"], "desktop-action"),
   t3_harness_browse: tool(

@@ -15,6 +15,22 @@ const writable = {
   dependencies: [...shared.dependencies, ThreadManagement.ThreadManagementService],
 };
 const kind = Schema.Literals(["analyze", "edit"]);
+const commandSpec = Schema.Struct({
+  program: Schema.String,
+  args: Schema.Array(Schema.String),
+  cwd: Schema.String,
+  timeoutMs: Schema.Number,
+});
+export const CommandResult = Schema.Struct({
+  exitCode: Schema.NullOr(Schema.Number),
+  signal: Schema.NullOr(Schema.String),
+  status: Schema.Literals(["succeeded", "failed", "cancelled", "timed_out"]),
+  durationMs: Schema.Number,
+  stdout: Schema.String,
+  stderr: Schema.String,
+  stdoutTruncated: Schema.Boolean,
+  stderrTruncated: Schema.Boolean,
+});
 export const HarnessPlan = Schema.Struct({
   summary: Schema.String,
   steps: Schema.Array(Schema.String),
@@ -24,7 +40,31 @@ export const HarnessJobSummary = Schema.Struct({
   id: Schema.String,
   goal: Schema.String,
   file: Schema.String,
-  kind,
+  kind: Schema.Literals(["analyze", "edit", "command", "batch", "dc"]),
+  accessMode: Schema.optional(Schema.Literals(["approval-required", "full-access"])),
+  error: Schema.optional(Schema.String),
+  dcTool: Schema.optional(Schema.String),
+  dcResult: Schema.optional(
+    Schema.Struct({
+      isError: Schema.Boolean,
+      text: Schema.String,
+      truncated: Schema.Boolean,
+      omittedMedia: Schema.Number,
+      structuredJson: Schema.String,
+    }),
+  ),
+  files: Schema.optional(Schema.Array(Schema.String)),
+  batchOutcome: Schema.optional(
+    Schema.Struct({
+      ok: Schema.Boolean,
+      applied: Schema.Array(Schema.String),
+      rolledBack: Schema.Array(Schema.String),
+      conflicts: Schema.Array(Schema.String),
+    }),
+  ),
+  command: Schema.optional(commandSpec),
+  commandResult: Schema.optional(CommandResult),
+  cancelRequested: Schema.optional(Schema.Boolean),
   mode: Schema.optional(Schema.Literals(["model", "mcp-driven"])),
   phase: Schema.String,
   updatedAt: Schema.String,
@@ -50,6 +90,21 @@ export const HarnessSnapshot = Schema.Struct({
   sourceHash: Schema.String,
   text: Schema.String,
   phase: Schema.String,
+  plan: Schema.optional(HarnessPlan),
+  planHash: Schema.optional(Schema.String),
+});
+export const HarnessBatchSnapshot = Schema.Struct({
+  id: Schema.String,
+  goal: Schema.String,
+  phase: Schema.String,
+  sourceHash: Schema.String,
+  files: Schema.Array(
+    Schema.Struct({
+      file: Schema.String,
+      sourceHash: Schema.String,
+      text: Schema.String,
+    }),
+  ),
   plan: Schema.optional(HarnessPlan),
   planHash: Schema.optional(Schema.String),
 });
@@ -135,7 +190,7 @@ const commanderSuggest = Tool.make("t3_commander_suggest_match", {
 const request = Tool.make("t3_harness_request", {
   ...writable,
   description:
-    "Queue a one-file Harness task in the locally selected workspace. Explicit local grant required. Does not run a model or modify files. In MCP Driven mode, wait for the Mac owner to inspect and release a source snapshot.",
+    "Queue a one-file Harness task in the locally selected workspace. Explicit local grant required. Does not run a model or modify files. In Full Access, snapshot release is automatic; otherwise wait for the Mac owner.",
   parameters: Schema.Struct({ kind, file: Schema.String, goal: Schema.String }),
   success: HarnessJobSummary,
 })
@@ -144,7 +199,7 @@ const request = Tool.make("t3_harness_request", {
 const get = Tool.make("t3_harness_get", {
   ...shared,
   description:
-    "Read status of a task owned by this explicitly granted OAuth client. In MCP Driven mode, awaiting_remote_plan means read the approved snapshot and submit a plan; awaiting_remote_artifact means read the approved plan and submit a result. All other pending approvals belong to the local Mac owner. Do not claim applied edits until completed.",
+    "Read status of a task owned by this explicitly granted OAuth client. In MCP Driven mode, awaiting_remote_plan means read the approved snapshot and submit a plan; awaiting_remote_artifact means read the approved plan and submit a result. Full Access automatically advances other eligible stages; supervised mode requires the Mac owner. Do not claim applied edits until completed.",
   parameters: Schema.Struct({ id: Schema.String }),
   success: HarnessJobSummary,
 })
@@ -179,7 +234,7 @@ const snapshot = Tool.make("t3_harness_snapshot", {
 const submitPlan = Tool.make("t3_harness_submit_plan", {
   ...writable,
   description:
-    "Submit a bounded plan for an MCP Driven job after snapshot approval. Use its exact sourceHash. The Mac owner must approve the plan before any result is accepted. This does not run a model or change a workspace file.",
+    "Submit a bounded plan for an MCP Driven job after snapshot approval. Use its exact sourceHash. Plan approval is automatic in Full Access or local in supervised mode. This does not run a model or change a workspace file.",
   parameters: Schema.Struct({ id: Schema.String, sourceHash: Schema.String, plan: HarnessPlan }),
   success: HarnessJobSummary,
 })
@@ -188,7 +243,7 @@ const submitPlan = Tool.make("t3_harness_submit_plan", {
 const submitResult = Tool.make("t3_harness_submit_result", {
   ...writable,
   description:
-    "Submit a result for an MCP Driven job after local plan approval. Supply the exact sourceHash and planHash. For analysis, summary only. For edit, supply either edits (one to sixteen sequential exact oldText/newText replacements, each oldText must match uniquely; uniform line endings are preserved) or full replacement content, never both. Does not apply files. The local owner reviews, validates syntax and explicitly applies.",
+    "Submit a result for an MCP Driven job after local plan approval. Supply the exact sourceHash and planHash. For analysis, summary only. For edit, supply either edits (one to sixteen sequential exact oldText/newText replacements, each oldText must match uniquely; uniform line endings are preserved) or full replacement content, never both. Full Access automatically validates and applies valid edits; supervised mode requires local review and apply.",
   parameters: Schema.Struct({
     id: Schema.String,
     sourceHash: Schema.String,
@@ -208,6 +263,431 @@ const submitResult = Tool.make("t3_harness_submit_result", {
 })
   .annotate(Tool.Readonly, false)
   .annotate(Tool.Destructive, false);
+const startProcess = Tool.make("t3_commander_start_process", {
+  ...writable,
+  description:
+    "Queue a finite project command in the granted MCP Driven workspace. In supervised mode the Mac owner approves executable, argv, cwd and timeout; Full Access executes automatically within the locally granted profile. Use a toolchain program (node, npm, npx, pnpm, yarn, bun, git, python3, uv, pytest, make, cargo, go, deno, ruby) or ./node_modules/.bin/<name>. Pass argv separately, not a shell command. cwd is relative to the workspace (default .). Timeout 100-600000 ms (default 120000). Suitable for test, lint, typecheck and build. Full Access waits briefly for a result; poll the job ID if still running.",
+  parameters: Schema.Struct({
+    goal: Schema.String,
+    program: Schema.String,
+    args: Schema.optional(Schema.Array(Schema.String)),
+    cwd: Schema.optional(Schema.String),
+    timeoutMs: Schema.optional(Schema.Number),
+  }),
+  success: HarnessJobSummary,
+})
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, true);
+const listProcesses = Tool.make("t3_commander_list_processes", {
+  ...shared,
+  description:
+    "List only project command jobs owned by this granted OAuth session. No system-wide PIDs or other clients' commands.",
+  parameters: Tool.EmptyParams,
+  success: HarnessJobList,
+})
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false);
+const readProcess = Tool.make("t3_commander_read_process_output", {
+  ...shared,
+  description:
+    "Read the status of an owned project command job. Bounded stdout/stderr and exit details are automatically shared in Full Access or explicitly shared in supervised mode. Poll by task ID, not operating-system PID.",
+  parameters: Schema.Struct({ id: Schema.String }),
+  success: HarnessJobSummary,
+})
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false);
+const terminateProcess = Tool.make("t3_commander_terminate_process", {
+  ...writable,
+  description:
+    "Request cancellation of only a running project command owned by this OAuth session. The local controller terminates its process group. Cannot kill unrelated host processes. Poll status to confirm termination.",
+  parameters: Schema.Struct({ id: Schema.String }),
+  success: HarnessJobSummary,
+})
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false);
+const requestBatch = Tool.make("t3_harness_request_batch", {
+  ...writable,
+  description:
+    "Queue a supervised project edit involving 2-8 existing source files, up to 24 KiB per file and 48 KiB total. Only relative eligible paths. Full Access automatically advances source and write approvals; supervised mode requires local approval. Each proposed file is individually syntax-validated and atomically replaced, with guarded best-effort rollback on failure.",
+  parameters: Schema.Struct({ files: Schema.Array(Schema.String), goal: Schema.String }),
+  success: HarnessJobSummary,
+})
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false);
+const batchSnapshot = Tool.make("t3_harness_batch_snapshot", {
+  ...shared,
+  description:
+    "Read the exact locally approved batch source snapshot and composite sourceHash for a session-owned task. Stale or revoked snapshots are refused. In awaiting_remote_artifact also returns the approved plan and hash.",
+  parameters: Schema.Struct({ id: Schema.String }),
+  success: HarnessBatchSnapshot,
+})
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false);
+const batchSubmitPlan = Tool.make("t3_harness_submit_batch_plan", {
+  ...writable,
+  description:
+    "Submit a multi-file edit plan after local snapshot disclosure, using the composite sourceHash. Plan approval is automatic in Full Access or local in supervised mode.",
+  parameters: Schema.Struct({ id: Schema.String, sourceHash: Schema.String, plan: HarnessPlan }),
+  success: HarnessJobSummary,
+})
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false);
+const batchSubmitResult = Tool.make("t3_harness_submit_batch_result", {
+  ...writable,
+  description:
+    "Submit exact edits for one or more files in the locally approved batch. Use the composite sourceHash, approved planHash and each file's sourceHash. Each file change must specify unique exact oldText/newText edits or one full replacement, never both. Full Access automatically validates and applies valid edits; supervised mode requires local review and apply.",
+  parameters: Schema.Struct({
+    id: Schema.String,
+    sourceHash: Schema.String,
+    planHash: Schema.String,
+    summary: Schema.String,
+    changes: Schema.Array(
+      Schema.Struct({
+        file: Schema.String,
+        sourceHash: Schema.String,
+        edits: Schema.optional(
+          Schema.Array(Schema.Struct({ oldText: Schema.String, newText: Schema.String })),
+        ),
+        content: Schema.optional(Schema.String),
+      }),
+    ),
+  }),
+  success: HarnessJobSummary,
+})
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false);
+const optStr = Schema.optional(Schema.String);
+const optNum = Schema.optional(Schema.Number);
+const optBool = Schema.optional(Schema.Boolean);
+const dc_read_file = Tool.make("t3_dc_read_file", {
+  ...writable,
+  description:
+    "Read a local file with optional line/page/Excel pagination. URL reads and arbitrary options are disabled. In Full Access, runs automatically and returns the result when ready (otherwise a task ID). In supervised mode, local execution and output approval are required. Poll t3_dc_get_result if not terminal.",
+  parameters: Schema.Struct({
+    goal: optStr,
+    path: Schema.String,
+    isUrl: Schema.optional(Schema.Literal(false)),
+    offset: optNum,
+    length: optNum,
+    sheet: optStr,
+    range: optStr,
+  }),
+  success: HarnessJobSummary,
+})
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false);
+const dc_read_multiple_files = Tool.make("t3_dc_read_multiple_files", {
+  ...writable,
+  description:
+    "Read 1-8 eligible local files. In Full Access, runs automatically and returns the result when ready (otherwise a task ID). In supervised mode, local execution and output approval are required. Poll t3_dc_get_result if not terminal.",
+  parameters: Schema.Struct({ goal: optStr, paths: Schema.Array(Schema.String) }),
+  success: HarnessJobSummary,
+})
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false);
+const dc_write_file = Tool.make("t3_dc_write_file", {
+  ...writable,
+  description:
+    "Create, rewrite or append UTF-8 text in an eligible workspace file. In Full Access, runs automatically and returns the result when ready (otherwise a task ID). In supervised mode, local execution and output approval are required. Poll t3_dc_get_result if not terminal.",
+  parameters: Schema.Struct({
+    goal: optStr,
+    path: Schema.String,
+    content: Schema.String,
+    mode: Schema.optional(Schema.Literals(["rewrite", "append"])),
+  }),
+  success: HarnessJobSummary,
+})
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, true);
+const dc_write_pdf = Tool.make("t3_dc_write_pdf", {
+  ...writable,
+  description:
+    "Create a PDF from markdown, or modify an existing PDF using a JSON-encoded operations array (insert or delete). Modification requires a new outputPath. Custom renderer options are not exposed. In Full Access, runs automatically and returns the result when ready (otherwise a task ID). In supervised mode, local execution and output approval are required. Poll t3_dc_get_result if not terminal.",
+  parameters: Schema.Struct({
+    goal: optStr,
+    path: Schema.String,
+    content: Schema.String,
+    outputPath: optStr,
+  }),
+  success: HarnessJobSummary,
+})
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, true);
+const dc_create_directory = Tool.make("t3_dc_create_directory", {
+  ...writable,
+  description:
+    "Create an eligible directory and missing parent directories. In Full Access, runs automatically and returns the result when ready (otherwise a task ID). In supervised mode, local execution and output approval are required. Poll t3_dc_get_result if not terminal.",
+  parameters: Schema.Struct({ goal: optStr, path: Schema.String }),
+  success: HarnessJobSummary,
+})
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, true);
+const dc_list_directory = Tool.make("t3_dc_list_directory", {
+  ...writable,
+  description:
+    "List an eligible workspace directory, depth 1-4. Use . for the workspace root. In Full Access, runs automatically and returns the result when ready (otherwise a task ID). In supervised mode, local execution and output approval are required. Poll t3_dc_get_result if not terminal.",
+  parameters: Schema.Struct({ goal: optStr, path: Schema.String, depth: optNum }),
+  success: HarnessJobSummary,
+})
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false);
+const dc_move_file = Tool.make("t3_dc_move_file", {
+  ...writable,
+  description:
+    "Move an eligible file or directory to a new destination. Existing destination is refused. In Full Access, runs automatically and returns the result when ready (otherwise a task ID). In supervised mode, local execution and output approval are required. Poll t3_dc_get_result if not terminal.",
+  parameters: Schema.Struct({ goal: optStr, source: Schema.String, destination: Schema.String }),
+  success: HarnessJobSummary,
+})
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, true);
+const dc_get_file_info = Tool.make("t3_dc_get_file_info", {
+  ...writable,
+  description:
+    "Get metadata for a local eligible file or directory. In Full Access, runs automatically and returns the result when ready (otherwise a task ID). In supervised mode, local execution and output approval are required. Poll t3_dc_get_result if not terminal.",
+  parameters: Schema.Struct({ goal: optStr, path: Schema.String }),
+  success: HarnessJobSummary,
+})
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false);
+const dc_edit_block = Tool.make("t3_dc_edit_block", {
+  ...writable,
+  description:
+    "Apply Desktop Commander's focused text/DOCX edit or Excel range update. Use exact surrounding context, old_string/new_string, or range/content. In Full Access, runs automatically and returns the result when ready (otherwise a task ID). In supervised mode, local execution and output approval are required. Poll t3_dc_get_result if not terminal.",
+  parameters: Schema.Struct({
+    goal: optStr,
+    file_path: Schema.String,
+    old_string: optStr,
+    new_string: optStr,
+    expected_replacements: optNum,
+    range: optStr,
+    content: Schema.optional(
+      Schema.Array(
+        Schema.Array(Schema.NullOr(Schema.Union([Schema.String, Schema.Number, Schema.Boolean]))),
+      ),
+    ),
+  }),
+  success: HarnessJobSummary,
+})
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, true);
+const dc_start_search = Tool.make("t3_dc_start_search", {
+  ...writable,
+  description:
+    "Start a file/content search in the workspace. Returns an owned search session ID after result sharing. Hidden search is disabled, maxResults 1-500. In Full Access, runs automatically and returns the result when ready (otherwise a task ID). In supervised mode, local execution and output approval are required. Poll t3_dc_get_result if not terminal.",
+  parameters: Schema.Struct({
+    goal: optStr,
+    path: Schema.String,
+    pattern: Schema.String,
+    searchType: Schema.optional(Schema.Literals(["files", "content"])),
+    filePattern: optStr,
+    ignoreCase: optBool,
+    maxResults: optNum,
+    includeHidden: Schema.optional(Schema.Literal(false)),
+    contextLines: optNum,
+    timeout_ms: optNum,
+    earlyTermination: optBool,
+    literalSearch: optBool,
+  }),
+  success: HarnessJobSummary,
+})
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false);
+const dc_get_more_search_results = Tool.make("t3_dc_get_more_search_results", {
+  ...writable,
+  description:
+    "Page results from a search session created by this DC worker. In Full Access, runs automatically and returns the result when ready (otherwise a task ID). In supervised mode, local execution and output approval are required. Poll t3_dc_get_result if not terminal.",
+  parameters: Schema.Struct({
+    goal: optStr,
+    sessionId: Schema.String,
+    offset: optNum,
+    length: optNum,
+  }),
+  success: HarnessJobSummary,
+})
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false);
+const dc_stop_search = Tool.make("t3_dc_stop_search", {
+  ...writable,
+  description:
+    "Stop an owned search session. In Full Access, runs automatically and returns the result when ready (otherwise a task ID). In supervised mode, local execution and output approval are required. Poll t3_dc_get_result if not terminal.",
+  parameters: Schema.Struct({ goal: optStr, sessionId: Schema.String }),
+  success: HarnessJobSummary,
+})
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false);
+const dc_list_searches = Tool.make("t3_dc_list_searches", {
+  ...writable,
+  description:
+    "List search sessions belonging to this DC worker. In Full Access, runs automatically and returns the result when ready (otherwise a task ID). In supervised mode, local execution and output approval are required. Poll t3_dc_get_result if not terminal.",
+  parameters: Schema.Struct({ goal: optStr }),
+  success: HarnessJobSummary,
+})
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false);
+const dc_start_process = Tool.make("t3_dc_start_process", {
+  ...writable,
+  description:
+    "Start a real DC shell or REPL process in the selected workspace. Shell code runs with local OS permissions, not an OS sandbox. Returns a PID after result sharing; timeout_ms is an initial wait, not a process lifetime limit. In Full Access, runs automatically and returns the result when ready (otherwise a task ID). In supervised mode, local execution and output approval are required. Poll t3_dc_get_result if not terminal.",
+  parameters: Schema.Struct({
+    goal: optStr,
+    command: Schema.String,
+    timeout_ms: optNum,
+    shell: Schema.optional(Schema.Literals(["/bin/bash", "/bin/zsh", "/bin/sh"])),
+    verbose_timing: optBool,
+  }),
+  success: HarnessJobSummary,
+})
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, true);
+const dc_read_process_output = Tool.make("t3_dc_read_process_output", {
+  ...writable,
+  description:
+    "Read paginated output from an owned DC process. In Full Access, runs automatically and returns the result when ready (otherwise a task ID). In supervised mode, local execution and output approval are required. Poll t3_dc_get_result if not terminal.",
+  parameters: Schema.Struct({
+    goal: optStr,
+    pid: Schema.Number,
+    timeout_ms: optNum,
+    offset: optNum,
+    length: optNum,
+    verbose_timing: optBool,
+  }),
+  success: HarnessJobSummary,
+})
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false);
+const dc_interact_with_process = Tool.make("t3_dc_interact_with_process", {
+  ...writable,
+  description:
+    "Send stdin to an owned DC shell or REPL process. In Full Access, runs automatically and returns the result when ready (otherwise a task ID). In supervised mode, local execution and output approval are required. Poll t3_dc_get_result if not terminal.",
+  parameters: Schema.Struct({
+    goal: optStr,
+    pid: Schema.Number,
+    input: Schema.String,
+    timeout_ms: optNum,
+    wait_for_prompt: optBool,
+    verbose_timing: optBool,
+  }),
+  success: HarnessJobSummary,
+})
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, true);
+const dc_force_terminate = Tool.make("t3_dc_force_terminate", {
+  ...writable,
+  description:
+    "Terminate only a process started by this DC worker. In Full Access, runs automatically and returns the result when ready (otherwise a task ID). In supervised mode, local execution and output approval are required. Poll t3_dc_get_result if not terminal.",
+  parameters: Schema.Struct({ goal: optStr, pid: Schema.Number }),
+  success: HarnessJobSummary,
+})
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, true);
+const dc_list_sessions = Tool.make("t3_dc_list_sessions", {
+  ...writable,
+  description:
+    "List active processes started by this DC worker. In Full Access, runs automatically and returns the result when ready (otherwise a task ID). In supervised mode, local execution and output approval are required. Poll t3_dc_get_result if not terminal.",
+  parameters: Schema.Struct({ goal: optStr }),
+  success: HarnessJobSummary,
+})
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false);
+const dc_list_processes = Tool.make("t3_dc_list_processes", {
+  ...writable,
+  description:
+    "Compatibility alias for list_sessions. Does not enumerate unrelated host PIDs. In Full Access, runs automatically and returns the result when ready (otherwise a task ID). In supervised mode, local execution and output approval are required. Poll t3_dc_get_result if not terminal.",
+  parameters: Schema.Struct({ goal: optStr }),
+  success: HarnessJobSummary,
+})
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false);
+const dc_kill_process = Tool.make("t3_dc_kill_process", {
+  ...writable,
+  description:
+    "Compatibility alias for force_terminate. Only a PID started by this DC worker is accepted. In Full Access, runs automatically and returns the result when ready (otherwise a task ID). In supervised mode, local execution and output approval are required. Poll t3_dc_get_result if not terminal.",
+  parameters: Schema.Struct({ goal: optStr, pid: Schema.Number }),
+  success: HarnessJobSummary,
+})
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, true);
+export const DcConfig = Schema.Struct({
+  runtime: Schema.String,
+  version: Schema.String,
+  workspace: Schema.String,
+  mode: Schema.String,
+  telemetryEnabled: Schema.Boolean,
+  accessMode: Schema.Literals(["approval-required", "full-access"]),
+  localApproval: Schema.Boolean,
+  outputReview: Schema.Boolean,
+  hostProcessScope: Schema.String,
+  maxHandles: Schema.Number,
+  idleTimeoutMs: Schema.Number,
+  lifetimeMs: Schema.Number,
+});
+export const DcUsage = Schema.Struct({
+  totalRequests: Schema.Number,
+  completed: Schema.Number,
+  failed: Schema.Number,
+  queued: Schema.Number,
+  running: Schema.Number,
+  rejected: Schema.Number,
+  cancelled: Schema.Number,
+  sharedResults: Schema.Number,
+});
+export const DcHistory = Schema.Struct({
+  calls: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      tool: Schema.String,
+      phase: Schema.String,
+      createdAt: Schema.String,
+      updatedAt: Schema.String,
+      resultShared: Schema.Boolean,
+    }),
+  ),
+});
+const dcConfig = Tool.make("t3_dc_get_config", {
+  ...shared,
+  description:
+    "Read the T3-owned DC compatibility policy for this granted workspace. Does not expose the raw host configuration, absolute workspace path, credentials or session identifiers.",
+  parameters: Tool.EmptyParams,
+  success: DcConfig,
+})
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false);
+const dcUsage = Tool.make("t3_dc_get_usage_stats", {
+  ...shared,
+  description:
+    "Read local request counts from this session's T3 DC job journal. No upstream telemetry or other clients' data.",
+  parameters: Tool.EmptyParams,
+  success: DcUsage,
+})
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false);
+const dcHistory = Tool.make("t3_dc_get_recent_tool_calls", {
+  ...shared,
+  description:
+    "Read recent request metadata for this session only, without private arguments or unshared output. maxResults 1-100; optional upstream or t3_dc_ toolName and ISO since timestamp.",
+  parameters: Schema.Struct({ maxResults: optNum, toolName: optStr, since: optStr }),
+  success: DcHistory,
+})
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false);
+const dcResult = Tool.make("t3_dc_get_result", {
+  ...shared,
+  description:
+    "Read the status and bounded text result of an owned native Desktop Commander request. Full Access automatically shares results; supervised mode requires review. A queued job has not run. structuredJson contains process/search state and IDs.",
+  parameters: Schema.Struct({ id: Schema.String }),
+  success: HarnessJobSummary,
+})
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false);
+const dcList = Tool.make("t3_dc_list_requests", {
+  ...shared,
+  description:
+    "List native Desktop Commander requests owned by the granted workspace/profile/OAuth session.",
+  parameters: Tool.EmptyParams,
+  success: HarnessJobList,
+})
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false);
 export const HarnessToolkit = Toolkit.make(
   request,
   get,
@@ -219,4 +699,37 @@ export const HarnessToolkit = Toolkit.make(
   commanderRead,
   commanderSearch,
   commanderSuggest,
+  startProcess,
+  listProcesses,
+  readProcess,
+  terminateProcess,
+  requestBatch,
+  batchSnapshot,
+  batchSubmitPlan,
+  batchSubmitResult,
+  dc_read_file,
+  dc_read_multiple_files,
+  dc_write_file,
+  dc_write_pdf,
+  dc_create_directory,
+  dc_list_directory,
+  dc_move_file,
+  dc_get_file_info,
+  dc_edit_block,
+  dc_start_search,
+  dc_get_more_search_results,
+  dc_stop_search,
+  dc_list_searches,
+  dc_start_process,
+  dc_read_process_output,
+  dc_interact_with_process,
+  dc_force_terminate,
+  dc_list_sessions,
+  dc_list_processes,
+  dc_kill_process,
+  dcConfig,
+  dcUsage,
+  dcHistory,
+  dcResult,
+  dcList,
 );

@@ -13,17 +13,32 @@ export function createHarnessPanel(options){
   const runtimeDir=path.join(options.baseDir,"agent-hub","claude-runtime");
   const get=()=>controller?Promise.resolve(controller):loading??(loading=createHarness({
     folder:path.join(options.baseDir,"agent-hub","harness"),runtimeDir,
+    dcRuntimeDir:path.join(options.baseDir,"agent-hub","runtime"),dcArchive:path.join(here,"..","runtime.tar.gz"),
+    authorizeFullAccess:hasLiveFullAccess,
     seal:key=>{if(typeof key!=="string"||key.length>4096||!safeStorage.isEncryptionAvailable())throw Error("Secure storage unavailable");return safeStorage.encryptString(key).toString("base64");},
     unseal:value=>safeStorage.decryptString(Buffer.from(value,"base64"))
   }).then(c=>(controller=c)).finally(()=>{loading=null;}));
+  let cachedClients=null,clientCheck=null;
   async function clients(){
     const port=loopbackPort(await options.backend());
     const bearer=await options.bearer();
-    const res=await fetch("http://127.0.0.1:"+port+"/api/auth/clients",{headers:{authorization:"Bearer "+bearer},redirect:"error",signal:AbortSignal.timeout(10000)});
+    const res=await fetch("http://127.0.0.1:"+port+"/api/auth/clients",{headers:{authorization:"Bearer "+bearer},redirect:"error",signal:AbortSignal.timeout(3000)});
     if(!res.ok)throw Error("Cannot load MCP sessions");
     const rows=await res.json();
     if(!Array.isArray(rows))throw Error("Unexpected session response");
-    return rows.filter(s=>s.subject==="mcp-client"&&Date.parse(s.expiresAt)>Date.now()).map(s=>({id:s.sessionId,label:s.client?.label??"MCP client"}));
+    return rows.filter(s=>s.subject==="mcp-client"&&Date.parse(s.expiresAt)>Date.now()).map(s=>{
+      const scopes=s.permissions??s.scopes??[];
+      return {id:s.sessionId,label:s.client?.label??"MCP client",expiresAt:s.expiresAt,
+        fullAccess:["orchestration:operate","settings:write","source-control:write"].every(scope=>scopes.includes(scope))};
+    });
+  }
+  async function hasLiveFullAccess(id){
+    if(!cachedClients||Date.now()-cachedClients.at>=1000){
+      if(!clientCheck)clientCheck=clients().then(rows=>(cachedClients={at:Date.now(),rows})).catch(()=>({at:0,rows:[]})).finally(()=>{clientCheck=null;});
+      const snapshot=await clientCheck;
+      return snapshot.rows.some(s=>s.id===id&&s.fullAccess&&Date.parse(s.expiresAt)>Date.now());
+    }
+    return cachedClients.rows.some(s=>s.id===id&&s.fullAccess&&Date.parse(s.expiresAt)>Date.now());
   }
   const confirm=async(message,detail,button="Approve")=>(await dialog.showMessageBox(window,{type:"warning",message,detail,buttons:["Cancel",button],defaultId:0,cancelId:0})).response===1;
   async function initialize(){
@@ -69,9 +84,17 @@ export function createHarnessPanel(options){
             const chosen=(await clients()).find(s=>s.id===input.id);
             if(!chosen)throw Error("Session unavailable");
             const cfg=(await c.status()).config;
-            const scope=cfg?.provider==="mcp-driven"?"\nMay browse eligible filenames within the selected workspace, queue tasks, read snapshots you approve, and submit plans/proposals. Cannot approve disclosures or apply edits.":"\nMay queue one-file tasks and see their status. Cannot approve model calls or file writes.";
+            const scope=cfg?.provider==="mcp-driven"?"\nMay browse eligible filenames within the selected workspace, queue tasks, command requests or native DC operations, read snapshots/output you approve, and submit plans/proposals. Can cancel only its own running command. Cannot approve disclosures, commands or edits.":"\nMay queue one-file tasks and see their status. Cannot approve model calls or file writes.";
             if(await confirm("Grant remote harness access?",chosen.label+"\nWorkspace: "+(cfg?.root??"Not configured")+scope,"Grant access"))await c.setRemote(chosen.id);
+          }else if(action==="grant-full-access"){
+            const chosen=(await clients()).find(s=>s.id===input.id);
+            const cfg=(await c.status()).config;
+            if(!chosen?.fullAccess||cfg?.provider!=="mcp-driven")throw Error("Choose an active Full Access OAuth client and MCP Driven workspace");
+            if(await confirm("Enable Full Access for this MCP client?",
+              chosen.label+"\nWorkspace: "+cfg.root+"\n\nThis client can execute DC shell commands, create and modify files, search, run project commands and automatically share results without per-operation prompts. Shell commands run as your OS user and can access files and networks beyond the workspace. Only grant this to a trusted client. Revoke stops new work and closes the managed DC worker; escaped processes and completed changes cannot be undone automatically. This grant lasts until revoked, changed or T3 exits.",
+              "Enable Full Access"))await c.setRemote(chosen.id,"full-access");
           }else if(action==="revoke")await c.setRemote(null);
+          else if(action==="close-dc"){if(await confirm("Close the native DC session?","This terminates the local worker and its managed process group. Existing handles become invalid.","Close worker"))await c.closeDc();}
           else if(action==="create"){
             const cfg=(await c.status()).config;
             if(cfg?.provider==="mcp-driven"&&!await confirm("Queue task for the granted MCP client?","The client will see the filename and task goal. File contents require separate approval.\n"+input.file+"\n"+input.goal,"Queue task"))return {ok:true,state:await c.status()};
@@ -81,11 +104,27 @@ export function createHarnessPanel(options){
           else if(action==="cancel"){c.cancel();}
           else if(action==="share"){
             const j=await c.store.get(input.id);
-            if(await confirm("Share this result with the requesting MCP client?",String(j.summary??""),"Share summary"))await c.share(input.id);
+            const detail=j.kind==="dc"?JSON.stringify(j.dcResult??{},null,2):j.kind==="command"?JSON.stringify(j.commandResult??{},null,2):String(j.summary??"");
+            if(await confirm("Share this reviewed result with the requesting MCP client?",detail,"Share result"))await c.share(input.id);
           }else if(action==="step"){
             const j=await c.store.get(input.id),cfg=(await c.status()).config;
-            const detail="Workspace: "+j.root+"\nFile: "+j.file+"\nTask: "+j.goal;
-            if(j.mode==="mcp-driven"&&input.action==="release"){
+            const detail="Workspace: "+j.root+"\n"+(j.kind==="batch"?"Files: "+j.files.join("\n"): "File: "+j.file)+"\nTask: "+j.goal;
+            if(j.kind==="dc"&&input.action==="run_dc"){
+              const reviewed=await c.previewDc(j.id);
+              const dcDetail="Workspace: "+j.root+"\nDC tool: "+reviewed.effectiveTool+"\nArguments: "+JSON.stringify(reviewed.args,null,2)+"\n\nThis runs the local Desktop Commander worker with your OS permissions. Shell commands and document rendering may access files or the network. It is not an OS sandbox. Results require separate sharing approval.";
+              // A native dialog can clip large arguments; the renderer below
+              // displays the complete JSON and binds the selected request.
+              if(input.expectedHash!==j.dcRequestHash)throw Error("DC request changed; reopen review");
+              if(!await confirm("Run this reviewed Desktop Commander operation?",dcDetail,"Run DC tool"))return {ok:true,job:j,state:await c.status()};
+              const result=await c.step(j.id,"run_dc",reviewed.hash);
+              return {ok:true,job:result,state:await c.status()};
+            }else if(j.kind==="command"&&input.action==="run"){
+              const reviewed=await c.previewCommand(j.id);
+              const commandDetail="Workspace: "+j.root+"\nWorking directory: "+reviewed.cwd+"\nExecutable: "+reviewed.executable+"\nArguments: "+JSON.stringify(reviewed.command.args)+"\nTimeout: "+reviewed.command.timeoutMs+" ms\n\nThis runs local code with your OS permissions. It may modify files, access credentials, or use the network. There is no OS sandbox. Output stays private until separately shared.";
+              if(!await confirm("Run this exact project command?",commandDetail,"Run command"))return {ok:true,job:j,state:await c.status()};
+              const result=await c.step(j.id,"run",reviewed.hash);
+              return {ok:true,job:result,state:await c.status()};
+            }else if(j.mode==="mcp-driven"&&input.action==="release"){
               if(input.expectedHash!==j.originalHash)throw Error("Snapshot changed; reopen review");
               if(!await confirm("Share this reviewed source snapshot with ChatGPT?",detail+"\nSHA256: "+j.originalHash+"\nThe approved MCP client will receive the exact source text. Confirm that it contains no restricted information.","Share snapshot"))return {ok:true,job:j,state:await c.status()};
             }else if(j.mode==="mcp-driven"&&input.action==="generate"){
@@ -95,7 +134,7 @@ export function createHarnessPanel(options){
               if(!await confirm(input.action==="plan"?"Send selected file to the model?":"Approve plan and run model?",detail+"\nEndpoint: "+cfg?.provider+" / "+cfg?.model,"Run stage"))return {ok:true,job:j,state:await c.status()};
             }else if(input.action==="apply"){
               if(j.mode==="mcp-driven"&&input.expectedHash!==j.proposedHash)throw Error("Proposal changed; reopen review");
-              if(!await confirm("Apply the reviewed replacement?",detail+"\nSHA256: "+j.proposedHash+"\nPassed gate: "+j.gate?.name+"\nNo project-wide tests are implied.","Apply exact change"))return {ok:true,job:j,state:await c.status()};
+              if(!await confirm(j.kind==="batch"?"Apply all reviewed replacements?":"Apply the reviewed replacement?",detail+"\nSHA256: "+j.proposedHash+"\nPassed gate: "+j.gate?.name+"\nNo project-wide tests are implied. Batch writes are individually atomic with guarded best-effort rollback, not a filesystem transaction.","Apply exact change"))return {ok:true,job:j,state:await c.status()};
             }else if(input.action==="reject"){
               if(!await confirm("Reject this task?",detail,"Reject"))return {ok:true,job:j,state:await c.status()};
             }

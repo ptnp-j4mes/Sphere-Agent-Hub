@@ -1,12 +1,22 @@
-/** Local, private job journal. Remote callers may request a job, never approve it. */
+/** Local private job journal. Only the local controller can grant automation or advance approvals. */
 import fs from "node:fs/promises";
 import { constants } from "node:fs";
 import path from "node:path";
 import { randomUUID, createHash } from "node:crypto";
 import { MCP_MODE, normalizePlan, planHash, artifactFor, browse } from "./mcp-driven.mjs";
 import {readLines,searchSnapshots,suggestMatch} from "./commander/engine.mjs";
+import {normalizeCommand} from "./process-runner.mjs";
+import {normalizeFiles,assertFreshBatch,batchArtifact} from "./batch.mjs";
+import {normalizeDcRequest} from "./dc-policy.mjs";
 export const MAX_FILE=24*1024;
 export const MAX_JOBS=100;
+const MAX_FULL_ACCESS_JOBS=256;
+const TERMINAL=new Set(["completed","failed","blocked","rejected","cancelled"]);
+export const accessMode=c=>c?.accessMode==="full-access"&&typeof c.fullAccessGrant==="string"&&ID.test(c.fullAccessGrant)&&c.provider===MCP_MODE&&!!c.remoteSession?"full-access":"approval-required";
+export const autoJob=(job,c)=>accessMode(c)==="full-access"&&job?.automationId===c.fullAccessGrant&&job.owner===c.remoteSession&&job.profile===c.profile&&job.root===c.root&&job.mode===MCP_MODE;
+function requireAccess(c,access){
+  if(access==="read-only"||accessMode(c)==="full-access"&&access!=="full-access")throw Error("OAuth access ceiling does not permit this operation");
+}
 const MAX_RECORD=256*1024;
 const ID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const SENSITIVE=/(^|[._-])(secret|secrets|password|passwd|credentials?|tokens?|private[-_]?key|id_rsa|id_ed25519|keychain|auth)([._-]|$)/i;
@@ -30,12 +40,20 @@ export async function privateFolder(folder){
   return folder;
 }
 export async function readJSON(file,limit=MAX_RECORD){
-  const fd=await fs.open(file,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
-  try{
-    const st=await fd.stat();
-    if(!st.isFile()||st.nlink!==1||st.size>limit||(st.mode&0o077)||(process.getuid&&st.uid!==process.getuid()))throw Error("Unsafe harness record");
-    return JSON.parse(await fd.readFile("utf8"));
-  }finally{await fd.close();}
+  for(let attempt=0;attempt<8;attempt++){
+    const fd=await fs.open(file,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
+    try{
+      const st=await fd.stat();
+      if(!st.isFile()||st.nlink>1||st.size>limit||(st.mode&0o077)||(process.getuid&&st.uid!==process.getuid()))throw Error("Unsafe harness record");
+      // Atomic rename may unlink the inode between open() and fstat().
+      // Reopen the current record instead of failing or returning stale data.
+      if(st.nlink===0)continue;
+      const data=await fd.readFile("utf8");
+      if((await fd.stat()).nlink===0)continue;
+      return JSON.parse(data);
+    }finally{await fd.close();}
+  }
+  throw Error("Harness record changed repeatedly; retry");
 }
 export async function atomicJSON(file,data){
   const payload=JSON.stringify(data);
@@ -62,15 +80,21 @@ export async function existingFile(root,relative){
     return {file,text,hash:sha(bytes),mode:st.mode&0o777};
   }finally{await fd.close();}
 }
-export function publicJob(job){
+export function publicJob(job,includeOutput=true){
   return {id:job.id,goal:job.goal,file:job.file,kind:job.kind,phase:job.phase,updatedAt:job.updatedAt,
-    ...(job.mode?{mode:job.mode}:{}),...(job.gate?{gate:job.gate}:{}),...(job.sharedSummary?{summary:job.sharedSummary}:{})};
+    ...(job.mode?{mode:job.mode}:{}),accessMode:job.automationId?"full-access":"approval-required",...(job.error?{error:job.error}:{}),...(job.gate?{gate:job.gate}:{}),...(includeOutput&&job.sharedSummary?{summary:job.sharedSummary}:{}),
+    ...(job.command?{command:job.command}:{}),...(includeOutput&&job.sharedCommandResult?{commandResult:job.sharedCommandResult}:{}),
+    ...(job.files?{files:job.files}:{}),...(job.batchOutcome?{batchOutcome:job.batchOutcome}:{}),
+    ...(job.dcRequest?{dcTool:job.dcRequest.tool}:{}),...(includeOutput&&job.dcResultShared&&job.dcResult?{dcResult:job.dcResult}:{})};
 }
 export async function createStore(folder){
   if(!path.isAbsolute(folder))throw Error("Absolute state directory required");
   await privateFolder(folder);
   const jobs=await privateFolder(path.join(folder,"jobs"));
   const configFile=path.join(folder,"config.json");
+  const cancelFile=id=>{if(typeof id!=="string"||!ID.test(id))throw Error("Invalid job ID");return path.join(folder,"cancel-"+id+".json");};
+  async function cancelRequested(id){try{return (await readJSON(cancelFile(id),1024)).requested===true;}catch(e){if(e.code==="ENOENT")return false;throw e;}}
+  async function clearCancel(id){await fs.unlink(cancelFile(id)).catch(e=>{if(e.code!=="ENOENT")throw e;});}
   const jobFile=id=>{if(typeof id!=="string"||!ID.test(id))throw Error("Invalid job ID");return path.join(jobs,id+".json");};
   async function config(){
     try{return await readJSON(configFile,16384);}catch(e){if(e.code==="ENOENT")return null;throw e;}
@@ -80,7 +104,7 @@ export async function createStore(folder){
     const result=[];
     for(const entry of await fs.readdir(jobs)){
       if(!entry.endsWith(".json")||!ID.test(entry.slice(0,-5)))continue;
-      result.push(await get(entry.slice(0,-5)));
+      try{result.push(await get(entry.slice(0,-5)));}catch(e){if(e.code!=="ENOENT")throw e;}
     }
     return result.sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt));
   }
@@ -90,25 +114,45 @@ export async function createStore(folder){
     const fd=await fs.open(file,"wx",0o600);
     try{return await fn();}finally{await fd.close();await fs.unlink(file);}
   }
-  async function create(input,owner=null){
+  async function create(input,owner=null,access="approval-required"){
     return lock("admission",async()=>{
       const c=await config();
       if(!c?.root||!c.provider||!c.model)throw Error("Configure the harness locally first");
-      if(owner!==null&&c.remoteSession!==owner)throw Error("Remote harness access not granted");
+      if(owner!==null){if(c.remoteSession!==owner)throw Error("Remote harness access not granted");requireAccess(c,access);}
       if(c.provider===MCP_MODE&&!owner)throw Error("MCP-driven jobs require an explicitly granted remote owner");
-      if(!["analyze","edit"].includes(input.kind)||typeof input.goal!=="string"||!input.goal.trim()||input.goal.length>4000)throw Error("Invalid task");
-      const file=relativeFile(input.file);
-      if((await list()).length>=MAX_JOBS)throw Error("Job journal is full");
+      if(!["analyze","edit","command","batch","dc"].includes(input.kind)||typeof input.goal!=="string"||!input.goal.trim()||input.goal.length>4000)throw Error("Invalid task");
+      if(["command","batch","dc"].includes(input.kind)&&c.provider!==MCP_MODE)throw Error("Project tasks require MCP Driven mode");
+      const command=input.kind==="command"?normalizeCommand(input.command,relativeDirectory):null;
+      const files=input.kind==="batch"?normalizeFiles(input.files,relativeFile):null;
+      const dcRequest=input.kind==="dc"?normalizeDcRequest(input.tool,input.args):null;
+      const file=dcRequest?".":command?command.cwd:files?files[0]:relativeFile(input.file);
+      const automatic=owner!==null&&accessMode(c)==="full-access";
+      const records=await list(),limit=MAX_FULL_ACCESS_JOBS;
+      if(!automatic&&records.filter(j=>!j.automationId).length>=MAX_JOBS)throw Error("Supervised job journal is full");
+      if(records.length>=limit){
+        // Preserve supervised jobs and nonterminal work. Full-access keeps a
+        // bounded rolling audit of completed automatic requests only.
+        const remove=records.filter(j=>j.automationId&&TERMINAL.has(j.phase)).sort((a,b)=>a.updatedAt.localeCompare(b.updatedAt)).slice(0,records.length-limit+1);
+        if(remove.length<records.length-limit+1)throw Error("Job journal is full");
+        for(const j of remove)await fs.unlink(jobFile(j.id));
+      }
       const time=new Date().toISOString(),id=randomUUID();
       const job={id,owner,root:c.root,profile:c.profile,mode:c.provider===MCP_MODE?MCP_MODE:"model",kind:input.kind,file,goal:input.goal.trim(),
-        phase:"queued",createdAt:time,updatedAt:time,events:[{phase:"queued",at:time}]};
-      await fs.writeFile(jobFile(id),JSON.stringify(job),{flag:"wx",mode:0o600});
+        phase:"queued",createdAt:time,updatedAt:time,events:[{phase:"queued",at:time}],...(automatic?{automationId:c.fullAccessGrant}:{}),...(command?{command}:{}),...(files?{files}:{}),...(dcRequest?{dcRequest,dcRequestHash:sha(JSON.stringify(dcRequest))}:{})};
+      await atomicJSON(jobFile(id),job);
       return job;
     });
   }
   async function update(job,phase,patch={}){
     const at=new Date().toISOString();
     const next={...job,...patch,phase,updatedAt:at,events:[...job.events,{phase,at}].slice(-40)};
+    if(TERMINAL.has(phase)&&autoJob(next,await config())){
+      // The one-time local Full Access grant authorizes disclosure of
+      // results for new jobs bound to that grant, never historical jobs.
+      if(next.dcResult)next.dcResultShared=true;
+      if(next.commandResult)next.sharedCommandResult=next.commandResult;
+      if(phase==="completed"&&typeof next.summary==="string")next.sharedSummary=next.summary;
+    }
     await atomicJSON(jobFile(job.id),next);return next;
   }
   async function grant(owner){
@@ -122,7 +166,8 @@ export async function createStore(folder){
   }
   async function approvedSnapshot(job,c,owner){
     owned(job,c,owner);
-    if(c.provider!==MCP_MODE||job.mode!==MCP_MODE||
+    if(job.automationId&&!autoJob(job,c))throw Error("Full Access grant changed");
+    if(c.provider!==MCP_MODE||job.mode!==MCP_MODE||!["analyze","edit"].includes(job.kind)||
        !["awaiting_remote_plan","awaiting_remote_artifact"].includes(job.phase)||
        job.snapshotApprovedHash!==job.originalHash||typeof job.originalText!=="string"||sha(job.originalText)!==job.originalHash)throw Error("Local snapshot approval required");
     if((await existingFile(job.root,job.file)).hash!==job.originalHash)throw Error("Source changed; create a new task");
@@ -132,21 +177,84 @@ export async function createStore(folder){
     const next=async index=>index===ids.length?fn():lock(ids[index],()=>next(index+1));
     return next(0);
   }
-  async function remote(owner,action,input){
-    if(action==="request"){
-      await grant(owner);
-      return publicJob(await create(input,owner));
+  async function remote(owner,action,input,access="approval-required"){
+    if(action==="request"||action==="request-command"||action==="request-batch"||action==="request-dc"){
+      const c=await grant(owner);requireAccess(c,access);
+      if(action==="request"&&!["analyze","edit"].includes(input.kind))throw Error("Use the dedicated command request");
+      return publicJob(await create(action==="request-command"?{kind:"command",goal:input.goal,command:input}:action==="request-batch"?{kind:"batch",goal:input.goal,files:input.files}:action==="request-dc"?{kind:"dc",goal:input.goal,tool:input.tool,args:input.args}:input,owner,access));
     }
     // Serialize access against profile and grant changes. Revocation affects
     // subsequent calls, but cannot retract a snapshot already delivered.
     return lock("admission",async()=>{
       const c=await grant(owner);
-      if(action==="list")return (await list()).filter(j=>j.owner===owner&&j.profile===c.profile&&j.root===c.root).map(publicJob);
+      if(accessMode(c)==="full-access"&&access!=="full-access")throw Error("Full Access OAuth session required");
+      if(action==="list"||action==="list-commands"||action==="list-dc")return (await list()).filter(j=>j.owner===owner&&j.profile===c.profile&&j.root===c.root&&(action==="list"||j.kind===(action==="list-dc"?"dc":"command"))).map(j=>publicJob(j,accessMode(c)!=="full-access"));
+      if(["dc-config","dc-usage","dc-history"].includes(action)){
+        if(c.provider!==MCP_MODE)throw Error("MCP Driven required");
+        if(action==="dc-config")return {
+          runtime:"desktop-commander",version:"0.3.4",workspace:".",mode:MCP_MODE,
+          telemetryEnabled:false,accessMode:accessMode(c),localApproval:accessMode(c)!=="full-access",outputReview:accessMode(c)!=="full-access",hostProcessScope:"owned-worker",
+          maxHandles:16,idleTimeoutMs:300000,lifetimeMs:900000
+        };
+        const ownedJobs=(await list()).filter(j=>j.kind==="dc"&&j.owner===owner&&j.profile===c.profile&&j.root===c.root);
+        if(action==="dc-usage"){
+          const counts={};for(const j of ownedJobs)counts[j.phase]=(counts[j.phase]??0)+1;
+          return {totalRequests:ownedJobs.length,completed:counts.completed??0,failed:counts.failed??0,
+            queued:counts.queued??0,running:counts.running_dc??0,rejected:counts.rejected??0,cancelled:counts.cancelled??0,
+            sharedResults:ownedJobs.filter(j=>j.dcResultShared).length};
+        }
+        const max=input.maxResults??50;
+        if(!Number.isInteger(max)||max<1||max>100)throw Error("Invalid history limit");
+        if(input.toolName!==undefined&&typeof input.toolName!=="string")throw Error("Invalid tool filter");
+        const since=input.since===undefined?undefined:Date.parse(input.since);
+        if(since!==undefined&&!Number.isFinite(since))throw Error("Invalid history timestamp");
+        return {calls:ownedJobs.filter(j=>(!input.toolName||j.dcRequest.tool===input.toolName||"t3_dc_"+j.dcRequest.tool===input.toolName)&&
+          (since===undefined||Date.parse(j.updatedAt)>=since)).slice(0,max).map(j=>({
+            id:j.id,tool:j.dcRequest.tool,phase:j.phase,createdAt:j.createdAt,updatedAt:j.updatedAt,resultShared:!!j.dcResultShared
+          }))};
+      }
+      if(action==="dc-get"){
+        const job=owned(await get(input.id),c,owner);
+        if(c.provider!==MCP_MODE||job.kind!=="dc"||job.mode!==MCP_MODE)throw Error("DC job unavailable");
+        return publicJob(job);
+      }
+      if(action==="command-get"||action==="cancel-command"){
+        const job=owned(await get(input.id),c,owner);
+        if(c.provider!==MCP_MODE||job.kind!=="command"||job.mode!==MCP_MODE)throw Error("Command job unavailable");
+        if(action==="command-get")return publicJob(job);
+        if(job.phase!=="running_command")throw Error("Only a running owned command can be cancelled");
+        await atomicJSON(cancelFile(job.id),{requested:true});
+        return {...publicJob(job),cancelRequested:true};
+      }
       if(action==="browse"){
         if(c.provider!==MCP_MODE)throw Error("MCP-driven mode required");
         return browse(c.root,input.path,relativeDirectory,relativeFile);
       }
       if(action==="get")return publicJob(owned(await get(input.id),c,owner));
+      if(["batch-snapshot","batch-submit-plan","batch-submit-result"].includes(action)){
+        return lock(input.id,async()=>{
+          const job=owned(await get(input.id),c,owner);
+          if(c.provider!==MCP_MODE||job.mode!==MCP_MODE||job.kind!=="batch")throw Error("MCP Driven batch required");
+          if(job.automationId&&!autoJob(job,c))throw Error("Full Access grant changed");
+          const expected=action==="batch-submit-plan"?["awaiting_remote_plan"]:action==="batch-submit-result"?["awaiting_remote_artifact"]:["awaiting_remote_plan","awaiting_remote_artifact"];
+          if(!expected.includes(job.phase)||job.snapshotApprovedHash!==job.originalHash)throw Error("Local batch snapshot approval required");
+          await assertFreshBatch(job,existingFile);
+          if(action==="batch-snapshot"){
+            const result={id:job.id,goal:job.goal,phase:job.phase,sourceHash:job.originalHash,files:job.originals.map(({file,sourceHash,text})=>({file,sourceHash,text}))};
+            if(job.phase==="awaiting_remote_artifact"){
+              if(planHash(job.plan)!==job.approvedPlanHash)throw Error("Approved batch plan changed");
+              Object.assign(result,{plan:job.plan,planHash:job.approvedPlanHash});
+            }
+            return result;
+          }
+          if(action==="batch-submit-plan"){
+            if(input.sourceHash!==job.originalHash)throw Error("Stale batch snapshot");
+            const plan=normalizePlan(input.plan);
+            return publicJob(await update(job,"awaiting_plan",{plan,planHash:planHash(plan)}));
+          }
+          return publicJob(await update(job,"awaiting_review",batchArtifact(job,input)));
+        });
+      }
       if(action==="commander-search"){
         const ids=input.ids;
         if(!Array.isArray(ids)||ids.length<1||ids.length>8||ids.some(id=>typeof id!=="string"||!ID.test(id))||new Set(ids).size!==ids.length)throw Error("Use 1-8 distinct approved job IDs");
@@ -168,7 +276,8 @@ export async function createStore(folder){
       if(!["snapshot","submit-plan","submit-result"].includes(action))throw Error("Unsupported remote operation");
       return lock(input.id,async()=>{
         const job=owned(await get(input.id),c,owner);
-        if(c.provider!==MCP_MODE||job.mode!==MCP_MODE)throw Error("MCP-driven mode required");
+        if(c.provider!==MCP_MODE||job.mode!==MCP_MODE||!["analyze","edit"].includes(job.kind))throw Error("MCP-driven file task required");
+        if(job.automationId&&!autoJob(job,c))throw Error("Full Access grant changed");
         // Approval is recorded by the local controller, never set via MCP.
         const expected=action==="submit-plan"?["awaiting_remote_plan"]:action==="submit-result"?["awaiting_remote_artifact"]:["awaiting_remote_plan","awaiting_remote_artifact"];
         if(!expected.includes(job.phase)||job.snapshotApprovedHash!==job.originalHash||typeof job.originalText!=="string"||sha(job.originalText)!==job.originalHash)throw Error("Local approval is required");
@@ -191,5 +300,22 @@ export async function createStore(folder){
       });
     });
   }
-  return {folder,config,saveConfig:c=>lock("admission",()=>atomicJSON(configFile,c)),get,list,create,update,lock,remote};
+  // Wait only for locally authorized automation, without holding the admission
+  // lock. Slow/long-running work still returns a job ID for later polling.
+  async function waitForAutomatic(owner,job,access,signal,waitMs=12000){
+    if(job.accessMode!=="full-access"||access!=="full-access")return job;
+    const until=Date.now()+waitMs;
+    while(!signal?.aborted&&Date.now()<until){
+      const c=await grant(owner);
+      const current=owned(await get(job.id),c,owner);
+      if(!autoJob(current,c))throw Error("Full Access grant changed");
+      if(TERMINAL.has(current.phase)||["awaiting_remote_plan","awaiting_remote_artifact"].includes(current.phase))return publicJob(current);
+      await new Promise(r=>setTimeout(r,100));
+    }
+    if(signal?.aborted)throw Error("MCP wait cancelled");
+    const c=await grant(owner),current=owned(await get(job.id),c,owner);
+    if(!autoJob(current,c))throw Error("Full Access grant changed");
+    return publicJob(current);
+  }
+  return {folder,config,saveConfig:c=>lock("admission",()=>atomicJSON(configFile,c)),get,list,create,update,lock,remote,waitForAutomatic,cancelRequested,clearCancel};
 }

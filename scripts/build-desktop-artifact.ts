@@ -3880,6 +3880,11 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
     for (const name of [
       "store.mjs",
       "mcp-driven.mjs",
+      "process-runner.mjs",
+      "batch.mjs",
+      "dc-policy.mjs",
+      "dc-worker.mjs",
+      "dc-native-child.mjs",
       "models.mjs",
       "controller.mjs",
       "harness-panel.mjs",

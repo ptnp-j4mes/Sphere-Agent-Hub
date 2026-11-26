@@ -1,0 +1,208 @@
+import { pathToFileURL } from "node:url";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { EnvironmentId } from "@t3tools/contracts";
+import { expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import { McpSchema, McpServer } from "effect/ai";
+import * as McpHttpServer from "../../McpHttpServer.ts";
+import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
+import * as McpInvocationContext from "../../McpInvocationContext.ts";
+
+const scope: McpInvocationContext.McpInvocationScope = {
+  environmentId: EnvironmentId.make("native-dc-integration"),
+  requestNamespace: "client:dc-integration",
+  thread: undefined,
+  client: { sessionId: "dc-integration", label: "DC fixture", access: "approval-required" },
+  capabilities: new Set(["orchestration"]),
+  issuedAt: 1,
+};
+const client = McpSchema.McpServerClient.of({
+  clientId: 1,
+  clientCapabilities: {},
+  clientInfo: { name: "dc-integration", version: "1.0" },
+  protocolVersion: "2025-06-18",
+  initializePayload: {
+    protocolVersion: "2025-06-18",
+    capabilities: {},
+    clientInfo: { name: "dc-integration", version: "1.0" },
+  },
+  getClient: Effect.die("unused"),
+});
+
+it.effect("native DC MCP aliases queue owned requests without remote execution or disclosure", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const temp = yield* fs.makeTempDirectoryScoped({ prefix: "t3-native-dc-mcp-" });
+    const base = yield* fs.realPath(temp);
+    const root = path.join(base, "workspace");
+    const state = path.join(base, "harness");
+    yield* fs.makeDirectory(root, { mode: 0o700 });
+    yield* fs.makeDirectory(state, { mode: 0o700 });
+    yield* fs.writeFileString(path.join(root, "note.txt"), "original");
+    yield* fs.writeFileString(
+      path.join(state, "config.json"),
+      JSON.stringify({
+        root,
+        provider: "mcp-driven",
+        model: "chatgpt-mcp",
+        profile: "fixture",
+        remoteSession: "dc-integration",
+      }),
+      { mode: 0o600 },
+    );
+    const modulePath = path.resolve(
+      import.meta.dirname,
+      "../../../../../../integrations/harness/store.mjs",
+    );
+    const env = { T3_HARNESS_MODULE: modulePath, T3_HARNESS_STATE: state };
+    const previous = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
+    yield* Effect.acquireRelease(
+      Effect.sync(() => Object.assign(process.env, env)),
+      () =>
+        Effect.sync(() => {
+          for (const [key, value] of Object.entries(previous)) {
+            if (value === undefined) delete process.env[key];
+            else process.env[key] = value;
+          }
+        }),
+    );
+    const server = yield* McpServer.McpServer;
+    const call = (name: string, args: Record<string, unknown>, invocation = scope) =>
+      server
+        .callTool({ name, arguments: args })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+    const other = { ...scope, client: { ...scope.client!, sessionId: "other-client" } };
+    const readOnly: McpInvocationContext.McpInvocationScope = {
+      ...scope,
+      client: { ...scope.client!, access: "read-only" },
+    };
+    expect((yield* call("t3_dc_read_file", { path: "note.txt" }, other)).isError).toBe(true);
+    expect(
+      (yield* call("t3_dc_write_file", { path: "note.txt", content: "changed" }, readOnly)).isError,
+    ).toBe(true);
+    expect((yield* call("t3_dc_read_file", { path: "../note.txt" })).isError).toBe(true);
+    const queued = yield* call("t3_dc_write_file", {
+      path: "note.txt",
+      content: "changed",
+      mode: "rewrite",
+    });
+    expect(queued.isError).not.toBe(true);
+    expect(queued.structuredContent).toMatchObject({
+      kind: "dc",
+      dcTool: "write_file",
+      phase: "queued",
+    });
+    const id = (queued.structuredContent as { id: string }).id;
+    expect(yield* fs.readFileString(path.join(root, "note.txt"))).toBe("original");
+    const status = yield* call("t3_dc_get_result", { id });
+    expect(status.structuredContent).toMatchObject({ id, phase: "queued" });
+    expect(status.structuredContent).not.toHaveProperty("dcResult");
+    expect(status.structuredContent).not.toHaveProperty("dcRequest");
+    expect((yield* call("t3_dc_get_result", { id }, other)).isError).toBe(true);
+    expect((yield* call("t3_dc_get_config", {})).structuredContent).toMatchObject({
+      version: "0.3.4",
+      telemetryEnabled: false,
+      hostProcessScope: "owned-worker",
+    });
+    expect((yield* call("t3_dc_get_usage_stats", {})).structuredContent).toMatchObject({
+      totalRequests: 1,
+      queued: 1,
+      sharedResults: 0,
+    });
+    expect(
+      (yield* call("t3_dc_get_recent_tool_calls", { toolName: "write_file" })).structuredContent,
+    ).toMatchObject({ calls: [{ id, tool: "write_file", phase: "queued", resultShared: false }] });
+    expect((yield* call("t3_dc_list_requests", {})).structuredContent).toMatchObject({
+      jobs: [{ id, kind: "dc" }],
+    });
+    yield* fs.writeFileString(
+      path.join(state, "config.json"),
+      JSON.stringify({
+        root,
+        provider: "mcp-driven",
+        model: "chatgpt-mcp",
+        profile: "fixture",
+        remoteSession: null,
+      }),
+      { mode: 0o600 },
+    );
+    expect((yield* call("t3_dc_get_result", { id })).isError).toBe(true);
+
+    // Real local controller and real native DC worker. Only this fixture
+    // supplies the trusted local session authorization callback.
+    const fullScope: McpInvocationContext.McpInvocationScope = {
+      ...scope,
+      client: { ...scope.client!, access: "full-access" },
+    };
+    const harnessDir = path.dirname(modulePath);
+    const controllerModule = path.join(harnessDir, "controller.mjs");
+    const runtime = path.resolve(harnessDir, "../desktop-commander");
+    const controller = yield* Effect.acquireRelease(
+      Effect.promise(async () => {
+        const mod: {
+          createHarness(input: {
+            folder: string;
+            runtimeDir: string;
+            dcRuntimeDir: string;
+            authorizeFullAccess: (id: string) => Promise<boolean>;
+          }): Promise<{
+            setRemote(id: string | null, mode?: string): Promise<void>;
+            close(): Promise<void>;
+          }>;
+        } = await import(pathToFileURL(controllerModule).href);
+        return mod.createHarness({
+          folder: state,
+          runtimeDir: path.join(base, "sdk"),
+          dcRuntimeDir: runtime,
+          authorizeFullAccess: async (id) => id === "dc-integration",
+        });
+      }),
+      (h) => Effect.promise(() => h.close()),
+    );
+    yield* Effect.promise(() => controller.setRemote("dc-integration", "full-access"));
+    const fullConfig = yield* call("t3_dc_get_config", {}, fullScope);
+    expect(fullConfig.structuredContent).toMatchObject({
+      accessMode: "full-access",
+      localApproval: false,
+      outputReview: false,
+    });
+    expect((yield* call("t3_dc_write_file", { path: "denied.txt", content: "no" })).isError).toBe(
+      true,
+    );
+    const result = yield* call(
+      "t3_dc_write_file",
+      { path: "automatic.txt", content: "no approval clicks" },
+      fullScope,
+    );
+    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent).toMatchObject({
+      kind: "dc",
+      accessMode: "full-access",
+      phase: "completed",
+      dcResult: { isError: false },
+    });
+    expect(yield* fs.readFileString(path.join(root, "automatic.txt"))).toBe("no approval clicks");
+    const read = yield* call("t3_dc_read_file", { path: "automatic.txt" }, fullScope);
+    expect(read.structuredContent).toMatchObject({
+      phase: "completed",
+      dcResult: { text: expect.stringContaining("no approval clicks") },
+    });
+    yield* Effect.promise(() => controller.setRemote(null));
+    expect((yield* call("t3_dc_get_config", {}, fullScope)).isError).toBe(true);
+  }).pipe(
+    Effect.provide(
+      McpHttpServer.layerHarnessToolkit.pipe(
+        Layer.provideMerge(McpServer.McpServer.layer),
+        Layer.provideMerge(McpToolAccessTestkit.liveThreadsLayer),
+        Layer.provideMerge(NodeServices.layer),
+      ),
+    ),
+  ),
+);

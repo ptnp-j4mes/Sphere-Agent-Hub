@@ -34,8 +34,9 @@ syntax parse, bounded plain text. Other file formats may be analyzed but
 cannot be applied until supported validation exists. These are syntax
 checks, not whole-project tests, lint or security/business-rule verification.
 
-No arbitrary shell tool, file creation, multi-file edit, auto-repair or
-worker delegation is exposed by the harness. Job artifacts and hashes
+The optional model-provider single-file workflow does not expose shell tools,
+file creation, multi-file editing, auto-repair or worker delegation. MCP
+Driven has separate supervised batch, project-command and native DC paths. Job artifacts and hashes
 persist in a private journal. Interrupted apply states are not retried
 automatically. Inspect the file and journal before creating a new job.
 This is not an OS-level sandbox or a production multi-tenant service.
@@ -44,10 +45,11 @@ This is not an OS-level sandbox or a production multi-tenant service.
 
 The existing Dev Relay continues to be the network transport. In the local
 Harness panel select an active MCP OAuth session and grant requests. The
-session must also be allowed supervised writes by T3. Remote tools:
+session must also have the corresponding OAuth access level in T3. Remote tools:
 t3_harness_request, t3_harness_get, t3_harness_list.
-They queue jobs and read only that client's status. The Mac owner approves
-all model calls, exact edits and any result summary shared back remotely.
+They queue jobs and read only that client's status. Supervised access
+requires local approvals. MCP Driven Full Access automatically advances
+new eligible jobs and shares their results; no model call is involved.
 Revoke the grant to block new requests and status reads; also revoke the
 OAuth session in T3 when removing ChatGPT access. Profile changes invalidate
 old task admission. No remote authorization is granted by default.
@@ -65,8 +67,8 @@ This is a native T3 workflow inspired by Claude Code's documented tooling
 and permissions, not a copy or unauthenticated execution of its proprietary
 runtime.
 
-The MCP client may browse eligible names one directory at a time and request
-a task. Inspect the exact source locally, then approve sharing its snapshot.
+In Supervised Access, the MCP client may browse eligible names one directory
+at a time and request a task. Inspect the exact source locally, then approve sharing its snapshot.
 The MCP client reads the approved snapshot and submits a plan; locally approve
 that plan. The client reads the approved plan and submits analysis or exact
 oldText/newText edits (or a complete bounded replacement). Locally review,
@@ -76,12 +78,12 @@ and state. Local approval is not an MCP tool.
 New tools: t3_harness_browse, t3_harness_snapshot, t3_harness_submit_plan,
 t3_harness_submit_result. Existing request/get/list tools also work.
 All calls are scoped to the selected profile and one explicitly granted
-OAuth session. A grant includes eligible filenames; source content requires
-separate approval. Only the approved snapshot can be read. Hashes bind the
+OAuth session. A supervised grant includes eligible filenames; source content
+requires separate approval. Full Access automatically releases the snapshot. Only the approved snapshot can be read. Hashes bind the
 source, plan and proposal. Revoke the grant to refuse subsequent calls;
-previously disclosed data cannot be recalled. MCP-driven tasks are bounded
-to one existing UTF-8 file up to 24 KiB. No arbitrary shell, automatic
-multi-file changes, or project-wide test execution is provided in this mode.
+previously disclosed data cannot be recalled. MCP-driven tasks support a single existing UTF-8 file up to 24 KiB, a batch
+of 2-8 existing source files (48 KiB aggregate), and locally approved finite
+project commands, and separately approved native DC operations.
 
 ## T3 Commander Engine 0.1.0
 
@@ -111,10 +113,109 @@ files, a pre-commit source hash check, and a final applied hash check.
 Interrupted or failed commits are not automatically retried. The journal
 still keeps the original and proposed contents for review. A concurrent
 local writer can still race the final check: this is not an OS sandbox or
-transactional multi-file writer. Multi-file reads use separate approved
-jobs; writes remain one file per job. Native terminal/process sessions and
-project-wide test recipes are not yet part of this new workflow; existing
-separate export-folder DC recipe tools remain unchanged.
+transactional multi-file writer. The batch path uses one approved snapshot and plan for up to eight existing
+files. Changed files are validated separately; a failed apply compensates
+only where the applied content still matches the reviewed hash. Inspect
+conflicting files and the journal before retrying. No filesystem transaction
+or recovery guarantee is implied.
+
+## Project commands (model-free)
+
+Use t3_commander_start_process with program, argv, relative cwd and timeout
+to queue test, lint, typecheck, build or other supported toolchain commands.
+The local owner approves the resolved executable and exact invocation in
+Supervised Access. Full Access automatically approves the finite command.
+The runner uses a private temporary HOME, no inherited credential variables,
+no shell, a 100-600000 ms timeout and an 8 KiB tail per output stream.
+t3_commander_list_processes and t3_commander_read_process_output return
+owned job status; output is released after local review in Supervised Access or automatically
+in Full Access.
+t3_commander_terminate_process requests cancellation of the owned running
+process group. Arbitrary host PIDs, interactive stdin and detached external
+processes are not managed by this finite command runner. Use the separately
+supervised native DC tools for interactive sessions. Commands execute with local OS privileges; an
+approved project script may access the filesystem or network. This is not
+an OS sandbox and the runner is T3-owned, not the complete DC TerminalManager.
+The official Claude SDK remains an optional authenticated model runtime;
+MCP Driven never calls it. Existing export-folder DC recipes remain unchanged.
+
+## Native Desktop Commander compatibility
+
+Choose MCP Driven, select a dedicated workspace, and grant the intended
+OAuth session. In Supervised Access, call a t3_dc_* tool; select its queued job in the local
+Harness panel and inspect its entire argument JSON before selecting Review
+and run DC tool. The first approved operation opens a persistent local
+worker from the pinned DC 0.3.4 runtime (auto-extracted from the packaged
+archive if missing). T3 calls upstream filesystem, search, edit and
+terminal handlers through a private stdio MCP adapter; the public DC
+server and feedback routes are not started. No model call is involved.
+
+The 18 native operations are read_file, read_multiple_files, write_file,
+write_pdf, create_directory, list_directory, move_file, get_file_info,
+edit_block, start_search, get_more_search_results, stop_search,
+list_searches, start_process, read_process_output, interact_with_process,
+force_terminate and list_sessions. Prefix each with t3_dc_. Arguments
+match the supported subset of upstream names. For write_pdf modifications,
+pass a JSON-encoded operations array as content and a new outputPath.
+For Excel range edits, use range and a two-dimensional content array.
+All direct paths are relative to the approved workspace. Native
+read_file results are text-only; image/media items are counted and
+omitted. URL reads, hidden search and custom renderer options are disabled.
+
+Poll t3_dc_get_result with the returned job id. The completed output
+remains private in Supervised Access until the Mac owner selects Share
+reviewed result. Full Access automatically shares it.
+structuredJson contains bounded machine-readable PID/search ID and
+state information; use those IDs for later interactive calls. Each later
+call is also queued for local approval in Supervised Access; Full Access
+runs it automatically. Result text is limited to 16 KiB
+and truncation is explicit. A completed request is a completed tool
+invocation, not proof that its interactive process has exited.
+
+list_processes and kill_process are scoped aliases for list_sessions and
+force_terminate. get_config, get_usage_stats and get_recent_tool_calls
+read only T3-owned policy and this session's journal metadata. Raw config
+mutation, upstream telemetry/feedback and machine-wide process enumeration
+are not exposed. t3_dc_list_requests lists the owned queued/completed jobs.
+
+The worker runs in its own process group with a temporary HOME and a
+minimal environment. It is closed on local grant/profile change, Close DC
+session, app shutdown, five minutes of inactivity, or fifteen minutes total.
+It accepts at most 16 process handles and 16 search handles per worker.
+Old handles cannot be used with a new worker. Closing cannot guarantee
+termination of a program that explicitly escapes its process group.
+The policy rejects path escapes, symlinks, sensitive direct paths, hardlinked
+files, and stale reviewed write targets; it is not an OS sandbox. Shell
+commands, recursive search and document rendering can encounter restricted
+local data or access the network under OS permissions. Approve only
+trusted commands and review output before sharing. Native writes are
+not automatically syntax-validated or rolled back; use supervised
+single-file/batch tasks when those guarantees are required.
+
+## Full Access lifecycle
+
+Use the Full Access button in Remote access only for an active OAuth client
+already granted T3 full-access. The local confirmation describes the local
+OS execution and automatic output disclosure risk. The controller checks
+the session against the local backend; the MCP server independently checks
+the token's full-access ceiling. Each new job has a grant epoch. Existing
+supervised jobs are not promoted. A single automatic controller advances
+eligible stages in the background even when the Harness panel is closed.
+It does not call a model. For DC and command jobs, terminal output is
+published atomically in the job journal; MCP requests wait up to 12 seconds
+before returning a task ID for polling. Full Access lists show metadata,
+not all historical outputs. The journal keeps at most 256 records, pruning
+only old terminal Full Access records as needed; the supervised limit is
+100 jobs.
+
+Revoke remains available while a job runs, aborts the current stage, and
+closes the DC worker. Expired OAuth sessions are checked against the local
+backend. Full Access grants are cleared at shutdown and startup to prevent
+replaying queued work after a crash; re-enable the chosen client after
+restart. The direct file policy, process ownership, source hash and syntax
+checks remain. Native shell operations run with the local user's OS
+permissions and are not sandboxed. An arbitrary external process that
+escapes the worker's process group may survive cancellation.
 
 Rebuild the vendored distribution from the local fork with the pinned
 TypeScript 6.0.3 and fastest-levenshtein 1.0.16 packages into a new directory,

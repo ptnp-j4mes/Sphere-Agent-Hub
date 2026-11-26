@@ -1,0 +1,211 @@
+/** Persistent, local-only Desktop Commander worker owned by T3 Electron.
+ * One worker per granted profile, no extra user-started MCP server. */
+import fs from "node:fs/promises";
+import path from "node:path";
+import os from "node:os";
+import {spawn,execFile} from "node:child_process";
+import {promisify} from "node:util";
+import {createRequire} from "node:module";
+import {fileURLToPath} from "node:url";
+import {DC_NAMES,prepareDcRequest} from "./dc-policy.mjs";
+
+const exec=promisify(execFile);
+const VERSION="0.3.4";
+const adapter=fileURLToPath(new URL("./dc-native-child.mjs",import.meta.url));
+const SDK_VERSION="1.32.1";
+const MAX_RESPONSE=16*1024;
+const IDLE=5*60*1000, LIFETIME=15*60*1000;
+const BLOCKED=["mkfs","format","mount","umount","fdisk","dd","parted","diskpart","sudo","su","passwd","adduser","useradd","usermod","groupadd","chsh","visudo","shutdown","reboot","halt","poweroff","init","iptables","firewall","netsh","sfc","bcdedit","reg","net","sc","runas","cipher","takeown"];
+const delay=ms=>new Promise(r=>setTimeout(r,ms));
+
+async function verifiedRuntime(dir,privateOnly){
+  const st=await fs.lstat(dir);
+  if(!st.isDirectory()||st.isSymbolicLink()||await fs.realpath(dir)!==dir||
+    privateOnly&&((st.mode&0o077)||(process.getuid&&st.uid!==process.getuid())))throw Error("Unsafe DC runtime directory");
+  const child=path.join(dir,"child.mjs");
+  if(await fs.realpath(child)!==child||!(await fs.lstat(child)).isFile())throw Error("Missing DC worker");
+  const require=createRequire(path.join(dir,"package.json"));
+  const dc=JSON.parse(await fs.readFile(path.join(dir,"node_modules/@wonderwhy-er/desktop-commander/package.json"),"utf8"));
+  const sdk=JSON.parse(await fs.readFile(path.join(dir,"node_modules/@modelcontextprotocol/sdk/package.json"),"utf8"));
+  if(dc.version!==VERSION||sdk.version!==SDK_VERSION)throw Error("Unexpected DC runtime version");
+  return {dir,child,require};
+}
+
+export async function ensureDcRuntime(dir,archive){
+  if(!path.isAbsolute(dir))throw Error("Local runtime path must be absolute");
+  try{return await verifiedRuntime(dir,!!archive);}catch(e){if(e.code!=="ENOENT"||!archive)throw e;}
+  // The archive is a trusted packaged app resource, not a remote path.
+  const parent=path.dirname(dir);
+  const parentInfo=await fs.lstat(parent);
+  if(!parentInfo.isDirectory()||parentInfo.isSymbolicLink()||await fs.realpath(parent)!==parent||(parentInfo.mode&0o077))throw Error("Unsafe DC runtime parent");
+  const staging=await fs.mkdtemp(path.join(parent,".dc-runtime-"));
+  try{
+    await exec("/usr/bin/tar",["-xzf",archive,"-C",staging],{timeout:120000,maxBuffer:8192});
+    await verifiedRuntime(staging,true);
+    await fs.writeFile(path.join(staging,".initialized"),"agent-hub-runtime-v1",{mode:0o600,flag:"wx"});
+    try{await fs.rename(staging,dir);}catch(e){if(!["EEXIST","ENOTEMPTY"].includes(e.code))throw e;}
+  }finally{await fs.rm(staging,{recursive:true,force:true});}
+  return verifiedRuntime(dir,true);
+}
+
+function workerTransport(runtime,root,env){
+  const {ReadBuffer,serializeMessage}=runtime.require("@modelcontextprotocol/sdk/shared/stdio.js");
+  const reader=new ReadBuffer({maxBufferSize:8*1024*1024});
+  let child,closed=false,closing,closeNotified=false;
+  const transport={
+    async start(){
+      if(child||closed)throw Error("DC worker cannot restart");
+      child=spawn(process.execPath,[adapter,runtime.dir],{cwd:root,env,detached:true,shell:false,stdio:["pipe","pipe","pipe"]});
+      child.stderr.resume();
+      child.on("error",e=>transport.onerror?.(e));
+      child.stdin.on("error",e=>transport.onerror?.(e));
+      child.stdout.on("data",chunk=>{
+        try{
+          reader.append(chunk);
+          for(let message;(message=reader.readMessage())!==null;)transport.onmessage?.(message);
+        }catch(e){transport.onerror?.(e);void transport.close();}
+      });
+      child.once("exit",()=>{void transport.close();});
+      await new Promise((resolve,reject)=>{child.once("spawn",resolve);child.once("error",reject);});
+    },
+    async send(message){
+      if(closed||!child||child.stdin.destroyed)throw Error("DC worker closed");
+      await new Promise((resolve,reject)=>child.stdin.write(serializeMessage(message),e=>e?reject(e):resolve()));
+    },
+    async close(){
+      if(closing)return closing;
+      closed=true;
+      closing=(async()=>{
+        const pid=child?.pid;
+        // Only signal the process group created by this transport.
+        // Descendants that explicitly escape the group are not sandboxed.
+        if(pid){
+          const signal=s=>{try{process.kill(-pid,s);return true;}catch(e){if(e.code==="ESRCH")return false;throw e;}};
+          try{if(signal("SIGTERM")){await delay(350);signal("SIGKILL");}}catch{}
+        }
+        child?.stdin.destroy();child?.stdout.destroy();child?.stderr.destroy();
+        reader.clear();
+        if(!closeNotified){closeNotified=true;transport.onclose?.();}
+      })();
+      return closing;
+    },
+    get closed(){return closed;}
+  };
+  return transport;
+}
+
+function boundedResult(result){
+  const parts=[];let omittedMedia=result.structuredContent?.t3OmittedMedia??0,truncated=result.structuredContent?.t3Truncated===true;
+  for(const c of result.content??[]){
+    if(c?.type==="text"&&typeof c.text==="string")parts.push(c.text);
+    else omittedMedia++;
+  }
+  let text=parts.join("\n");
+  if(Buffer.byteLength(text)>MAX_RESPONSE){
+    text=Buffer.from(text).subarray(0,MAX_RESPONSE).toString("utf8");truncated=true;
+  }
+  // Keep the most useful typed state, not arbitrary large structured payloads.
+  const raw=result.structuredContent??{},state={};
+  for(const k of ["pid","sessionId","status","shell","outcome","isComplete","totalResults","exitCode","signal","hasMoreResults","returnedCount","nextOffset","truncated","shownLines","totalLines"]){
+    const v=raw[k];if((typeof v==="string"&&v.length<=256)||typeof v==="number"&&Number.isFinite(v)||typeof v==="boolean"||v===null)state[k]=v;
+  }
+  return {isError:result.isError===true,text,truncated,omittedMedia,structuredJson:JSON.stringify(state)};
+}
+
+export function createDcGateway({runtimeDir,archive,guard=async()=>{}}){
+  let worker=null,opening=null;
+  async function close(){
+    const pending=opening;
+    if(pending)await pending.catch(()=>{});
+    const current=worker;worker=null;
+    if(!current)return;
+    clearTimeout(current.idle);clearTimeout(current.lifetime);clearInterval(current.watch);
+    try{await current.transport.close();}finally{await fs.rm(current.home,{recursive:true,force:true});}
+  }
+  function arm(current){
+    clearTimeout(current.idle);
+    current.idle=setTimeout(()=>{if(worker===current)void close().catch(()=>{});},IDLE);
+    current.idle.unref?.();
+  }
+  async function open(job){
+    if(process.platform==="win32")throw Error("Native DC worker currently supports macOS/Linux");
+    if(!runtimeDir)throw Error("DC runtime unavailable");
+    const runtime=await ensureDcRuntime(runtimeDir,archive);
+    const home=await fs.mkdtemp(path.join(os.tmpdir(),"t3-native-dc-"));
+    let transport;
+    try{
+      const config=path.join(home,".claude-server-commander");
+      await fs.mkdir(config,{mode:0o700});
+      await fs.writeFile(path.join(config,"config.json"),JSON.stringify({
+        allowedDirectories:[job.root],blockedCommands:BLOCKED,telemetryEnabled:false,pendingWelcomeOnboarding:false,
+        welcomeOnboardingEligible:false,defaultShell:"/bin/bash",fileReadLineLimit:1000,fileWriteLineLimit:500
+      }),{mode:0o600});
+      const paths=[...(process.env.PATH??"").split(path.delimiter),"/opt/homebrew/bin","/usr/local/bin","/usr/bin","/bin"].filter(p=>path.isAbsolute(p));
+      const env={HOME:home,USERPROFILE:home,XDG_CONFIG_HOME:home,XDG_CACHE_HOME:home,TMPDIR:home,
+        PATH:[...new Set(paths)].join(path.delimiter),SHELL:"/bin/bash",TERM:"dumb",
+        DESKTOP_COMMANDER_DISABLE_TELEMETRY:"1",PUPPETEER_SKIP_DOWNLOAD:"true",T3_DC_WORKER_GROUP:"1",
+        ...(process.versions.electron?{ELECTRON_RUN_AS_NODE:"1"}:{})};
+      transport=workerTransport(runtime,job.root,env);
+      const {Client}=runtime.require("@modelcontextprotocol/sdk/client/index.js");
+      const client=new Client({name:"t3-native-dc",version:"0.1.0"});
+      await client.connect(transport,{timeout:10000});
+      const catalog=await client.listTools(undefined,{timeout:10000});
+      const names=new Set(catalog.tools.map(t=>t.name));
+      if(DC_NAMES.filter(n=>!["list_processes","kill_process"].includes(n)).some(n=>!names.has(n)))throw Error("DC runtime tool catalog mismatch");
+      const current={client,transport,home,root:job.root,profile:job.profile,owner:job.owner,pids:new Set(),searches:new Set(),job};
+      worker=current;arm(current);
+      current.lifetime=setTimeout(()=>{if(worker===current)void close().catch(()=>{});},LIFETIME);
+      current.lifetime.unref?.();
+      let checking=false;
+      current.watch=setInterval(async()=>{
+        if(checking||worker!==current)return;checking=true;
+        try{await guard(current.job);if(current.transport.closed&&worker===current)await close();}
+        catch{if(worker===current)await close().catch(()=>{});}
+        finally{checking=false;}
+      },1000);
+      current.watch.unref?.();
+      return current;
+    }catch(e){
+      try{await transport?.close();}finally{await fs.rm(home,{recursive:true,force:true});}
+      throw e;
+    }
+  }
+  async function get(job){
+    if(worker&&(worker.transport.closed||worker.root!==job.root||worker.profile!==job.profile||worker.owner!==job.owner))await close();
+    if(worker)return worker;
+    opening=open(job);
+    try{return await opening;}finally{opening=null;}
+  }
+  async function call(job,prepared,signal){
+    await guard(job);
+    if(signal?.aborted)throw Error("DC call cancelled");
+    const {effectiveTool:tool,args}=prepared;
+    if(!worker&&["read_process_output","interact_with_process","force_terminate","get_more_search_results","stop_search"].includes(tool))throw Error("No active DC worker; handle expired");
+    const current=await get(job);
+    arm(current);
+    // Only handles returned by this worker may be used. No machine-wide PID
+    // listing or arbitrary kill_process forwarding is available.
+    if(["read_process_output","interact_with_process","force_terminate"].includes(tool)&&!current.pids.has(args.pid))throw Error("Process does not belong to this DC session");
+    if(["get_more_search_results","stop_search"].includes(tool)&&!current.searches.has(args.sessionId))throw Error("Search does not belong to this DC session");
+    if(tool==="start_process"&&current.pids.size>=16||tool==="start_search"&&current.searches.size>=16)throw Error("Session handle limit; restart the local DC worker");
+    await guard(job);
+    const fresh=await prepareDcRequest(job.root,job.dcRequest);
+    if(fresh.hash!==prepared.hash)throw Error("Approved DC target changed before dispatch");
+    let result;
+    try{
+      result=await current.client.callTool({name:tool,arguments:fresh.args},undefined,{timeout:60000,signal});
+    }catch(e){await close();throw e;}
+    const raw=result.structuredContent??{};
+    if(!result.isError&&tool==="start_process"){
+      if(!Number.isSafeInteger(raw.pid)||raw.pid===0){await close();throw Error("DC returned no owned PID");}
+      current.pids.add(raw.pid);
+    }
+    if(!result.isError&&tool==="start_search"){
+      if(typeof raw.sessionId!=="string"||!raw.sessionId){await close();throw Error("DC returned no search ID");}
+      current.searches.add(raw.sessionId);
+    }
+    return boundedResult(result);
+  }
+  return {call,close};
+}
+

@@ -10,6 +10,10 @@ import {
   HarnessJobList,
   HarnessBrowse,
   HarnessSnapshot,
+  HarnessBatchSnapshot,
+  DcConfig,
+  DcUsage,
+  DcHistory,
   HarnessToolkit,
   CommanderLineWindow,
   CommanderSearchResult,
@@ -40,7 +44,7 @@ export function harnessConfig(
     isAbsolute(modulePath) &&
     state &&
     isAbsolute(state)
-    ? { modulePath, state, owner: scope.client.sessionId }
+    ? { modulePath, state, owner: scope.client.sessionId, access: scope.client.access }
     : undefined;
 }
 type HarnessAction =
@@ -53,9 +57,29 @@ type HarnessAction =
   | "submit-result"
   | "commander-read-lines"
   | "commander-search"
-  | "commander-suggest";
+  | "commander-suggest"
+  | "request-command"
+  | "list-commands"
+  | "command-get"
+  | "cancel-command"
+  | "request-batch"
+  | "batch-snapshot"
+  | "batch-submit-plan"
+  | "batch-submit-result"
+  | "request-dc"
+  | "dc-get"
+  | "list-dc"
+  | "dc-config"
+  | "dc-usage"
+  | "dc-history";
 interface HarnessStore {
-  remote(owner: string, action: HarnessAction, input: unknown): Promise<unknown>;
+  remote(owner: string, action: HarnessAction, input: unknown, access: string): Promise<unknown>;
+  waitForAutomatic(
+    owner: string,
+    job: unknown,
+    access: string,
+    signal: AbortSignal,
+  ): Promise<unknown>;
 }
 function invoke(action: HarnessAction, input: unknown) {
   return Effect.gen(function* () {
@@ -64,17 +88,43 @@ function invoke(action: HarnessAction, input: unknown) {
     const config = harnessConfig(scope, process.env, path.isAbsolute);
     if (!config) return yield* denied();
     if (
-      ["request", "submit-plan", "submit-result"].includes(action) &&
+      [
+        "request",
+        "submit-plan",
+        "submit-result",
+        "request-command",
+        "cancel-command",
+        "request-batch",
+        "batch-submit-plan",
+        "batch-submit-result",
+        "request-dc",
+      ].includes(action) &&
       scope.client?.access === "read-only"
     )
       return yield* denied();
     return yield* Effect.tryPromise({
-      try: async () => {
+      try: async (signal) => {
         const loaded: { createStore: (folder: string) => Promise<HarnessStore> } = await import(
           pathToFileURL(config.modulePath).href
         );
         const store = await loaded.createStore(config.state);
-        return store.remote(config.owner, action, input);
+        const result = await store.remote(config.owner, action, input, config.access);
+        if (
+          config.access === "full-access" &&
+          [
+            "request",
+            "request-command",
+            "request-batch",
+            "request-dc",
+            "submit-plan",
+            "submit-result",
+            "batch-submit-plan",
+            "batch-submit-result",
+          ].includes(action)
+        ) {
+          return store.waitForAutomatic(config.owner, result, config.access, signal);
+        }
+        return result;
       },
       catch: refused,
     });
@@ -83,7 +133,90 @@ function invoke(action: HarnessAction, input: unknown) {
 const failure = Schema.is(OrchestratorMcpFailure);
 const mapFailure = (error: unknown) => (failure(error) ? error : refused());
 const decodeJob = Schema.decodeUnknownEffect(HarnessJobSummary);
+function queueDc(tool: string, goal: string | undefined, args: unknown) {
+  return invoke("request-dc", { tool, goal: goal ?? "Desktop Commander: " + tool, args }).pipe(
+    Effect.flatMap(decodeJob),
+    Effect.mapError(mapFailure),
+  );
+}
 export const layer = McpToolAccess.toLayer(HarnessToolkit, {
+  t3_dc_read_file: McpToolAccess.writes(({ goal, ...args }) => queueDc("read_file", goal, args)),
+  t3_dc_read_multiple_files: McpToolAccess.writes(({ goal, ...args }) =>
+    queueDc("read_multiple_files", goal, args),
+  ),
+  t3_dc_write_file: McpToolAccess.writes(({ goal, ...args }) => queueDc("write_file", goal, args)),
+  t3_dc_write_pdf: McpToolAccess.writes(({ goal, ...args }) => queueDc("write_pdf", goal, args)),
+  t3_dc_create_directory: McpToolAccess.writes(({ goal, ...args }) =>
+    queueDc("create_directory", goal, args),
+  ),
+  t3_dc_list_directory: McpToolAccess.writes(({ goal, ...args }) =>
+    queueDc("list_directory", goal, args),
+  ),
+  t3_dc_move_file: McpToolAccess.writes(({ goal, ...args }) => queueDc("move_file", goal, args)),
+  t3_dc_get_file_info: McpToolAccess.writes(({ goal, ...args }) =>
+    queueDc("get_file_info", goal, args),
+  ),
+  t3_dc_edit_block: McpToolAccess.writes(({ goal, ...args }) => queueDc("edit_block", goal, args)),
+  t3_dc_start_search: McpToolAccess.writes(({ goal, ...args }) =>
+    queueDc("start_search", goal, args),
+  ),
+  t3_dc_get_more_search_results: McpToolAccess.writes(({ goal, ...args }) =>
+    queueDc("get_more_search_results", goal, args),
+  ),
+  t3_dc_stop_search: McpToolAccess.writes(({ goal, ...args }) =>
+    queueDc("stop_search", goal, args),
+  ),
+  t3_dc_list_searches: McpToolAccess.writes(({ goal, ...args }) =>
+    queueDc("list_searches", goal, args),
+  ),
+  t3_dc_start_process: McpToolAccess.writes(({ goal, ...args }) =>
+    queueDc("start_process", goal, args),
+  ),
+  t3_dc_read_process_output: McpToolAccess.writes(({ goal, ...args }) =>
+    queueDc("read_process_output", goal, args),
+  ),
+  t3_dc_interact_with_process: McpToolAccess.writes(({ goal, ...args }) =>
+    queueDc("interact_with_process", goal, args),
+  ),
+  t3_dc_force_terminate: McpToolAccess.writes(({ goal, ...args }) =>
+    queueDc("force_terminate", goal, args),
+  ),
+  t3_dc_list_sessions: McpToolAccess.writes(({ goal, ...args }) =>
+    queueDc("list_sessions", goal, args),
+  ),
+  t3_dc_list_processes: McpToolAccess.writes(({ goal, ...args }) =>
+    queueDc("list_processes", goal, args),
+  ),
+  t3_dc_kill_process: McpToolAccess.writes(({ goal, ...args }) =>
+    queueDc("kill_process", goal, args),
+  ),
+  t3_dc_get_config: McpToolAccess.reads(() =>
+    invoke("dc-config", {}).pipe(
+      Effect.flatMap(Schema.decodeUnknownEffect(DcConfig)),
+      Effect.mapError(mapFailure),
+    ),
+  ),
+  t3_dc_get_usage_stats: McpToolAccess.reads(() =>
+    invoke("dc-usage", {}).pipe(
+      Effect.flatMap(Schema.decodeUnknownEffect(DcUsage)),
+      Effect.mapError(mapFailure),
+    ),
+  ),
+  t3_dc_get_recent_tool_calls: McpToolAccess.reads((input) =>
+    invoke("dc-history", input).pipe(
+      Effect.flatMap(Schema.decodeUnknownEffect(DcHistory)),
+      Effect.mapError(mapFailure),
+    ),
+  ),
+  t3_dc_get_result: McpToolAccess.reads((input) =>
+    invoke("dc-get", input).pipe(Effect.flatMap(decodeJob), Effect.mapError(mapFailure)),
+  ),
+  t3_dc_list_requests: McpToolAccess.reads(() =>
+    invoke("list-dc", {}).pipe(
+      Effect.flatMap((jobs) => Schema.decodeUnknownEffect(HarnessJobList)({ jobs })),
+      Effect.mapError(mapFailure),
+    ),
+  ),
   t3_harness_request: McpToolAccess.writes((input) =>
     invoke("request", input).pipe(Effect.flatMap(decodeJob), Effect.mapError(mapFailure)),
   ),
@@ -123,6 +256,39 @@ export const layer = McpToolAccess.toLayer(HarnessToolkit, {
   t3_commander_suggest_match: McpToolAccess.reads((input) =>
     invoke("commander-suggest", input).pipe(
       Effect.flatMap(Schema.decodeUnknownEffect(CommanderSuggestion)),
+      Effect.mapError(mapFailure),
+    ),
+  ),
+  t3_commander_start_process: McpToolAccess.writes((input) =>
+    invoke("request-command", input).pipe(Effect.flatMap(decodeJob), Effect.mapError(mapFailure)),
+  ),
+  t3_commander_list_processes: McpToolAccess.reads(() =>
+    invoke("list-commands", {}).pipe(
+      Effect.flatMap((jobs) => Schema.decodeUnknownEffect(HarnessJobList)({ jobs })),
+      Effect.mapError(mapFailure),
+    ),
+  ),
+  t3_commander_read_process_output: McpToolAccess.reads((input) =>
+    invoke("command-get", input).pipe(Effect.flatMap(decodeJob), Effect.mapError(mapFailure)),
+  ),
+  t3_commander_terminate_process: McpToolAccess.writes((input) =>
+    invoke("cancel-command", input).pipe(Effect.flatMap(decodeJob), Effect.mapError(mapFailure)),
+  ),
+  t3_harness_request_batch: McpToolAccess.writes((input) =>
+    invoke("request-batch", input).pipe(Effect.flatMap(decodeJob), Effect.mapError(mapFailure)),
+  ),
+  t3_harness_batch_snapshot: McpToolAccess.reads((input) =>
+    invoke("batch-snapshot", input).pipe(
+      Effect.flatMap(Schema.decodeUnknownEffect(HarnessBatchSnapshot)),
+      Effect.mapError(mapFailure),
+    ),
+  ),
+  t3_harness_submit_batch_plan: McpToolAccess.writes((input) =>
+    invoke("batch-submit-plan", input).pipe(Effect.flatMap(decodeJob), Effect.mapError(mapFailure)),
+  ),
+  t3_harness_submit_batch_result: McpToolAccess.writes((input) =>
+    invoke("batch-submit-result", input).pipe(
+      Effect.flatMap(decodeJob),
       Effect.mapError(mapFailure),
     ),
   ),
