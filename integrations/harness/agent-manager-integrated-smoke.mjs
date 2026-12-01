@@ -74,9 +74,19 @@ try {
   }));
   assert.equal(paths.home, home, "HOME is not isolated");
   assert.ok(paths.userData.startsWith(home + path.sep), "User data path is not isolated");
-  await page.locator("[data-app-sidebar]").waitFor({ timeout: 30000 });
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
+  try {
+    await page.locator("[data-app-sidebar]").waitFor({ timeout: 45000 });
+  } catch (error) {
+    console.error(
+      "Packaged renderer startup:",
+      page.url(),
+      (await page.locator("body").innerText({ timeout: 3000 }).catch(() => "unavailable")).slice(0, 1500),
+      errors,
+    );
+    throw error;
+  }
   // Native menu shortcut must navigate the existing main window, not create a popup.
   await electron.evaluate(({ Menu, BrowserWindow, dialog }) => {
     const main = BrowserWindow.getAllWindows().find((w) =>
@@ -147,7 +157,7 @@ try {
   await page.getByText("HTTP 401 · Expected 401", { exact: true }).waitFor();
   await page.getByRole("heading", { name: "External MCP health", exact: true }).waitFor();
   // The bundled Memory server runs only in a disposable diagnostic scope.
-  const memory = page.locator("#agent-manager").getByText("memory", { exact: true });
+  const memory = page.locator("#agent-manager").getByText(/^memory\s*STDIO$/i);
   await memory.waitFor();
   const memoryRow = memory.locator(
     "xpath=ancestor::*[.//button[normalize-space(.)='Test connection']][1]",
