@@ -12,7 +12,7 @@ import * as ElectronMenu from "../electron/ElectronMenu.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopUpdates from "../updates/DesktopUpdates.ts";
 import * as DesktopWindow from "./DesktopWindow.ts";
-import { openNativeRemotePanel, openNativeHarnessPanel } from "../remote/DesktopNativeRemote.ts";
+import { openNativeRemotePanel } from "../remote/DesktopNativeRemote.ts";
 
 export class DesktopApplicationMenuActionError extends Schema.TaggedError<DesktopApplicationMenuActionError>()(
   "DesktopApplicationMenuActionError",
@@ -312,30 +312,26 @@ export const make = Effect.gen(function* () {
           },
         ],
       };
+      const openHarnessSection = (section: string) => () =>
+        runMenuEffect(
+          "open-agent-manager-" + section,
+          dispatchMenuAction("open-agent-manager:" + section),
+        );
       const harnessMenu: Electron.MenuItemConstructorOptions = {
         label: "Harness",
         submenu: [
-          {
-            label: "Standalone Harness...",
-            click: () =>
-              runMenuEffect(
-                "open-standalone-harness",
-                Effect.tryPromise(() => openNativeHarnessPanel()).pipe(
-                  Effect.catch(() =>
-                    Effect.gen(function* () {
-                      const dialog = yield* ElectronDialog.ElectronDialog;
-                      yield* dialog.showMessageBox({
-                        type: "warning",
-                        title: "Standalone Harness",
-                        message: "The local Harness panel is unavailable.",
-                        detail: "Wait for the local environment to start and try again.",
-                        buttons: ["OK"],
-                      });
-                    }),
-                  ),
-                ),
-              ),
-          },
+          { label: "Agent Manager...", click: openHarnessSection("overview") },
+          { label: "Standalone Harness...", click: openHarnessSection("runtime") },
+          { type: "separator" },
+          { label: "Skills...", click: openHarnessSection("skills") },
+          { label: "Hooks...", click: openHarnessSection("hooks") },
+          { label: "MCP Servers...", click: openHarnessSection("mcp") },
+          { label: "Context & Code Intelligence...", click: openHarnessSection("context") },
+          { type: "separator" },
+          { label: "Tasks...", click: openHarnessSection("tasks") },
+          { label: "Checkpoints...", click: openHarnessSection("checkpoints") },
+          { label: "Worktrees...", click: openHarnessSection("worktrees") },
+          { label: "Audit Log...", click: openHarnessSection("audit") },
         ],
       };
       const windowIndex = template.findIndex((item) => item.role === "windowMenu");

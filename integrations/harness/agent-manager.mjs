@@ -1,0 +1,319 @@
+/** Local desktop management only. No remote MCP handler imports this module. */
+import fs from "node:fs/promises";
+import path from "node:path";
+import os from "node:os";
+import { randomUUID } from "node:crypto";
+import { atomicJSON, existingFile } from "./store.mjs";
+import {
+  readPrivateJson,
+  taskOperation,
+  checkpointOperation,
+  hookHistory,
+  listWorktrees,
+} from "./agent-state.mjs";
+import {
+  canonicalDirectory,
+  collectContext,
+  searchCode,
+  codeIntelligence,
+  hash,
+} from "./agent-context.mjs";
+import {
+  localSkills,
+  skillOperation,
+  readSkillConfig,
+  validateSkillConfig,
+} from "./agent-skills.mjs";
+import {
+  readExternalConfig,
+  defaultExternalConfig,
+  validateExternalConfig,
+} from "./external-mcp.mjs";
+import { validateHookConfig } from "./agent-hooks.mjs";
+const WRITES = new Set([
+  "skill-toggle",
+  "skill-root-add",
+  "skill-root-remove",
+  "hooks-save",
+  "mcp-save",
+  "mcp-remove",
+  "mcp-reset",
+  "task-update",
+  "checkpoint-create",
+  "checkpoint-restore",
+]);
+const FILES = { skills: "agent-skills.json", hooks: "agent-hooks.json", mcp: "external-mcp.json" };
+const asObject = (x) => x && typeof x === "object" && !Array.isArray(x);
+const revision = (x) => hash(JSON.stringify(x));
+function requireRevision(input, current) {
+  if (input.revision !== revision(current))
+    throw Error("Configuration changed. Refresh before editing.");
+}
+export function isManagerWrite(operation) {
+  return WRITES.has(operation);
+}
+export async function managerAction(controller, operation, input = {}, options = {}) {
+  if (!asObject(input)) throw Error("Invalid management request");
+  const folder = controller.store.folder,
+    home = options.home ?? os.homedir();
+  const scope = async (cfg, requested) => {
+    if (!cfg?.root) throw Error("Choose and save a workspace first");
+    const owners = new Set(
+      [
+        cfg.remoteSession,
+        ...(await controller.store.list()).filter((j) => j.root === cfg.root).map((j) => j.owner),
+      ].filter(Boolean),
+    );
+    const owner = requested ?? cfg.remoteSession ?? [...owners][0];
+    if (!owner || !owners.has(owner)) throw Error("No matching local OAuth session history");
+    return { root: cfg.root, owner };
+  };
+  return controller.manageLocal(
+    async (cfg, commit) => {
+      const root = cfg?.root ?? null;
+      const skillOptions = { home, folder };
+      if (operation === "overview") {
+        const state = await controller.status();
+        const owners = [
+          ...new Set(
+            [
+              cfg?.remoteSession,
+              ...(await controller.store.list()).filter((j) => j.root === root).map((j) => j.owner),
+            ].filter(Boolean),
+          ),
+        ];
+        return {
+          root,
+          provider: cfg?.provider ?? null,
+          grantActive: !!cfg?.remoteSession,
+          active: !!state.active,
+          owners,
+          currentOwner: cfg?.remoteSession ?? owners[0] ?? null,
+          counts: {
+            jobs: state.jobs.length,
+            skills: (await localSkills(root, skillOptions)).length,
+            servers: Object.keys((await readExternalConfig(folder)).servers).length,
+          },
+        };
+      }
+      if (operation === "skills") {
+        const config = await readSkillConfig(folder, root, home);
+        return {
+          skills: await localSkills(root, skillOptions),
+          roots: config.extraRoots,
+          revision: revision(config),
+        };
+      }
+      if (operation === "skill-preview") {
+        return skillOperation(
+          root,
+          "skills_load",
+          { id: input.id, sha256: input.sha256 },
+          { ...skillOptions, includeDisabled: true },
+        );
+      }
+      if (operation.startsWith("skill-")) {
+        const config = await readSkillConfig(folder, root, home);
+        requireRevision(input, config);
+        if (operation === "skill-toggle") {
+          const s = (await localSkills(root, skillOptions)).find(
+            (s) => s.id === input.id && s.preferenceKey === input.preferenceKey,
+          );
+          if (!s || typeof input.enabled !== "boolean") throw Error("Skill not found");
+          config.disabled = config.disabled.filter((k) => k !== s.preferenceKey);
+          if (!input.enabled) config.disabled.push(s.preferenceKey);
+        } else if (operation === "skill-root-add") {
+          // pickedRoot is supplied by the Electron main process's native dialog,
+          // never by an arbitrary path typed by an MCP client or renderer.
+          const picked = options.pickedRoot;
+          if (typeof picked !== "string") throw Error("Choose a trusted skill directory");
+          const dir = await fs.realpath(picked);
+          await canonicalDirectory(dir);
+          if (dir === home || dir === root || dir === path.parse(dir).root)
+            throw Error("Select a specific skill collection, not the workspace or home");
+          let found = false,
+            visited = 0;
+          for await (const e of await fs.opendir(dir)) {
+            if (++visited > 300) break;
+            if (!e.isDirectory()) continue;
+            try {
+              if ((await fs.lstat(path.join(dir, e.name, "SKILL.md"))).isFile()) {
+                found = true;
+                break;
+              }
+            } catch {}
+          }
+          if (!found) throw Error("Choose a directory containing skill folders with SKILL.md");
+          config.extraRoots.push({ id: "local-" + randomUUID().slice(0, 12), path: dir });
+        } else if (operation === "skill-root-remove") {
+          if (!config.extraRoots.some((r) => r.id === input.id))
+            throw Error("Skill root not found");
+          config.extraRoots = config.extraRoots.filter((r) => r.id !== input.id);
+        } else throw Error("Unknown skill operation");
+        const normalized = validateSkillConfig(config, root, home);
+        if (Buffer.byteLength(JSON.stringify(normalized)) > 64 * 1024)
+          throw Error("Skill registry too large");
+        await commit(() => atomicJSON(path.join(folder, FILES.skills), normalized));
+        return { saved: true };
+      }
+      if (operation === "hooks" || operation === "hooks-save") {
+        const raw = await readPrivateJson(folder, FILES.hooks);
+        const current = raw
+          ? validateHookConfig(raw)
+          : { workspace: root, enableCommands: false, hooks: [] };
+        if (operation === "hooks")
+          return {
+            config: current,
+            revision: revision(current),
+            matchesWorkspace: !!root && current.workspace === root,
+          };
+        if (!root) throw Error("Choose a workspace before configuring hooks");
+        requireRevision(input, current);
+        if (raw && current.workspace !== root)
+          throw Error(
+            "Existing hooks belong to another workspace. Select that workspace before editing.",
+          );
+        if (!Array.isArray(input.hooks) || typeof input.enableCommands !== "boolean")
+          throw Error("Invalid hooks");
+        const normalized = validateHookConfig({
+          workspace: root,
+          enableCommands: input.enableCommands,
+          hooks: input.hooks,
+        });
+        if (Buffer.byteLength(JSON.stringify(normalized)) > 64 * 1024)
+          throw Error("Hook registry too large");
+        await commit(() => atomicJSON(path.join(folder, FILES.hooks), normalized));
+        return { saved: true };
+      }
+      if (
+        operation === "mcp" ||
+        operation === "mcp-save" ||
+        operation === "mcp-remove" ||
+        operation === "mcp-reset"
+      ) {
+        const current = await readExternalConfig(folder);
+        if (operation === "mcp")
+          return {
+            servers: Object.entries(current.servers).map(([name, server]) => ({ name, ...server })),
+            revision: revision(current),
+          };
+        requireRevision(input, current);
+        let next = current;
+        if (operation === "mcp-reset") next = defaultExternalConfig();
+        else if (operation === "mcp-remove") {
+          if (typeof input.name !== "string" || !Object.hasOwn(current.servers, input.name))
+            throw Error("Unknown MCP server");
+          delete current.servers[input.name];
+        } else {
+          if (typeof input.name !== "string" || !asObject(input.server))
+            throw Error("Invalid MCP server");
+          if (input.previousName !== undefined && input.previousName !== input.name)
+            throw Error("Server names cannot be renamed; add a new entry instead");
+          if (input.previousName === undefined && Object.hasOwn(current.servers, input.name))
+            throw Error("Server already exists; select Edit instead");
+          // Use own data property, not prototype setter semantics.
+          Object.defineProperty(current.servers, input.name, {
+            value: input.server,
+            writable: true,
+            enumerable: true,
+            configurable: true,
+          });
+        }
+        const normalized = validateExternalConfig(next);
+        await commit(() => atomicJSON(path.join(folder, FILES.mcp), normalized));
+        return { saved: true };
+      }
+      if (operation === "context") {
+        if (!root) throw Error("Choose a workspace before collecting context");
+        if (input.mode === "search")
+          return searchCode(root, { query: input.query, path: input.path ?? "." });
+        if (input.mode === "code")
+          return codeIntelligence(root, {
+            file: input.file,
+            kind: input.kind,
+            line: input.line,
+            column: input.column,
+          });
+        return collectContext(root, { path: input.path ?? "." });
+      }
+      if (
+        [
+          "tasks",
+          "task-detail",
+          "task-update",
+          "checkpoints",
+          "checkpoint-preview",
+          "checkpoint-create",
+          "checkpoint-restore",
+          "worktrees",
+          "audit",
+        ].includes(operation)
+      ) {
+        const job = await scope(cfg, input.owner);
+        if (operation === "tasks") return taskOperation(folder, job, "task_list", {});
+        if (operation === "task-detail")
+          return taskOperation(folder, job, "task_handoff", { id: input.id });
+        if (operation === "task-update") {
+          if (!["paused", "cancelled"].includes(input.status))
+            throw Error("Local task status must be paused or cancelled");
+          return commit(() =>
+            taskOperation(folder, job, "task_update", {
+              id: input.id,
+              expectedRevision: input.expectedRevision,
+              status: input.status,
+            }),
+          );
+        }
+        const services = {
+          readFile: existingFile,
+          guard: async () => {
+            if ((await fs.realpath(job.root)) !== job.root) throw Error("Workspace changed");
+          },
+        };
+        if (operation === "checkpoints")
+          return checkpointOperation(folder, job, "checkpoint_list", {}, services);
+        if (operation === "checkpoint-create")
+          return commit(() =>
+            checkpointOperation(
+              folder,
+              job,
+              "checkpoint_create",
+              { files: input.files, label: input.label },
+              services,
+            ),
+          );
+        if (operation === "checkpoint-preview") {
+          const { checkpoints } = await checkpointOperation(
+            folder,
+            job,
+            "checkpoint_list",
+            {},
+            services,
+          );
+          const c = checkpoints.find((c) => c.id === input.id);
+          if (!c) throw Error("Checkpoint unavailable");
+          const files = [];
+          for (const f of c.files) {
+            const current = await existingFile(job.root, f.file);
+            files.push({ ...f, currentSha256: current.hash, currentMode: current.mode });
+          }
+          return { id: c.id, label: c.label, files };
+        }
+        if (operation === "checkpoint-restore")
+          return commit(() =>
+            checkpointOperation(
+              folder,
+              job,
+              "checkpoint_restore",
+              { id: input.id, expectedHashes: input.expectedHashes },
+              services,
+            ),
+          );
+        if (operation === "worktrees") return listWorktrees(folder, job);
+        return { events: await hookHistory(folder, job) };
+      }
+      throw Error("Unknown management operation");
+    },
+    { write: WRITES.has(operation) },
+  );
+}

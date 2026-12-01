@@ -83,6 +83,66 @@ it.effect("native DC MCP aliases queue owned requests without remote execution o
       ...scope,
       client: { ...scope.client!, access: "read-only" },
     };
+    const externalServers = yield* call("t3_mcp_list_servers", {});
+    expect(externalServers.structuredContent).toMatchObject({
+      servers: [
+        { name: "firecrawl", transport: "http" },
+        { name: "context7", transport: "http" },
+        { name: "sequential-thinking", transport: "stdio" },
+        { name: "memory", transport: "stdio" },
+      ],
+    });
+    expect((yield* call("t3_mcp_discover", { server: "firecrawl" }, other)).isError).toBe(true);
+    expect((yield* call("t3_mcp_discover", { server: "firecrawl" }, readOnly)).isError).toBe(true);
+    expect(
+      (yield* call("t3_mcp_call", {
+        server: "firecrawl",
+        tool: "firecrawl_parse",
+        argumentsJson: "{}",
+      })).isError,
+    ).toBe(true);
+    const external = yield* call("t3_mcp_discover", { server: "firecrawl" });
+    expect(external.isError, JSON.stringify(external.content)).not.toBe(true);
+    expect(external.structuredContent).toMatchObject({
+      kind: "external",
+      externalServer: "firecrawl",
+      externalOperation: "discover",
+      phase: "queued",
+    });
+    const externalId = (external.structuredContent as { id: string }).id;
+    const externalStatus = yield* call("t3_mcp_get_result", { id: externalId });
+    expect(externalStatus.structuredContent).not.toHaveProperty("externalResult");
+    expect((yield* call("t3_mcp_get_result", { id: externalId }, other)).isError).toBe(true);
+    expect((yield* call("t3_mcp_cancel", { id: externalId })).isError).toBe(true);
+    const externalCall = yield* call("t3_mcp_call", {
+      server: "firecrawl",
+      tool: "firecrawl_scrape",
+      argumentsJson: JSON.stringify({ url: "https://example.com" }),
+    });
+    expect(externalCall.isError, JSON.stringify(externalCall.content)).not.toBe(true);
+    expect(externalCall.structuredContent).toMatchObject({
+      kind: "external",
+      externalTool: "firecrawl_scrape",
+      phase: "queued",
+    });
+    expect(externalCall.structuredContent).not.toHaveProperty("externalRequest");
+
+    expect((yield* call("t3_skills_list", {}, other)).isError).toBe(true);
+    expect((yield* call("t3_context_collect", {}, readOnly)).isError).toBe(true);
+    expect((yield* call("t3_context_parallel", { requestsJson: "not-json" })).isError).toBe(true);
+    const agent = yield* call("t3_context_search", { query: "original" });
+    expect(agent.isError, JSON.stringify(agent.content)).not.toBe(true);
+    expect(agent.structuredContent).toMatchObject({
+      kind: "agent",
+      agentOperation: "context_search",
+      phase: "queued",
+    });
+    const agentId = (agent.structuredContent as { id: string }).id;
+    expect(
+      (yield* call("t3_agent_get_result", { id: agentId })).structuredContent,
+    ).not.toHaveProperty("agentResult");
+    expect((yield* call("t3_agent_get_result", { id: agentId }, other)).isError).toBe(true);
+    expect((yield* call("t3_agent_cancel", { id: agentId })).isError).toBe(true);
     expect((yield* call("t3_dc_read_file", { path: "note.txt" }, other)).isError).toBe(true);
     expect(
       (yield* call("t3_dc_write_file", { path: "note.txt", content: "changed" }, readOnly)).isError,
@@ -193,6 +253,44 @@ it.effect("native DC MCP aliases queue owned requests without remote execution o
     expect(read.structuredContent).toMatchObject({
       phase: "completed",
       dcResult: { text: expect.stringContaining("no approval clicks") },
+    });
+    const context = yield* call("t3_context_search", { query: "no approval clicks" }, fullScope);
+    expect(context.isError, JSON.stringify(context.content)).not.toBe(true);
+    expect(context.structuredContent).toMatchObject({
+      kind: "agent",
+      phase: "completed",
+      agentResult: { isError: false, json: expect.stringContaining("automatic.txt") },
+    });
+    const parallel = yield* call(
+      "t3_context_parallel",
+      {
+        requestsJson: JSON.stringify([
+          { operation: "context_search", arguments: { query: "no approval clicks" } },
+          { operation: "context_collect", arguments: {} },
+        ]),
+      },
+      fullScope,
+    );
+    expect(parallel.isError, JSON.stringify(parallel.content)).not.toBe(true);
+    expect(parallel.structuredContent).toMatchObject({
+      phase: "completed",
+      agentResult: { isError: false, json: expect.stringContaining("automatic.txt") },
+    });
+    const task = yield* call(
+      "t3_task_create",
+      { title: "Fixture", goal: "Track work", steps: ["Inspect"] },
+      fullScope,
+    );
+    expect(task.structuredContent).toMatchObject({
+      kind: "agent",
+      agentOperation: "task_create",
+      phase: "completed",
+      agentResult: { isError: false, json: expect.stringContaining("Track work") },
+    });
+    const hooks = yield* call("t3_hooks_status", {}, fullScope);
+    expect(hooks.structuredContent).toMatchObject({
+      phase: "completed",
+      agentResult: { json: expect.stringContaining("SessionStart") },
     });
     yield* Effect.promise(() => controller.setRemote(null));
     expect((yield* call("t3_dc_get_config", {}, fullScope)).isError).toBe(true);

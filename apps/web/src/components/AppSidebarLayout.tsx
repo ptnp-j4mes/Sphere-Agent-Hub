@@ -1,3 +1,4 @@
+import { parseAgentTab } from "./settings/agentManagerSettings.logic";
 import { useAtomValue } from "@effect/atom-react";
 import * as Schema from "effect/Schema";
 import {
@@ -298,7 +299,12 @@ export function AppSidebarLayout({ children }: { children: ReactNode }) {
     }
 
     const unsubscribe = onMenuAction((action) => {
-      if (action === "open-settings") {
+      if (action.startsWith("open-agent-manager:")) {
+        void navigate({
+          to: "/settings/agent-manager",
+          search: { tab: parseAgentTab(action.slice("open-agent-manager:".length)) },
+        });
+      } else if (action === "open-settings") {
         const isSettingsRoute = /^\/settings(\/|$)/.test(pathname);
         if (!isSettingsRoute) {
           void navigate({ to: "/settings" });

@@ -71,3 +71,26 @@ Build the macOS preview with the existing desktop artifact script and a version 
 MCP Driven supports one approved existing text file per edit task (24 KiB) or a supervised batch of 2-8 existing text files (48 KiB aggregate). Batch tasks approve all snapshots and one plan, review exact proposals, validate each changed file and apply via individually atomic replacements with guarded best-effort rollback; this is not a filesystem transaction. The single-file path also offers bounded snapshot search, line reads, advisory fuzzy matching and exact changes. MCP Driven also supports finite project commands (test, typecheck, lint, build and other approved toolchain commands). Use the Commander process tools to queue a command with explicit argv, relative cwd and timeout; the local Mac owner reviews the canonical executable and invocation in Supervised Access. Full Access executes automatically and shares bounded output. Only the owning session can request cancellation, and no arbitrary host PID is exposed. Commands run with local OS permissions and are not sandboxed. For the broader DC workflow, the t3_dc_* tools queue actual DC operations through the same Harness journal. They include local file reads and writes, directory creation, move, document edits, PDF operations, project search, interactive shell and REPL sessions, and owned process termination. In Supervised Access, the owner approves execution and output separately; Full Access does both automatically. New files are allowed through the DC path. Native handlers do not imply the batch syntax or project validation gates.
 
 The T3 compatibility catalog has 18 upstream operational handlers, scoped substitutes for list_processes, kill_process, get_config, get_usage_stats and get_recent_tool_calls, and two T3 result/journal helpers. Raw set_config_value and feedback/cloud/UI tools are not exposed. Direct paths must be relative, canonical and eligible; URL reads, hidden search, unrestricted document renderer options and non-text media delivery are not exposed. Native shell commands and approved document rendering have local OS privileges, so paths and command approvals are application policy, not an OS sandbox. The worker closes on local grant/profile change or app exit, with a five-minute idle and fifteen-minute total lifetime; old process/search handles expire. A multi-file filesystem transaction or dedicated deletion tool is not provided. The model-free runner is T3-owned; the optional official Claude Agent SDK is separate and requires authorized model authentication. The existing legacy export-folder tools are separate. Local permission checks are not an operating-system sandbox. No automatic remote grant, public port exposure or model API call is enabled at startup.
+
+
+## Native MCP gateway
+
+The Standalone Harness also exposes a host-owned registry of external MCP
+tools via `t3_mcp_list_servers`, `t3_mcp_discover`, `t3_mcp_call`,
+`t3_mcp_get_result` and `t3_mcp_cancel`. Firecrawl and Context7 use
+Streamable HTTP; Sequential Thinking and scoped Memory are bundled local
+STDIO servers. No Codex or Claude provider is required. Existing approval,
+owner/profile and output sharing policies apply. See
+[integrations/harness/README.md](integrations/harness/README.md#native-external-mcp-gateway-standalone)
+for configuration, limits and optional scoped Supabase setup.
+
+## Model-free Agent Harness P0-P5 foundation
+
+The standalone runtime includes bounded project context and TypeScript/JavaScript
+code intelligence, local skill discovery and explicit SKILL.md/resource loading,
+host-owned pre/post/lifecycle hooks, a scoped SQLite task ledger and handoff,
+detached worktree creation, and reviewed source checkpoints. The model still
+makes decisions through MCP. It never starts an autonomous Claude/Codex agent
+or replays an interrupted task automatically. See
+[integrations/harness/README.md](integrations/harness/README.md#standalone-agent-runtime-p0-p5-foundation)
+for exact tools, local configuration and limits.

@@ -1,5 +1,6 @@
 """Local fixture only: exercise packaged T3 MCP through real reverse relay."""
 import importlib.util
+import os
 import sys
 from pathlib import Path
 root=Path(__file__).resolve().parents[1]
@@ -7,6 +8,12 @@ sys.path.insert(0,str(root/"desktop-commander"))
 spec=importlib.util.spec_from_file_location("launcher",root/"desktop-commander"/"t3-hub.py")
 launcher=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(launcher)
+# A new artifact can be tested without replacing the live installed app.
+if os.environ.get("T3_AGENT_HUB_TEST_APP"):
+    launcher.APP=Path(os.environ["T3_AGENT_HUB_TEST_APP"]).resolve(strict=True)
+    launcher.EXE=launcher.APP/"Contents/MacOS/T3 Agent Hub"
+    launcher.ENTRY=launcher.APP/"Contents/Resources/app.asar/apps/server/dist/bin.mjs"
+    launcher.RESOURCES=launcher.APP/"Contents/Resources/agent-hub"
 old=launcher.cli_env
 def fixture_env(home=launcher.HUB):
     env=old(home)
@@ -15,4 +22,4 @@ def fixture_env(home=launcher.HUB):
     return env
 launcher.cli_env=fixture_env
 from t3_hub_ngrok_test import run
-run(launcher,native=True,harness=True,mcp_driven=True)
+run(launcher,native=True,harness=True,mcp_driven=True,agent_v2=True)

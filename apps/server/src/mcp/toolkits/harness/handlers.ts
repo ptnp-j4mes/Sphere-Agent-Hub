@@ -15,6 +15,7 @@ import {
   DcUsage,
   DcHistory,
   HarnessToolkit,
+  ExternalMcpServers,
   CommanderLineWindow,
   CommanderSearchResult,
   CommanderSuggestion,
@@ -66,6 +67,13 @@ type HarnessAction =
   | "batch-snapshot"
   | "batch-submit-plan"
   | "batch-submit-result"
+  | "request-agent"
+  | "agent-get"
+  | "cancel-agent"
+  | "request-external"
+  | "external-servers"
+  | "external-get"
+  | "cancel-external"
   | "request-dc"
   | "dc-get"
   | "list-dc"
@@ -98,6 +106,10 @@ function invoke(action: HarnessAction, input: unknown) {
         "batch-submit-plan",
         "batch-submit-result",
         "request-dc",
+        "request-external",
+        "cancel-external",
+        "request-agent",
+        "cancel-agent",
       ].includes(action) &&
       scope.client?.access === "read-only"
     )
@@ -116,6 +128,8 @@ function invoke(action: HarnessAction, input: unknown) {
             "request-command",
             "request-batch",
             "request-dc",
+            "request-external",
+            "request-agent",
             "submit-plan",
             "submit-result",
             "batch-submit-plan",
@@ -139,7 +153,83 @@ function queueDc(tool: string, goal: string | undefined, args: unknown) {
     Effect.mapError(mapFailure),
   );
 }
+function queueAgent(operation: string, args: unknown) {
+  return invoke("request-agent", {
+    operation,
+    argumentsJson: JSON.stringify(args),
+    goal: "Agent: " + operation,
+  }).pipe(Effect.flatMap(decodeJob), Effect.mapError(mapFailure));
+}
+function parseParallel(requestsJson: string) {
+  return Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown))(requestsJson).pipe(
+    Effect.flatMap((requests) => queueAgent("context_parallel", { requests })),
+    Effect.mapError(mapFailure),
+  );
+}
 export const layer = McpToolAccess.toLayer(HarnessToolkit, {
+  t3_context_collect: McpToolAccess.writes((input) => queueAgent("context_collect", input)),
+  t3_context_search: McpToolAccess.writes((input) => queueAgent("context_search", input)),
+  t3_context_code_intelligence: McpToolAccess.writes((input) =>
+    queueAgent("code_intelligence", input),
+  ),
+  t3_context_parallel: McpToolAccess.writes(({ requestsJson }) => parseParallel(requestsJson)),
+  t3_skills_list: McpToolAccess.writes((input) => queueAgent("skills_list", input)),
+  t3_skills_search: McpToolAccess.writes((input) => queueAgent("skills_search", input)),
+  t3_skills_load: McpToolAccess.writes((input) => queueAgent("skills_load", input)),
+  t3_skills_read_resource: McpToolAccess.writes((input) =>
+    queueAgent("skills_read_resource", input),
+  ),
+  t3_hooks_list: McpToolAccess.writes(() => queueAgent("hooks_list", {})),
+  t3_hooks_status: McpToolAccess.writes(() => queueAgent("hooks_status", {})),
+  t3_task_create: McpToolAccess.writes((input) => queueAgent("task_create", input)),
+  t3_task_list: McpToolAccess.writes(() => queueAgent("task_list", {})),
+  t3_task_get: McpToolAccess.writes((input) => queueAgent("task_get", input)),
+  t3_task_update: McpToolAccess.writes((input) => queueAgent("task_update", input)),
+  t3_task_handoff: McpToolAccess.writes((input) => queueAgent("task_handoff", input)),
+  t3_checkpoint_create: McpToolAccess.writes((input) => queueAgent("checkpoint_create", input)),
+  t3_checkpoint_list: McpToolAccess.writes(() => queueAgent("checkpoint_list", {})),
+  t3_checkpoint_restore: McpToolAccess.writes(({ id, expectedHashes }) =>
+    queueAgent("checkpoint_restore", {
+      id,
+      expectedHashes: Object.fromEntries(expectedHashes.map(({ file, sha256 }) => [file, sha256])),
+    }),
+  ),
+  t3_agent_worktree_create: McpToolAccess.writes((input) => queueAgent("worktree_create", input)),
+  t3_agent_worktree_list: McpToolAccess.writes(() => queueAgent("worktree_list", {})),
+  t3_agent_get_result: McpToolAccess.reads((input) =>
+    invoke("agent-get", input).pipe(Effect.flatMap(decodeJob), Effect.mapError(mapFailure)),
+  ),
+  t3_agent_cancel: McpToolAccess.writes((input) =>
+    invoke("cancel-agent", input).pipe(Effect.flatMap(decodeJob), Effect.mapError(mapFailure)),
+  ),
+  t3_mcp_list_servers: McpToolAccess.reads(() =>
+    invoke("external-servers", {}).pipe(
+      Effect.flatMap(Schema.decodeUnknownEffect(ExternalMcpServers)),
+      Effect.mapError(mapFailure),
+    ),
+  ),
+  t3_mcp_discover: McpToolAccess.writes(({ server, goal }) =>
+    invoke("request-external", {
+      server,
+      goal: goal ?? "Discover MCP tools: " + server,
+      operation: "discover",
+    }).pipe(Effect.flatMap(decodeJob), Effect.mapError(mapFailure)),
+  ),
+  t3_mcp_call: McpToolAccess.writes(({ server, tool, argumentsJson, goal }) =>
+    invoke("request-external", {
+      server,
+      tool,
+      argumentsJson,
+      goal: goal ?? "Call MCP tool: " + tool,
+      operation: "call",
+    }).pipe(Effect.flatMap(decodeJob), Effect.mapError(mapFailure)),
+  ),
+  t3_mcp_get_result: McpToolAccess.reads((input) =>
+    invoke("external-get", input).pipe(Effect.flatMap(decodeJob), Effect.mapError(mapFailure)),
+  ),
+  t3_mcp_cancel: McpToolAccess.writes((input) =>
+    invoke("cancel-external", input).pipe(Effect.flatMap(decodeJob), Effect.mapError(mapFailure)),
+  ),
   t3_dc_read_file: McpToolAccess.writes(({ goal, ...args }) => queueDc("read_file", goal, args)),
   t3_dc_read_multiple_files: McpToolAccess.writes(({ goal, ...args }) =>
     queueDc("read_multiple_files", goal, args),

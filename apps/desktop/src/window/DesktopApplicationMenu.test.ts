@@ -128,6 +128,45 @@ const configureMenu = (
   );
 
 describe("DesktopApplicationMenu", () => {
+  it.effect(
+    "publishes Agent Manager and all native management sections for packaged Agent Hub",
+    () =>
+      Effect.gen(function* () {
+        const selectedAction = yield* Deferred.make<string>();
+        const templatePromise =
+          yield* Deferred.make<readonly Electron.MenuItemConstructorOptions[]>();
+        yield* configureMenu(selectedAction, templatePromise, {
+          platform: "darwin",
+          isPackaged: true,
+          appVersion: "0.0.45-agenthub.20261201.2",
+        });
+        const template = yield* Deferred.await(templatePromise);
+        const harness = template.find((item) => item.label === "Harness");
+        if (!Array.isArray(harness?.submenu)) throw Error("Expected Harness menu");
+        const names = harness.submenu
+          .filter((item) => item.type !== "separator")
+          .map((item) => item.label);
+        assert.deepEqual(names, [
+          "Agent Manager...",
+          "Standalone Harness...",
+          "Skills...",
+          "Hooks...",
+          "MCP Servers...",
+          "Context & Code Intelligence...",
+          "Tasks...",
+          "Checkpoints...",
+          "Worktrees...",
+          "Audit Log...",
+        ]);
+        for (const item of harness.submenu.filter((item) => item.type !== "separator"))
+          assert.equal(typeof item.click, "function");
+        const click = harness.submenu.find((item) => item.label === "Skills...")?.click;
+        if (typeof click !== "function") throw Error("Missing skill menu action");
+        click({} as Electron.MenuItem, {} as Electron.BrowserWindow, {} as KeyboardEvent);
+        assert.equal(yield* Deferred.await(selectedAction), "open-agent-manager:skills");
+      }),
+  );
+
   it.effect("keeps display branding in the macOS application menu", () =>
     Effect.gen(function* () {
       const selectedAction = yield* Deferred.make<string>();

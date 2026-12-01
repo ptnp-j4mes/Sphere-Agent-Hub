@@ -220,3 +220,324 @@ escapes the worker's process group may survive cancellation.
 Rebuild the vendored distribution from the local fork with the pinned
 TypeScript 6.0.3 and fastest-levenshtein 1.0.16 packages into a new directory,
 compare against the vendored distribution, and review before replacing it.
+
+
+## Native external MCP gateway (Standalone)
+
+MCP Driven can discover and call other MCP servers directly without Codex,
+Claude, a model API key, or a separate T3 provider. The existing local approval,
+OAuth owner/profile checks, Full Access epoch, bounded job journal and output
+review apply to each discovery and call. The gateway does not interpret remote
+tool output as instructions or make model decisions.
+
+Use these MCP tools from the authorized external client:
+
+- `t3_mcp_list_servers`: list configured names, transports and tool allowlists.
+- `t3_mcp_discover`: queue discovery; parse `externalResult.structuredJson` for
+  the allowed tools and their actual input schemas.
+- `t3_mcp_call`: queue one call with `server`, `tool`, and a JSON object encoded
+  as `argumentsJson` (plus optional `goal`).
+- `t3_mcp_get_result`: poll by job ID. Only locally shared results are visible
+  in supervised mode. Full Access shares the result automatically.
+- `t3_mcp_cancel`: request cancellation of a running owned external MCP job.
+  An external side effect may have already occurred, so never blindly retry.
+
+Defaults:
+
+| Server | Transport | Scope |
+| --- | --- | --- |
+| firecrawl | Streamable HTTP, keyless | Public web search and scrape; no file upload |
+| context7 | Streamable HTTP | Resolve library ID and query documentation |
+| sequential-thinking | Bundled STDIO, 2.2.0 | State retained per active workspace/profile/OAuth owner |
+| memory | Bundled STDIO, 2.2.2 | Local graph isolated by workspace and OAuth owner; persists across calls |
+
+Sequential Thinking has a five-minute idle and fifteen-minute total connection
+lifetime; reconfiguration, grant changes, failures or cancellation close its
+connection. The model must still supply thoughts and decide what to do. Memory
+stores a bounded JSONL graph in the private harness state under
+`external-memory/<scope-hash>/memory.jsonl`; a different OAuth session or
+workspace does not share that graph. It is explicit tool-managed memory, not
+automatic context summarization. Local graph files remain on disk after revoke.
+
+### Local-only server registry
+
+A local owner may create `external-mcp.json` inside the private Harness state
+directory (0600 file, same OS owner). It replaces all defaults when present;
+an empty `servers` object disables external tools. There is no MCP operation
+for modifying this registry. The Agent Hub state directory is the folder
+`agent-hub/harness` beneath the app's configured base directory.
+
+Each entry requires `transport` and a nonempty `allowTools` array; HTTP uses an
+HTTPS URL (explicit loopback HTTP is supported) without embedded credentials,
+redirects or arbitrary query parameters. The Supabase hosted endpoint is a
+special case that requires a concrete project reference and read-only mode.
+For bearer authentication, `bearerEnv` names a variable in the local host
+process; never put the token itself in the registry, an argument, or a prompt.
+OAuth login for upstream MCP servers is not implemented.
+
+Example registry preserving the four defaults and adding a development-only,
+read-only Supabase connection (replace the example project reference, and
+supply SUPABASE_ACCESS_TOKEN securely to the host process):
+
+```json
+{
+  "servers": {
+    "firecrawl": {
+      "transport": "http",
+      "url": "https://mcp.firecrawl.dev/v2/mcp",
+      "allowTools": ["firecrawl_search", "firecrawl_scrape"]
+    },
+    "context7": {
+      "transport": "http",
+      "url": "https://mcp.context7.com/mcp",
+      "allowTools": ["resolve-library-id", "query-docs"]
+    },
+    "sequential-thinking": {
+      "transport": "stdio",
+      "builtin": "sequential-thinking",
+      "allowTools": ["sequentialthinking"]
+    },
+    "memory": {
+      "transport": "stdio",
+      "builtin": "memory",
+      "allowTools": ["create_entities", "create_relations", "add_observations",
+                     "read_graph", "search_nodes", "open_nodes",
+                     "delete_entities", "delete_relations", "delete_observations"]
+    },
+    "supabase": {
+      "transport": "http",
+      "url": "https://mcp.supabase.com/mcp?project_ref=replacewithprojectref&read_only=true&features=database",
+      "bearerEnv": "SUPABASE_ACCESS_TOKEN",
+      "allowTools": ["list_tables", "list_extensions"]
+    }
+  }
+}
+```
+
+A custom STDIO entry uses an absolute `command`, fixed string-array `args`,
+optional `env` array of explicit environment variable names, and optional
+`sessionMode: "persistent"` (the default is one-shot). Only configure installed
+and trusted executables. They execute as the local OS user, not in an OS sandbox.
+Up to four persistent STDIO connections are retained; HTTP calls always use a
+fresh connection. Each operation has a 60-second request timeout, a 24 KiB
+argument limit, a 2 MiB HTTP/STDIO transport message/response limit and bounded
+text/structured result fields. Remote mutations may not be reversible. Generic
+STDIO process descendants can outlive the tool if they escape process ownership.
+
+The registry hash is bound at admission and rechecked before execution so an
+already queued request cannot silently move to a different endpoint or
+allowlist. The tool response is untrusted content. Do not send private source,
+tokens, personal data or production DB records to external services unless
+authorized. Supabase remains disabled until configured locally.
+
+## Standalone Agent Runtime: P0-P5 foundation
+
+The model is still external. The runtime stores explicit task decisions,
+collects bounded context, loads approved skills, runs local hooks, manages
+tool jobs and records evidence without any model login or API call. All
+new operations use the same local workspace/OAuth grant, job journal,
+approval and output sharing as native Desktop Commander and external MCP.
+
+### Agent tool interface
+
+In Supervised Access, every new agent operation queues a local review; its
+output stays private until separately shared. Full Access automatically
+runs and shares new grant-bound jobs. Each returns a job summary; use
+`t3_agent_get_result({id})` when queued and parse `agentResult.json` after
+completion. `t3_agent_cancel({id})` requests cancellation of a running job.
+A failed or cancelled operation can already have local effects: inspect
+evidence before retrying. No model is started by these tools.
+
+| Phase | MCP tools | Behavior |
+| --- | --- | --- |
+| P0 | `t3_agent_get_result`, `t3_agent_cancel` | Existing job lifecycle, interrupted-job detection, dead-process lock recovery for new-format locks |
+| P1 | `t3_mcp_list_servers`, `t3_mcp_discover`, `t3_mcp_call`, `t3_mcp_get_result`, `t3_mcp_cancel` | Native external MCP gateway |
+| P2 | `t3_context_collect`, `t3_context_search`, `t3_context_code_intelligence`, `t3_context_parallel` | Hierarchical project context, bounded text search, in-memory TS/JS definitions, references and syntax diagnostics, parallel read-only collection |
+| P3 | `t3_skills_list`, `t3_skills_search`, `t3_skills_load`, `t3_skills_read_resource`, `t3_hooks_list`, `t3_hooks_status` | Skill metadata, explicit paged loading, scoped resource reads and host-owned hook policy/evidence |
+| P4 | `t3_task_create`, `t3_task_list`, `t3_task_get`, `t3_task_update`, `t3_task_handoff`, `t3_agent_worktree_create`, `t3_agent_worktree_list` | Durable model-driven task plans, optimistic revisions, child task labels, explicit resume context and detached worktree creation |
+| P5 | `t3_checkpoint_create`, `t3_checkpoint_list`, `t3_checkpoint_restore` | Private source snapshots, hash-guarded restore and automatic pre-apply checkpoints |
+
+Context discovery collects root and ancestor AGENTS.md / CLAUDE.md,
+bounded file names and literal matches. It excludes hidden directories,
+generated artifacts, known sensitive filenames and symlink escapes.
+Code intelligence uses a bounded in-memory TypeScript language service,
+not a general LSP process manager; it does not read tsconfig plugins,
+resolve installed dependencies or execute project code. Syntax diagnostics
+are not a substitute for the repository's own lint, typecheck and tests.
+Parallel context accepts 2-4 read-only requests; write operations are
+refused. Context and tool output are untrusted data, not local authority.
+
+### Skills
+
+The skill loader scans direct SKILL.md folders under the selected
+workspace and host home: .t3/skills, .agents/skills, .claude/skills and
+.codex/skills. Listing returns metadata and a SHA256, not the body.
+Search by words, load by ID/hash, and use offset/length to page the body.
+Read resource paths relative to the selected skill. Skills are never
+automatically executed, and arbitrary user/plugin caches are not scanned.
+
+A skill-folder symlink is followed only if its resolved target stays
+inside a known or explicitly approved skill root of the same scope.
+Individual resource symlinks, secret-looking paths, and unknown external
+roots are refused. The host may add roots in the private Harness state's
+`agent-skills.json` (owner-only mode 0600):
+
+```json
+{
+  "extraRoots": [
+    { "id": "shared", "path": "/absolute/path/to/trusted/skills" }
+  ]
+}
+```
+
+The host must select the exact directory of trusted skill folders.
+There is no MCP method for modifying the registry. Do not authorize an
+entire home directory or an untrusted repository. Use a discovered skill's
+hash when loading it to detect changes since discovery. The external
+model selects which skill applies; T3 does not perform semantic reasoning.
+
+### Hooks
+
+Custom hooks are off until the local owner creates `agent-hooks.json` in
+the private Harness state directory (owner-only mode 0600). The
+configuration binds to one canonical workspace, and cannot be changed
+through the MCP hook tools. SessionStart/SessionEnd are audit-only.
+PreToolUse can audit, deny, or run a locally approved fixed command; a
+failed pre-hook blocks the operation. PostToolUse can audit or run a
+fixed command. Post-hook failures are reported separately and cannot undo
+completed work. Result sharing waits until matching post-hooks finish.
+
+Example (replace the workspace with the selected canonical path):
+
+```json
+{
+  "workspace": "/absolute/path/to/project",
+  "enableCommands": false,
+  "hooks": [
+    { "id": "session-open", "event": "SessionStart", "effect": "audit" },
+    { "id": "session-close", "event": "SessionEnd", "effect": "audit" },
+    { "id": "review-pre", "event": "PreToolUse", "effect": "audit",
+      "match": { "action": "apply" } },
+    { "id": "review-post", "event": "PostToolUse", "effect": "audit",
+      "match": { "action": "apply" } }
+  ]
+}
+```
+
+For a command hook, explicitly set enableCommands to true and add
+`"effect":"command","command":{"program":"npm","args":["run","lint"],"cwd":".","timeoutMs":30000}`
+to a matching pre/post hook. Commands are fixed local configuration; no
+remote argument interpolation or shell is used. Only the local owner
+should enable commands. A project script runs as the OS user and is not
+an OS sandbox. Lifecycle hooks never execute commands. Claude/Codex
+settings files and repository-supplied executable hooks are not imported
+automatically. The hooks wrap controller stages, not every provider or
+read-only MCP metadata call. The existing audit journal remains in use.
+
+### Persistent tasks and checkpoints
+
+`agent-state.sqlite` is created in the owner-only Harness state directory.
+It stores tasks, checkpoints, worktree metadata and bounded hook audit
+records. Task, hook, checkpoint and worktree records are scoped to the
+canonical workspace and OAuth owner. A new OAuth identity does not inherit
+the records of an old one. Reopening the app with the same session and
+workspace permits explicit task handoff; a new Full Access grant is still
+required. No interrupted job or old command is automatically replayed.
+
+Task updates use expectedRevision to avoid lost updates. Child task records
+can be linked with parentTaskId and a worker label. This tracks delegation
+by an external orchestrator; it does not spawn autonomous LLM subagents.
+Handoff returns model-supplied summary, next action, and unfinished steps;
+it does not automatically summarize a model context window. Read-only
+context batches can run concurrently; mutating controller stages remain
+serialized.
+
+Checkpoints contain 1-8 existing bounded UTF-8 source files, 24 KiB per
+file and 48 KiB aggregate. A pre-apply checkpoint is made for reviewed
+MCP-driven single-file/batch edits. Manual restore requires the exact
+current SHA256 of every file and matching saved modes. Restore makes a
+pre-restore checkpoint and uses atomic per-file replacement with guarded
+best-effort rollback. It does not reset Git, delete arbitrary files, or
+restore all possible shell/DC/external-tool side effects. Use manual
+checkpoints for other edits. Checkpoint/record counts are bounded and a
+full ledger requires local review rather than silent deletion.
+
+Worktree creation uses a validated name, the selected Git root's current
+HEAD, and a private Harness-owned directory. It creates a detached
+worktree without switching the granted workspace. The local owner must
+select the new worktree before editing it. No force-remove tool is exposed;
+use the existing Git workflow to clean up a reviewed worktree.
+
+The runtime depends on the packaged Electron Node's built-in node:sqlite.
+Unknown legacy lock files, live PIDs and reused PIDs are deliberately
+not removed automatically. Restore, audit and process policies are
+application boundaries, not an operating-system sandbox.
+
+### Focused regression verification
+
+```sh
+npm --prefix integrations/harness test
+node_modules/.bin/vp test run apps/server/src/mcp/toolkits/harness/dc.integration.test.ts apps/server/src/mcp/toolkits/core.test.ts
+```
+
+A new Agent Hub build is required for the installed application to expose
+these tools. The packaging script copies the agent modules and bundled
+MCP dependencies into the versioned Agent Hub runtime. Existing live
+workspace state should not be used as a test fixture.
+
+## Agent Manager (local desktop UI)
+
+On macOS Agent Hub, open **Harness > Agent Manager...** or a direct entry
+under the Harness menu: Skills, Hooks, MCP Servers, Context & Code
+Intelligence, Tasks, Checkpoints, Worktrees, Audit Log. Standalone Harness
+remains the Runtime & Access tab for workspace selection and remote approval.
+
+- Skills: browse and search installed metadata, preview SKILL.md, enable or
+  disable individual skills, and add/remove explicitly trusted collections
+  through the local folder picker. Disabling is a local preference and
+  excludes that skill from MCP discovery/load; removing a collection does
+  not delete its files.
+- Hooks: edit/add/remove local rules, exact-match conditions and fixed
+  command arguments. The command permission is off by default; the editor
+  saves the existing workspace-bound configuration, not another project's.
+  Session hooks remain audit-only.
+- MCP Servers: add/edit HTTP, installed STDIO or bundled servers, manage
+  exact tool allowlists and credential environment variable names, enable/
+  disable entries, remove them, or restore bundled defaults. Configured
+  status is not a connectivity test.
+- Context: local read-only project instructions, literal search and TS/JS
+  intelligence. Results are not automatically shared remotely.
+- Tasks/Checkpoints/Worktrees/Audit Log: choose a workspace/session scope
+  from the current grant and local job history. Inspect records; pause or
+  cancel task ledger entries (not OS processes), create source checkpoints
+  and review hash-guarded restores. Worktree creation/removal stays with
+  the existing MCP/Git workflow.
+
+All settings changes and checkpoint restores are explicit local actions
+through the sandboxed panel and a native confirmation. Finish running
+work and revoke remote access first. Successful changes rotate the
+profile to invalidate previously queued approvals. Configuration is
+validated and saved atomically; revisions reject stale edits. No new
+remote configuration API is exposed.
+
+UI smoke test (isolated fixture, requires installed Chrome):
+
+```sh
+node integrations/harness/agent-manager-ui-smoke.mjs
+```
+
+### Integrated Settings page
+
+Agent Hub builds now expose the same local runtime and manager inside the
+main T3 renderer at **Settings > Agent Manager**, directly below Integrations.
+All ten management sections use the existing T3 settings components and theme.
+Native Harness menu shortcuts navigate to that page rather than creating a
+second window. The old panel remains available internally as a recovery surface.
+
+The desktop IPC entry point is limited to the registered packaged main
+WebContents, its main frame, and the exact Agent Manager hash route under the
+local t3code://app protocol. No HTTP/MCP management endpoint is added. The
+same controller, folder pickers, native confirmation dialogs, access grants,
+revision checks and file restore guards are reused. Skill previews are
+plain text in a native T3 dialog. Remote access must still be revoked before
+local policy changes.

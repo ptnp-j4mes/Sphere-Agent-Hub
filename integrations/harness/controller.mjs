@@ -13,8 +13,12 @@ import {prepareCommand,runPreparedCommand} from "./process-runner.mjs";
 import {captureBatch,assertFreshBatch,verifyProposals,applyReviewedBatch} from "./batch.mjs";
 import {prepareDcRequest} from "./dc-policy.mjs";
 import {createDcGateway} from "./dc-worker.mjs";
+import {createExternalGateway,prepareExternalRequest} from "./external-mcp.mjs";
+import {prepareAgentRequest,runAgentOperation} from "./agent-runtime.mjs";
+import {loadHooks,hookContext,runHooks,recordSessionEvent} from "./agent-hooks.mjs";
+import {saveCheckpoint} from "./agent-state.mjs";
 const exec=promisify(execFile);
-const RUNNING=new Set(["planning","generating","validating","applying","running_command","running_dc"]);
+const RUNNING=new Set(["planning","generating","validating","applying","running_command","running_dc","running_external","running_agent"]);
 const TERMINAL=new Set(["completed","failed","rejected","blocked","cancelled"]);
 export function validConfig(input){
   if(input.provider!==MCP_MODE&&(!PROVIDERS.includes(input.provider)||typeof input.model!=="string"||!input.model.trim()||input.model.length>160||/[\r\n\0]/.test(input.model)))throw Error("Select a provider and exact model ID");
@@ -48,15 +52,19 @@ export async function qualityGate(file,content){
   }catch{return {name:"Node syntax check",passed:false};}
   finally{await fs.rm(dir,{recursive:true,force:true});}
 }
-export async function createHarness({folder,runtimeDir,model=generate,unseal=()=>"",seal=()=>{throw Error("No secure key storage");},gate=qualityGate,dcRuntimeDir,dcArchive,authorizeFullAccess=async()=>false}){
+export async function createHarness({folder,runtimeDir,model=generate,unseal=()=>"",seal=()=>{throw Error("No secure key storage");},gate=qualityGate,dcRuntimeDir,dcArchive,authorizeFullAccess=async()=>false,skillHome}){
   const store=await createStore(folder);
+  await store.recoverDeadLocks();
   let active=null,changing=false,closed=false,autoTick=null;
   const dc=createDcGateway({runtimeDir:dcRuntimeDir,archive:dcArchive,guard});
+  const external=createExternalGateway({runtimeDir:dcRuntimeDir,archive:dcArchive,folder,guard:async job=>{await guard(job);if(await store.cancelRequested(job.id))throw Error("External MCP request cancelled");}});
   const sleep=ms=>new Promise(r=>setTimeout(r,ms));
   // A crash/restart must not replay old queued remote shell commands.
   // Full Access is a live-app grant; enable it again for a fresh epoch.
   const previous=await store.config();
-  if(accessMode(previous)==="full-access")await saveConfig({...previous,remoteSession:null,accessMode:"approval-required",fullAccessGrant:null,profile:randomUUID()});
+  if(accessMode(previous)==="full-access"){await saveConfig({...previous,remoteSession:null,accessMode:"approval-required",fullAccessGrant:null,profile:randomUUID()});await recordSessionEvent(folder,previous,"SessionEnd").catch(()=>{});}else if(previous?.remoteSession)await recordSessionEvent(folder,previous,"SessionStart").catch(()=>{});
+  // Never replay interrupted execution. Only recover records whose existing lock can be acquired.
+  for(const j of await store.list())if(RUNNING.has(j.phase)||j.postPending)await store.lock(j.id,async()=>{const fresh=await store.get(j.id);if(RUNNING.has(fresh.phase)||fresh.postPending)await store.update(fresh,"blocked",{postPending:false,error:"Interrupted runtime stage; inspect evidence before submitting a new request."});}).catch(()=>{});
   async function saveConfig(value){
     for(let attempt=0;;attempt++){
       try{return await store.saveConfig(value);}
@@ -77,7 +85,7 @@ export async function createHarness({folder,runtimeDir,model=generate,unseal=()=
       (input.key?seal(input.key):(old?.provider===provider?old.sealedKey:null)):null;
     if(["openrouter","claude-sdk"].includes(provider)&&!sealedKey)throw Error("Enter an API key");
     const unchanged=old?.root===root&&old?.provider===provider&&old?.model===model&&!input.key;
-    if(!unchanged)await dc.close();
+    if(!unchanged){await dc.close();await external.close();await recordSessionEvent(folder,old,"SessionEnd").catch(()=>{});}
     if(closed)throw Error("Harness is closing");
     await saveConfig({root,provider,model,sealedKey,profile:unchanged?old.profile:randomUUID(),
       remoteSession:unchanged?old.remoteSession??null:null,accessMode:unchanged?accessMode(old):"approval-required",
@@ -99,10 +107,13 @@ export async function createHarness({folder,runtimeDir,model=generate,unseal=()=
       if(!session)active?.abort.abort();
       const changed=c.remoteSession!==session||accessMode(c)!==nextMode||nextMode==="full-access";
       if(changed){
-        await saveConfig({...c,remoteSession:session,accessMode:nextMode,
+        const next={...c,remoteSession:session,accessMode:nextMode,
           fullAccessGrant:nextMode==="full-access"?randomUUID():null,
-          profile:accessMode(c)==="full-access"||nextMode==="full-access"?randomUUID():c.profile});
-        await dc.close();
+          profile:accessMode(c)==="full-access"||nextMode==="full-access"?randomUUID():c.profile};
+        await saveConfig(next);
+        await dc.close();await external.close();
+        await recordSessionEvent(folder,c,"SessionEnd").catch(()=>{});
+        await recordSessionEvent(folder,next,"SessionStart").catch(()=>{});
       }
     }finally{changing=false;}
   }
@@ -123,6 +134,16 @@ export async function createHarness({folder,runtimeDir,model=generate,unseal=()=
     if(job.kind!=="dc"||job.phase!=="queued"||job.mode!==MCP_MODE||sha(JSON.stringify(job.dcRequest))!==job.dcRequestHash)throw Error("No valid queued DC request");
     return prepareDcRequest(job.root,job.dcRequest);
   }
+  async function previewExternal(id){
+    const job=await store.get(id);await guard(job);
+    if(job.kind!=="external"||job.phase!=="queued"||job.mode!==MCP_MODE||sha(JSON.stringify(job.externalRequest))!==job.externalRequestHash)throw Error("No valid external MCP request");
+    return prepareExternalRequest(folder,job.externalRequest);
+  }
+  async function previewAgent(id){
+    const job=await store.get(id);await guard(job);
+    if(job.kind!=="agent"||job.phase!=="queued"||job.mode!==MCP_MODE||sha(JSON.stringify(job.agentRequest))!==job.agentRequestHash)throw Error("No valid queued agent request");
+    return prepareAgentRequest(job.agentRequest);
+  }
   async function previewCommand(id){
     const job=await store.get(id);
     await guard(job);
@@ -136,11 +157,64 @@ export async function createHarness({folder,runtimeDir,model=generate,unseal=()=
     try{return await store.lock(id,async()=>{
       let job=await store.get(id);
       if(TERMINAL.has(job.phase)||RUNNING.has(job.phase))throw Error("Task cannot advance in its current state");
-      const expected={plan:"queued",release:"awaiting_snapshot_approval",generate:"awaiting_plan",validate:"awaiting_review",apply:"awaiting_apply",run:"queued",run_dc:"queued",reject:job.phase};
+      const expected={plan:"queued",release:"awaiting_snapshot_approval",generate:"awaiting_plan",validate:"awaiting_review",apply:"awaiting_apply",run:"queued",run_dc:"queued",run_external:"queued",run_agent:"queued",reject:job.phase};
       if(!Object.hasOwn(expected,action)||expected[action]!==job.phase)throw Error("Invalid workflow transition");
       if(action==="reject")return store.update(job,"rejected");
       const c=await guard(job);
       if(abort.signal.aborted)throw Error("Stage cancelled");
+      const ctx=hookContext(job,action);
+      let hooks=[],pre={passed:true,evidence:[]},post={passed:true,evidence:[]},hooked=false;
+      if(c.provider===MCP_MODE){
+        // Verify reviewed operations before any host-configured executable hook.
+        if(action==="run_agent"&&(await previewAgent(id)).hash!==expectedHash||
+           action==="run_dc"&&(await previewDc(id)).hash!==expectedHash||
+           action==="run_external"&&(await previewExternal(id)).hash!==expectedHash||
+           action==="run"&&(await previewCommand(id)).hash!==expectedHash)throw Error("Reviewed operation changed");
+        try{
+          hooks=await loadHooks(folder,job.root);
+          hooked=hooks.some(h=>["PreToolUse","PostToolUse"].includes(h.event)&&Object.entries(h.match).every(([k,v])=>ctx[k]===v));
+          if(hooked)pre=await runHooks(folder,job,"PreToolUse",ctx,{signal:abort.signal,guard:()=>guard(job)});
+        }catch{pre={passed:false,evidence:[]};}
+        if(!pre.passed)return store.update(job,"blocked",{hookEvidence:{prePassed:false,postPassed:true,events:pre.evidence.length},error:"Local pre-tool hook blocked execution"});
+        await guard(job);
+        if(hooked)job=await store.update(job,job.phase,{postPending:true});
+      }
+      const executeStage=async()=>{
+      if(job.kind==="agent"){
+        if(action!=="run_agent"||c.provider!==MCP_MODE||job.mode!==MCP_MODE||sha(JSON.stringify(job.agentRequest))!==job.agentRequestHash)throw Error("Agent operation requires local authorization");
+        const prepared=prepareAgentRequest(job.agentRequest);
+        if(prepared.hash!==expectedHash)throw Error("Agent request changed; reopen approval");
+        job=await store.update(job,"running_agent",{approvedAgentHash:prepared.hash});
+        let checking=false;
+        const monitor=setInterval(async()=>{
+          if(checking)return;checking=true;
+          try{await guard(job);if(await store.cancelRequested(job.id))abort.abort();}catch{abort.abort();}finally{checking=false;}
+        },200);
+        try{
+          const agentGuard=async()=>{await guard(job);if(abort.signal.aborted||await store.cancelRequested(job.id))throw Error("Agent request cancelled");};
+          const agentResult=await runAgentOperation(folder,job,prepared,{signal:abort.signal,guard:agentGuard,readFile:existingFile,readJob:store.get,relativeDirectory,home:skillHome});
+          await agentGuard();
+          return store.update(job,agentResult.isError?"failed":"completed",{agentResult,gate:{name:"Agent operation",passed:!agentResult.isError}});
+        }catch{
+          return store.update(job,abort.signal.aborted||await store.cancelRequested(job.id)?"cancelled":"failed",{error:"Agent operation refused, failed or interrupted. Inspect the local request before retrying."});
+        }finally{clearInterval(monitor);await store.clearCancel(job.id);}
+      }
+      if(action==="run_agent")throw Error("Only an agent job can run");
+      if(job.kind==="external"){
+        if(action!=="run_external"||c.provider!==MCP_MODE||job.mode!==MCP_MODE||sha(JSON.stringify(job.externalRequest))!==job.externalRequestHash)throw Error("External MCP requires local authorization");
+        const prepared=await prepareExternalRequest(folder,job.externalRequest);
+        if(prepared.hash!==expectedHash)throw Error("External MCP request changed; reopen approval");
+        job=await store.update(job,"running_external",{approvedExternalHash:prepared.hash});
+        try{
+          const externalResult=await external.call(job,prepared,abort.signal);
+          await guard(job);
+          if(abort.signal.aborted||await store.cancelRequested(job.id))throw Error("Cancelled");
+          return store.update(job,externalResult.isError?"failed":"completed",{externalResult,gate:{name:"External MCP tool result",passed:!externalResult.isError}});
+        }catch{
+          return store.update(job,abort.signal.aborted||await store.cancelRequested(job.id)?"cancelled":"failed",{error:"External MCP call refused, failed or interrupted. Remote effects may already have occurred; do not retry blindly."});
+        }finally{await store.clearCancel(job.id);}
+      }
+      if(action==="run_external")throw Error("Only an external MCP job can run");
       if(job.kind==="dc"){
         if(action!=="run_dc"||c.provider!==MCP_MODE||job.mode!==MCP_MODE||sha(JSON.stringify(job.dcRequest))!==job.dcRequestHash)throw Error("DC call requires explicit local approval");
         const prepared=await prepareDcRequest(job.root,job.dcRequest);
@@ -206,6 +280,8 @@ export async function createHarness({folder,runtimeDir,model=generate,unseal=()=
           if(!job.gate?.passed||!job.batchGates||job.batchGates.length!==job.proposals.length||!job.batchGates.every((g,i)=>g.passed&&g.file===job.proposals[i].file))throw Error("Batch validation missing");
           job=await store.update(job,"applying");
           try{
+            const before=await saveCheckpoint(folder,job,job.files,{readFile:existingFile,sourceJobId:job.id,guard:async()=>{if(abort.signal.aborted)throw Error("Cancelled");await guard(job);}});
+            job=await store.update(job,"applying",{checkpointId:before.id});
             const batchOutcome=await applyReviewedBatch(job,{readFile:existingFile,guard:async()=>{if(abort.signal.aborted)throw Error("Cancelled");await guard(job);}});
             return store.update(job,batchOutcome.ok?"completed":"failed",{batchOutcome,...(batchOutcome.ok?{appliedHash:job.proposedHash}:{error:"Batch apply failed; inspect the rollback report and any conflicting files."})});
           }catch{return store.update(job,"failed",{error:"Batch apply did not complete; inspect the private journal before retrying."});}
@@ -258,6 +334,9 @@ export async function createHarness({folder,runtimeDir,model=generate,unseal=()=
           job=await store.update(job,"applying");
           const fresh=await existingFile(job.root,job.file);
           if(fresh.hash!==job.originalHash)return store.update(job,"blocked",{error:"Source changed before apply"});
+          if(mcp&&job.owner){const before=await saveCheckpoint(folder,job,[job.file],{readFile:existingFile,sourceJobId:job.id,guard:async()=>{if(abort.signal.aborted)throw Error("Cancelled");await guard(job);}});
+            if(before.files[0].sha256!==job.originalHash)return store.update(job,"blocked",{error:"Source changed during checkpoint"});
+            job=await store.update(job,"applying",{checkpointId:before.id});}
           await commitReviewedText(fresh.file,job.proposed,{mode:fresh.mode,beforeCommit:async()=>{
             if(abort.signal.aborted)throw Error("Cancelled");await guard(job);
             if((await existingFile(job.root,job.file)).hash!==job.originalHash)throw Error("Concurrent source change");
@@ -267,12 +346,26 @@ export async function createHarness({folder,runtimeDir,model=generate,unseal=()=
         }
         throw Error("Unsupported stage");
       }catch{return store.update(job,"failed",{error:action==="apply"?"Apply interrupted or failed; inspect the file and journal before retrying.":"Stage failed or was cancelled. Check model configuration, limits and the selected file."});}
+      };
+      let result;
+      try{result=await executeStage();}
+      catch(e){
+        if(!hooked)throw e;
+        const current=await store.get(id);
+        result=await store.update(current,"blocked",{error:"Reviewed operation failed or was refused; inspect before retrying."});
+      }
+      if(hooked){
+        try{post=await runHooks(folder,result,"PostToolUse",ctx,{signal:abort.signal,guard:()=>guard(result),status:result.phase});}
+        catch{post={passed:false,evidence:[]};}
+        result=await store.update(result,result.phase,{postPending:false,hookEvidence:{prePassed:pre.passed,postPassed:post.passed,events:pre.evidence.length+post.evidence.length}});
+      }
+      return result;
     });}finally{active=null;}
   }
   // Only new jobs stamped by the server with this local grant epoch enter
   // the automatic workflow. Old supervised jobs and interrupted stages are
   // never replayed. One local stage at a time, no model or CLI involved.
-  const automaticAction=job=>job.phase==="queued"?(job.kind==="dc"?"run_dc":job.kind==="command"?"run":"plan"):
+  const automaticAction=job=>job.phase==="queued"?(job.kind==="dc"?"run_dc":job.kind==="external"?"run_external":job.kind==="agent"?"run_agent":job.kind==="command"?"run":"plan"):
     ({awaiting_snapshot_approval:"release",awaiting_plan:"generate",awaiting_review:"validate",awaiting_apply:"apply"}[job.phase]);
   async function advanceAutomatic(){
     if(active||changing||closed)return;
@@ -288,7 +381,7 @@ export async function createHarness({folder,runtimeDir,model=generate,unseal=()=
     const action=automaticAction(job);
     try{
       await guard(job);
-      const expectedHash=action==="run_dc"?(await previewDc(job.id)).hash:action==="run"?(await previewCommand(job.id)).hash:undefined;
+      const expectedHash=action==="run_dc"?(await previewDc(job.id)).hash:action==="run_external"?(await previewExternal(job.id)).hash:action==="run_agent"?(await previewAgent(job.id)).hash:action==="run"?(await previewCommand(job.id)).hash:undefined;
       if(active||changing||closed)return;
       await step(job.id,action,expectedHash);
     }catch(e){
@@ -307,7 +400,28 @@ export async function createHarness({folder,runtimeDir,model=generate,unseal=()=
     autoTick=advanceAutomatic().catch(()=>{}).finally(()=>{autoTick=null;});
   },200);
   timer.unref?.();
-  return {store,configure,setRemote,step,previewCommand,previewDc,closeDc:async()=>{if(active)throw Error("A stage is running");await dc.close();},create:async input=>{
+  // Host-only configuration changes cannot race an executing controller stage.
+  // Revoke before edits; rotate the profile so old queued approvals cannot
+  // silently execute under a new hook/tool/skill policy.
+  async function manageLocal(fn,{write=false}={}){
+    if(!write)return fn(await store.config());
+    if(active||changing||closed)throw Error("Finish the running stage first");
+    changing=true;
+    try{
+      const cfg=await store.config();
+      if(cfg?.remoteSession)throw Error("Revoke remote access before changing local agent policy");
+      let committed=false;
+      const commit=async operation=>{
+        if(committed||closed)throw Error("Management operation is no longer available");
+        committed=true;
+        if(cfg)await saveConfig({...cfg,profile:randomUUID(),fullAccessGrant:null,accessMode:"approval-required"});
+        await external.close();
+        return operation();
+      };
+      return await fn(cfg,commit);
+    }finally{changing=false;}
+  }
+  return {store,configure,setRemote,step,previewCommand,previewDc,previewExternal,previewAgent,manageLocal,closeDc:async()=>{if(active)throw Error("A stage is running");await dc.close();},create:async input=>{
     const c=await store.config();
     return store.create(input,c?.provider===MCP_MODE?c.remoteSession??null:null,accessMode(c));
   },
@@ -316,6 +430,14 @@ export async function createHarness({folder,runtimeDir,model=generate,unseal=()=
       jobs:(await store.list()).map(j=>({id:j.id,goal:j.goal,file:j.file,kind:j.kind,phase:j.phase,owner:j.owner,accessMode:j.automationId?"full-access":"approval-required",updatedAt:j.updatedAt}))}),
     share:async id=>{if(active)throw Error("A stage is running");return store.lock(id,async()=>{
       const j=await store.get(id);await guard(j);
+      if(j.kind==="agent"){
+        if(!j.owner||!TERMINAL.has(j.phase)||!j.agentResult||j.postPending)throw Error("No completed agent output to share");
+        return store.update(j,j.phase,{agentResultShared:true});
+      }
+      if(j.kind==="external"){
+        if(!j.owner||!TERMINAL.has(j.phase)||!j.externalResult)throw Error("No completed external MCP output to share");
+        return store.update(j,j.phase,{externalResultShared:true});
+      }
       if(j.kind==="dc"){
         if(!j.owner||!TERMINAL.has(j.phase)||!j.dcResult)throw Error("No completed DC output to share");
         return store.update(j,j.phase,{dcResultShared:true});
@@ -332,10 +454,11 @@ export async function createHarness({folder,runtimeDir,model=generate,unseal=()=
       while(changing)await sleep(20);
       const c=await store.config();
       if(accessMode(c)==="full-access")await saveConfig({...c,remoteSession:null,accessMode:"approval-required",fullAccessGrant:null,profile:randomUUID()});
-      await dc.close();
+      await recordSessionEvent(folder,c,"SessionEnd").catch(()=>{});
+      await dc.close();await external.close();
       if(autoTick)await autoTick;
       while(active)await sleep(50);
-      await dc.close();
+      await dc.close();await external.close();
     }};
 
 }

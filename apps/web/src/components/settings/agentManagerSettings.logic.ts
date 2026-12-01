@@ -1,0 +1,16 @@
+export const AGENT_TABS = [
+  "overview",
+  "runtime",
+  "skills",
+  "hooks",
+  "mcp",
+  "context",
+  "tasks",
+  "checkpoints",
+  "worktrees",
+  "audit",
+] as const;
+export type AgentTab = (typeof AGENT_TABS)[number];
+export function parseAgentTab(value: unknown): AgentTab {
+  return AGENT_TABS.find((tab) => tab === value) ?? "overview";
+}
