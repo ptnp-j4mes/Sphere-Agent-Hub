@@ -38,6 +38,7 @@ const WRITES = new Set([
   "mcp-save",
   "mcp-remove",
   "mcp-reset",
+  "mcp-probe",
   "task-update",
   "checkpoint-create",
   "checkpoint-restore",
@@ -72,6 +73,108 @@ export async function managerAction(controller, operation, input = {}, options =
     async (cfg, commit) => {
       const root = cfg?.root ?? null;
       const skillOptions = { home, folder };
+      if (operation === "diagnostics" || operation === "mcp-probe") {
+        const config = await readExternalConfig(folder);
+        const stored = (await readPrivateJson(folder, "mcp-diagnostics.json")) ?? {};
+        if (operation === "mcp-probe") {
+          requireRevision(input, config);
+          if (
+            typeof input.name !== "string" ||
+            !Object.hasOwn(config.servers, input.name) ||
+            !config.servers[input.name].enabled
+          )
+            throw Error("Enable the selected MCP server first");
+          const server = config.servers[input.name];
+          const result = await controller.probeExternal(input.name, cfg);
+          const current = await readExternalConfig(folder);
+          requireRevision(input, current);
+          // Persist only bounded health evidence, never arguments, bodies,
+          // credentials, paths, or provider errors. Drop removed entries.
+          const next = Object.fromEntries(
+            Object.entries(stored).filter(([k]) => Object.hasOwn(current.servers, k)),
+          );
+          Object.defineProperty(next, input.name, {
+            value: { ...result, at: new Date().toISOString(), revision: revision(server) },
+            enumerable: true,
+          });
+          await atomicJSON(path.join(folder, "mcp-diagnostics.json"), next);
+          return { result };
+        }
+        const safe = async (fn, fallback) => {
+          try {
+            return fn ? ((await fn()) ?? fallback) : fallback;
+          } catch {
+            return fallback;
+          }
+        };
+        const [backend, relay, clients, state] = await Promise.all([
+          safe(options.localHealth, { available: false, checks: [] }),
+          safe(options.relayStatus, { phase: "unavailable", paired: false }),
+          safe(options.clients, null),
+          controller.status(),
+        ]);
+        const counts = { queued: 0, running: 0, terminal: 0, waiting: 0 };
+        for (const j of state.jobs) {
+          if (j.phase === "queued") counts.queued++;
+          else if (
+            [
+              "planning",
+              "generating",
+              "validating",
+              "applying",
+              "running_command",
+              "running_dc",
+              "running_external",
+              "running_agent",
+            ].includes(j.phase)
+          )
+            counts.running++;
+          else if (["completed", "failed", "blocked", "rejected", "cancelled"].includes(j.phase))
+            counts.terminal++;
+          else counts.waiting++;
+        }
+        return {
+          at: new Date().toISOString(),
+          backend,
+          relay,
+          oauth: {
+            available: Array.isArray(clients),
+            count: Array.isArray(clients) ? clients.length : null,
+            grantActive: !!cfg?.remoteSession,
+            grantLive:
+              Array.isArray(clients) && cfg?.remoteSession
+                ? clients.some((c) => c.id === cfg.remoteSession)
+                : null,
+          },
+          workspaceConfigured: !!root,
+          provider: cfg?.provider ?? null,
+          counts,
+          revision: revision(config),
+          servers: Object.entries(config.servers).map(([name, server]) => {
+            const evidence = Object.hasOwn(stored, name) ? stored[name] : null;
+            const valid =
+              evidence?.revision === revision(server) &&
+              ["reachable", "no-allowed-tools", "unavailable", "credential-missing"].includes(
+                evidence.state,
+              );
+            return {
+              name,
+              transport: server.transport,
+              enabled: server.enabled,
+              credentialMissing: !!server.bearerEnv && !process.env[server.bearerEnv],
+              allowedTools: server.allowTools.length,
+              probe: valid
+                ? {
+                    state: evidence.state,
+                    tools: evidence.tools,
+                    durationMs: evidence.durationMs,
+                    at: evidence.at,
+                  }
+                : null,
+            };
+          }),
+        };
+      }
       if (operation === "overview") {
         const state = await controller.status();
         const owners = [

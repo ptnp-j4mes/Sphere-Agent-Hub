@@ -7,12 +7,14 @@ interface NativeRemoteOptions {
   readonly baseDir: string;
   readonly backend: () => Promise<string>;
   readonly bearer: () => Promise<string>;
+  readonly relayStatus?: () => Promise<unknown>;
   readonly isTrustedManagerRenderer?: (event: IpcMainInvokeEvent) => boolean;
 }
 interface NativeRemotePanel {
   readonly open: (section?: string) => Promise<void>;
   readonly initialize: () => Promise<unknown>;
   readonly close: () => Promise<void>;
+  readonly diagnostics?: () => Promise<unknown>;
 }
 
 const trustedManagerRenderers = new WeakSet<WebContents>();
@@ -78,7 +80,11 @@ function harness(): Promise<NativeRemotePanel> {
       const module: {
         createHarnessPanel: (options: NativeRemoteOptions) => NativeRemotePanel;
       } = await import(/* @vite-ignore */ pathToFileURL(options.harnessModulePath).href);
-      return module.createHarnessPanel({ ...options, isTrustedManagerRenderer });
+      return module.createHarnessPanel({
+        ...options,
+        isTrustedManagerRenderer,
+        relayStatus: async () => (await remote()).diagnostics?.(),
+      });
     })().catch((error) => {
       harnessPanel = undefined;
       throw error;

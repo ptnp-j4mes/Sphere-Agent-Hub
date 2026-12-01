@@ -1,0 +1,138 @@
+/** Explicit multi-user relay mode. Each user has one enrolled device and a
+ * unique public route; real MCP OAuth remains enforced by that device. */
+import { DatabaseSync } from "node:sqlite";
+import { open, lstat } from "node:fs/promises";
+import path from "node:path";
+import { randomUUID } from "node:crypto";
+import { privateState } from "./registry.mjs";
+import { domain, digest, secret, validSecret, tenantScope } from "./protocol.mjs";
+const USER = /^[a-z][a-z0-9_-]{0,31}$/;
+function userName(value) {
+  if (typeof value !== "string" || !USER.test(value))
+    throw Error("Use a lowercase user ID, 1-32 characters");
+  return value;
+}
+async function use(folder, fn) {
+  await privateState(folder);
+  const file = path.join(folder, "relay-users.sqlite");
+  try {
+    const handle = await open(file, "wx", 0o600);
+    await handle.close();
+  } catch (e) {
+    if (e.code !== "EEXIST") throw e;
+  }
+  const st = await lstat(file);
+  if (
+    !st.isFile() ||
+    st.isSymbolicLink() ||
+    st.nlink !== 1 ||
+    st.mode & 0o077 ||
+    (process.getuid && st.uid !== process.getuid())
+  )
+    throw Error("Unsafe relay SQLite registry");
+  const db = new DatabaseSync(file);
+  try {
+    db.exec(`PRAGMA busy_timeout=3000; PRAGMA foreign_keys=ON;
+      CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY,created_at TEXT NOT NULL) STRICT;
+      CREATE TABLE IF NOT EXISTS enrollment(user_id TEXT PRIMARY KEY REFERENCES users(id),host TEXT NOT NULL,code_hash TEXT NOT NULL UNIQUE,expires INTEGER NOT NULL) STRICT;
+      CREATE TABLE IF NOT EXISTS devices(user_id TEXT PRIMARY KEY REFERENCES users(id),id TEXT NOT NULL UNIQUE,host TEXT NOT NULL,scope TEXT NOT NULL UNIQUE,key_hash TEXT NOT NULL UNIQUE,created_at TEXT NOT NULL) STRICT;`);
+    return fn(db);
+  } finally {
+    db.close();
+  }
+}
+function transaction(db, fn) {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const value = fn();
+    db.exec("COMMIT");
+    return value;
+  } catch (e) {
+    db.exec("ROLLBACK");
+    throw e;
+  }
+}
+export const initRegistry = (folder) => use(folder, () => true);
+export async function issueUser(folder, host, user) {
+  host = domain(host);
+  user = userName(user);
+  return use(folder, (db) =>
+    transaction(db, () => {
+      if (!db.prepare("SELECT id FROM users WHERE id=?").get(user)) {
+        if (db.prepare("SELECT count(*) AS n FROM users").get().n >= 64)
+          throw Error("Relay user limit reached");
+        db.prepare("INSERT INTO users VALUES(?,?)").run(user, new Date().toISOString());
+      }
+      if (db.prepare("SELECT id FROM devices WHERE user_id=?").get(user))
+        throw Error("User already has an enrolled device; revoke first");
+      const code = secret();
+      db.prepare(
+        "INSERT INTO enrollment VALUES(?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET host=excluded.host,code_hash=excluded.code_hash,expires=excluded.expires",
+      ).run(user, host, digest(code), Date.now() + 300000);
+      return code;
+    }),
+  );
+}
+export async function enrollUser(folder, host, code) {
+  host = domain(host);
+  if (!validSecret(code)) return null;
+  return use(folder, (db) =>
+    transaction(db, () => {
+      const row = db
+        .prepare("SELECT user_id FROM enrollment WHERE host=? AND code_hash=? AND expires>?")
+        .get(host, digest(code), Date.now());
+      if (!row || db.prepare("SELECT id FROM devices WHERE user_id=?").get(row.user_id))
+        return null;
+      const id = randomUUID(),
+        key = secret(),
+        scope = tenantScope("/" + row.user_id + "/" + secret());
+      db.prepare("INSERT INTO devices VALUES(?,?,?,?,?,?)").run(
+        row.user_id,
+        id,
+        host,
+        scope,
+        digest(key),
+        new Date().toISOString(),
+      );
+      db.prepare("DELETE FROM enrollment WHERE user_id=?").run(row.user_id);
+      return { id, key, host, scope };
+    }),
+  );
+}
+export async function authenticateUser(folder, host, key) {
+  if (!validSecret(key)) return null;
+  host = domain(host);
+  return use(
+    folder,
+    (db) =>
+      db
+        .prepare("SELECT id,user_id AS user,host,scope FROM devices WHERE host=? AND key_hash=?")
+        .get(host, digest(key)) ?? null,
+  );
+}
+export async function userScopeExists(folder, host, scope) {
+  tenantScope(scope);
+  return use(
+    folder,
+    (db) =>
+      !!db.prepare("SELECT id FROM devices WHERE host=? AND scope=?").get(domain(host), scope),
+  );
+}
+export async function revokeUser(folder, user) {
+  user = userName(user);
+  return use(folder, (db) =>
+    transaction(db, () => {
+      db.prepare("DELETE FROM enrollment WHERE user_id=?").run(user);
+      db.prepare("DELETE FROM devices WHERE user_id=?").run(user);
+    }),
+  );
+}
+export async function listUsers(folder) {
+  return use(folder, (db) =>
+    db
+      .prepare(
+        "SELECT u.id AS user,u.created_at AS createdAt,d.id AS deviceId,d.host,d.scope FROM users u LEFT JOIN devices d ON d.user_id=u.id ORDER BY u.id",
+      )
+      .all(),
+  );
+}

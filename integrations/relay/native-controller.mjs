@@ -4,7 +4,7 @@ import https from "node:https";
 import path from "node:path";
 import { unlink } from "node:fs/promises";
 import { createNativeGateway, privateFolder, privateJSON, atomicJSON, loopbackPort } from "./native-gateway.mjs";
-import { domain, validSecret } from "./protocol.mjs";
+import { domain, validSecret, tenantScope, publicUrls } from "./protocol.mjs";
 import { connectDevice, readCredential } from "./device.mjs";
 
 const wait=(ms,signal)=>new Promise(resolve=>{
@@ -33,9 +33,9 @@ function smallRequest(transport,options,payload) {
   });
 }
 const jsonHeaders=body=>({"accept":"application/json","content-type":"application/json","content-length":String(body.length)});
-const localMeta=async(host,port)=>{
+const localMeta=async(host,port,scope="")=>{
   const r=await smallRequest(http,{hostname:"127.0.0.1",port,path:"/.well-known/oauth-authorization-server",method:"GET",headers:{host,accept:"application/json"},agent:false});
-  if(r.status!==200||r.data.issuer!=="https://"+host)throw new Error("Local OAuth gateway not ready");
+  if(r.status!==200||r.data.issuer!==publicUrls(host,scope).issuer)throw new Error("Local OAuth gateway not ready");
 };
 export async function createNativeController({baseDir,backend,bearer,connect=connectDevice,makeGateway=createNativeGateway,onChange=()=>{}}) {
   const folder=path.join(baseDir,"agent-hub","relay");
@@ -47,11 +47,11 @@ export async function createNativeController({baseDir,backend,bearer,connect=con
   let autoStart=false,startupError="",launch=null,launchAbort=null,closing=false;
   try{
     const pref=await privateJSON(autoFile);
-    autoStart=!!credential&&pref?.version===1&&pref.enabled===true&&pref.host===credential.host&&pref.id===credential.id;
+    autoStart=!!credential&&pref?.version===1&&pref.enabled===true&&pref.host===credential.host&&pref.id===credential.id&&(pref.scope??"")===(credential.scope??"");
   }catch(e){if(e.code!=="ENOENT")startupError="Auto-start preference unavailable; remote remains off.";}
   let gateway=null,link=null,abort=null,loop=null,phase="stopped",busy=false;
   const state=()=>({paired:!!credential,host:credential?.host??"",deviceId:credential?.id??"",phase,busy,autoStart,startupError,pending:gateway?.pending()??0,
-    mcpUrl:credential?"https://"+credential.host+"/mcp":""});
+    mcpUrl:credential?publicUrls(credential.host,credential.scope??"").resource:""});
   const changed=()=>{try{onChange(state());}catch{}};
   const exclusive=async f=>{
     if(busy||closing)throw new Error("A relay operation is already running or shutting down");
@@ -71,7 +71,7 @@ export async function createNativeController({baseDir,backend,bearer,connect=con
     while(!signal.aborted){
       phase="connecting";changed();
       try{
-        await localMeta(c.host,g.publicPort);
+        await localMeta(c.host,g.publicPort,c.scope??"");
         if(signal.aborted)break;
         const current=connect({credential:c,localPort:g.publicPort,onEvent:event=>{
           if(!signal.aborted&&event==="disconnected"){phase="reconnecting";changed();}
@@ -93,7 +93,7 @@ export async function createNativeController({baseDir,backend,bearer,connect=con
   async function saveAutoStart(enabled){
     if(enabled){
       if(!credential)throw Error("Device is not paired");
-      await atomicJSON(autoFile,{version:1,enabled:true,host:credential.host,id:credential.id});
+      await atomicJSON(autoFile,{version:1,enabled:true,host:credential.host,id:credential.id,...(credential.scope?{scope:credential.scope}:{})});
     }else{
       await unlink(autoFile).catch(e=>{if(e.code!=="ENOENT")throw e;});
     }
@@ -109,9 +109,9 @@ export async function createNativeController({baseDir,backend,bearer,connect=con
     loopbackPort(await backend());
     if(closing)throw Error("Relay is closing");
     try{
-      gateway=await makeGateway({host:credential.host,folder,backend,onApproval:changed});
+      gateway=await makeGateway({host:credential.host,scope:credential.scope??"",folder,backend,onApproval:changed});
       if(closing)throw Error("Relay is closing");
-      await localMeta(credential.host,gateway.publicPort);
+      await localMeta(credential.host,gateway.publicPort,credential.scope??"");
       if(closing)throw Error("Relay is closing");
       startupError="";
       abort=new AbortController();
@@ -155,8 +155,10 @@ export async function createNativeController({baseDir,backend,bearer,connect=con
       const result=await smallRequest(https,{hostname:host,port:443,path:"/device/pair",method:"POST",headers:jsonHeaders(data),rejectUnauthorized:true,servername:host,agent:false},data);
       const d=result.data;
       if(result.status!==200||d.host!==host||!validSecret(d.key)||!/^[-a-f0-9]{36}$/.test(d.id??""))throw new Error("Device enrollment refused");
+      if(d.scope!==undefined)tenantScope(d.scope);
       await saveAutoStart(false);
-      await atomicJSON(file,{host:d.host,id:d.id,key:d.key});credential={host:d.host,id:d.id,key:d.key};
+      credential={host:d.host,id:d.id,key:d.key,...(d.scope?{scope:d.scope}:{})};
+      try{await atomicJSON(file,credential);}catch(e){credential=null;throw e;}
       return state();
     }),
     setAutoStart:enabled=>exclusive(async()=>{

@@ -46,3 +46,31 @@ export function decodeBody(value, limit = MAX_BODY) {
   if (data.length > limit || data.toString("base64") !== value) throw new Error("Invalid body");
   return data;
 }
+
+// A route ID is a random base64url enrollment identifier, not an OAuth
+// bearer token. The path is known before OAuth discovery. Never put actual
+// access tokens, OAuth session IDs or device credentials into public URLs.
+export function tenantScope(value) {
+  if(typeof value!=="string"||!/^\/[a-z][a-z0-9_-]{0,31}\/[A-Za-z0-9_-]{43}$/.test(value))throw Error("Invalid tenant route");
+  return value;
+}
+export function scopedRoute(method,target) {
+  if(typeof target!=="string"||target.length>8192)return null;
+  const [pathname,...query]=target.split("?");
+  let scope,local;
+  const well=pathname.match(/^\/(\.well-known\/oauth-(?:authorization-server|protected-resource))(\/[a-z][a-z0-9_-]{0,31}\/[A-Za-z0-9_-]{43})$/);
+  if(well){scope=well[2];local="/"+well[1]+(well[1].endsWith("protected-resource")?"/mcp":"");}
+  else{
+    const m=pathname.match(/^(\/[a-z][a-z0-9_-]{0,31}\/[A-Za-z0-9_-]{43})(.*)$/);
+    if(!m)return null;scope=m[1];local=m[2]||"/mcp";
+    // The canonical public MCP resource is precisely the tenant path.
+    if(m[2]&&!["/oauth/mcp/authorize","/oauth/mcp/register","/oauth/mcp/token"].includes(m[2]))return null;
+  }
+  const forwarded=local+(query.length?"?"+query.join("?"):"");
+  return route(method,forwarded)?{scope:tenantScope(scope),path:forwarded}:null;
+}
+export function publicUrls(host,scope=""){
+  domain(host);if(scope)tenantScope(scope);
+  const origin="https://"+host,issuer=origin+scope;
+  return {origin,issuer,resource:scope?issuer:origin+"/mcp",metadata:origin+"/.well-known/oauth-protected-resource"+(scope||"/mcp"),authorizationMetadata:origin+"/.well-known/oauth-authorization-server"+scope};
+}

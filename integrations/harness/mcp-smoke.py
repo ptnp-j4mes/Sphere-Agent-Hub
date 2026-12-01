@@ -22,4 +22,4 @@ def fixture_env(home=launcher.HUB):
     return env
 launcher.cli_env=fixture_env
 from t3_hub_ngrok_test import run
-run(launcher,native=True,harness=True,mcp_driven=True,agent_v2=True)
+run(launcher,native=True,harness=True,mcp_driven=True,agent_v2=True,scoped=os.environ.get("T3_SCOPED_RELAY")=="1")

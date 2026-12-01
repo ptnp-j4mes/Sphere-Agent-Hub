@@ -21,7 +21,11 @@ const home = path.join(tmp, "home"),
 await fs.mkdir(folder, { recursive: true, mode: 0o700 });
 await fs.mkdir(root);
 await fs.mkdir(path.join(base, "userdata"), { recursive: true });
-await fs.writeFile(path.join(base, "userdata", "client-settings.json"), JSON.stringify({ onboardingCompletedAt: "2026-12-01T00:00:00.000Z" }), { mode: 0o600 });
+await fs.writeFile(
+  path.join(base, "userdata", "client-settings.json"),
+  JSON.stringify({ onboardingCompletedAt: "2026-12-01T00:00:00.000Z" }),
+  { mode: 0o600 },
+);
 let electron;
 try {
   await fs.writeFile(
@@ -138,6 +142,21 @@ try {
       .enabled,
     false,
   );
+  await tabs.getByRole("button", { name: "Diagnostics", exact: true }).click();
+  await page.getByRole("heading", { name: "Local MCP endpoint", exact: true }).waitFor();
+  await page.getByText("HTTP 401 · Expected 401", { exact: true }).waitFor();
+  await page.getByRole("heading", { name: "External MCP health", exact: true }).waitFor();
+  // The bundled Memory server runs only in a disposable diagnostic scope.
+  const memory = page.locator("#agent-manager").getByText("memory", { exact: true });
+  await memory.waitFor();
+  const memoryRow = memory.locator(
+    "xpath=ancestor::*[.//button[normalize-space(.)='Test connection']][1]",
+  );
+  await memoryRow.getByRole("button", { name: "Test connection", exact: true }).click();
+  await page.getByText("Connection test recorded.", { exact: true }).waitFor();
+  const health = JSON.parse(await fs.readFile(path.join(folder, "mcp-diagnostics.json"), "utf8"));
+  assert.equal(health.memory.state, "reachable");
+  assert.ok(health.memory.tools > 0);
   await tabs.getByRole("button", { name: "Context", exact: true }).click();
   await page.getByRole("button", { name: "Collect instructions & index" }).click();
   await page.getByText("Synthetic integrated workspace.", { exact: false }).waitFor();

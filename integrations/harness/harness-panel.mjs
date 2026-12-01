@@ -35,6 +35,20 @@ export function createHarnessPanel(options){
         fullAccess:["orchestration:operate","settings:write","source-control:write"].every(scope=>scopes.includes(scope))};
     });
   }
+  async function localHealth(){
+    const port=loopbackPort(await options.backend());
+    const base="http://127.0.0.1:"+port;
+    const spec=[["Health","/healthz",200],["OAuth resource","/.well-known/oauth-protected-resource",200],["OAuth issuer","/.well-known/oauth-authorization-server",200],["Unauthenticated MCP","/mcp",401]];
+    const checks=await Promise.all(spec.map(async([label,route,expected])=>{
+      let status=null;
+      try{
+        const res=await fetch(base+route,{redirect:"error",signal:AbortSignal.timeout(3000),...(route==="/mcp"?{method:"POST",headers:{"content-type":"application/json","accept":"application/json, text/event-stream"},body:JSON.stringify({jsonrpc:"2.0",id:1,method:"initialize",params:{protocolVersion:"2025-06-18",capabilities:{},clientInfo:{name:"T3 local diagnostics",version:"1"}}})}:{})});
+        status=res.status;await res.body?.cancel();
+      }catch{}
+      return {label,status,expected,passed:status===expected};
+    }));
+    return {available:checks[0].passed,checks};
+  }
   async function hasLiveFullAccess(id){
     if(!cachedClients||Date.now()-cachedClients.at>=1000){
       if(!clientCheck)clientCheck=clients().then(rows=>(cachedClients={at:Date.now(),rows})).catch(()=>({at:0,rows:[]})).finally(()=>{clientCheck=null;});
@@ -74,9 +88,11 @@ export function createHarnessPanel(options){
                 operation==="mcp-save"?"External tools can send data to third parties or execute a locally configured process. Confirm the endpoint, executable and allowlist.\n\n":
                 operation==="mcp-reset"?"This replaces all custom MCP entries with the four bundled defaults.\n\n":"")+
                 "Local policy changes invalidate previously queued approvals. Re-grant the MCP session when ready.";
-              if(!await confirm("Save local agent change?",detail,"Confirm change"))return {ok:true,cancelled:true};
+              if(operation==="mcp-probe"){
+                if(!await confirm("Test this MCP server?","Server: "+String(params.name??"").slice(0,48)+"\n\nConnect and list allowed tools only. HTTP contacts the configured endpoint; STDIO starts the locally configured executable as your OS user. No tool calls or workspace data are sent by the diagnostic itself.","Test connection"))return {ok:true,cancelled:true};
+              }else if(!await confirm("Save local agent change?",detail,"Confirm change"))return {ok:true,cancelled:true};
             }
-            try{return {ok:true,data:await managerAction(c,operation,params,{pickedRoot})};}
+            try{return {ok:true,data:await managerAction(c,operation,params,{pickedRoot,localHealth,clients,relayStatus:options.relayStatus})};}
             catch(err){return {ok:false,message:err instanceof Error?String(err.message).slice(0,300):"Local management operation refused"};}
           }
           if(action==="status")return {ok:true,state:await c.status()};

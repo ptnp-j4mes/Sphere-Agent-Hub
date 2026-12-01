@@ -14,6 +14,7 @@ import {
   CpuIcon,
   PlusIcon,
   SearchIcon,
+  ActivityIcon,
 } from "lucide-react";
 import type { DesktopAgentManagerResponse } from "@t3tools/contracts";
 import { Badge } from "../ui/badge";
@@ -43,6 +44,7 @@ const TABS = [
   { id: "checkpoints", label: "Checkpoints", icon: HistoryIcon },
   { id: "worktrees", label: "Worktrees", icon: GitBranchIcon },
   { id: "audit", label: "Audit Log", icon: ShieldCheckIcon },
+  { id: "diagnostics", label: "Diagnostics", icon: ActivityIcon },
 ] as const;
 import { type AgentTab } from "./agentManagerSettings.logic";
 type Overview = {
@@ -306,6 +308,181 @@ function OverviewPanel(p: ContextProps) {
             }
           />
         ))}
+      </SettingsSection>
+    </>
+  );
+}
+type Diagnostics = {
+  at: string;
+  backend: {
+    available: boolean;
+    checks: { label: string; status: number | null; expected: number; passed: boolean }[];
+  };
+  relay: { paired: boolean; phase: string; autoStart?: boolean; pending?: number };
+  oauth: {
+    available: boolean;
+    count: number | null;
+    grantActive: boolean;
+    grantLive: boolean | null;
+  };
+  workspaceConfigured: boolean;
+  provider: string | null;
+  counts: { queued: number; running: number; terminal: number; waiting: number };
+  revision: string;
+  servers: {
+    name: string;
+    transport: string;
+    enabled: boolean;
+    credentialMissing: boolean;
+    allowedTools: number;
+    probe: { state: string; tools: number; durationMs: number; at: string } | null;
+  }[];
+};
+function DiagnosticsPanel(p: ContextProps) {
+  const { data } = useData<Diagnostics>(p, "diagnostics");
+  if (!data) return <Empty>Checking local MCP readiness…</Empty>;
+  const probeName = (s: Diagnostics["servers"][number]) =>
+    !s.enabled
+      ? "Disabled"
+      : s.credentialMissing
+        ? "Credential missing"
+        : s.probe?.state === "reachable"
+          ? "Reachable"
+          : s.probe?.state === "no-allowed-tools"
+            ? "No allowed tools"
+            : s.probe?.state === "unavailable"
+              ? "Unavailable"
+              : s.probe?.state === "credential-missing"
+                ? "Credential missing"
+                : "Not tested";
+  return (
+    <>
+      <SettingsSection
+        title="Local MCP endpoint"
+        headerAction={
+          <Badge variant={data.backend.available ? "success" : "warning"}>
+            {data.backend.available ? "Online" : "Unavailable"}
+          </Badge>
+        }
+      >
+        {data.backend.checks.map((c) => (
+          <SettingsRow
+            key={c.label}
+            title={c.label}
+            description={
+              c.status === null ? "No response" : "HTTP " + c.status + " · Expected " + c.expected
+            }
+            control={
+              <Badge variant={c.passed ? "success" : "warning"}>
+                {c.passed ? "Passed" : "Check required"}
+              </Badge>
+            }
+          />
+        ))}
+        <Box>
+          <Text>
+            Checked {new Date(data.at).toLocaleString()}. An unauthenticated MCP request must return
+            HTTP 401.
+          </Text>
+        </Box>
+      </SettingsSection>
+      <SettingsSection title="Relay and access">
+        <SettingsRow
+          title="Dev Relay"
+          description={
+            data.relay.paired ? "Device enrolled · " + data.relay.phase : "No device enrolled"
+          }
+          control={
+            <Badge variant={data.relay.phase === "connected" ? "success" : "secondary"}>
+              {data.relay.phase === "connected" ? "Connected" : "Not connected"}
+            </Badge>
+          }
+        />
+        <SettingsRow
+          title="OAuth clients"
+          description={
+            data.oauth.available
+              ? (data.oauth.count ?? 0) + " active MCP sessions"
+              : "Session list unavailable"
+          }
+          control={
+            <Badge variant={data.oauth.grantLive ? "success" : "secondary"}>
+              {data.oauth.grantLive
+                ? "Granted"
+                : data.oauth.grantActive
+                  ? "Grant not verified"
+                  : "Not granted"}
+            </Badge>
+          }
+        />
+        <SettingsRow
+          title="Workspace"
+          description={data.provider ?? "Runtime not configured"}
+          control={
+            <Button variant="outline" size="sm" onClick={() => p.go("runtime")}>
+              {data.workspaceConfigured ? "Manage" : "Configure"}
+            </Button>
+          }
+        />
+        <Box>
+          <Text>
+            Journal: {data.counts.queued} queued · {data.counts.running} running ·{" "}
+            {data.counts.waiting} waiting · {data.counts.terminal} terminal
+          </Text>
+        </Box>
+      </SettingsSection>
+      <SettingsSection title="External MCP health">
+        <Box>
+          <Text>
+            Connection tests are local, explicit tools/list probes. They do not call external tools
+            or automatically send project data. Results describe the last probe, not a continuously
+            monitored connection.
+          </Text>
+        </Box>
+        {data.servers.map((s) => (
+          <SettingsRow
+            key={s.name}
+            title={
+              <span className="flex flex-wrap gap-2">
+                {s.name}
+                <Badge variant="outline">{s.transport.toUpperCase()}</Badge>
+              </span>
+            }
+            description={
+              s.probe
+                ? s.probe.tools +
+                  " discovered tools · " +
+                  s.probe.durationMs +
+                  " ms · " +
+                  new Date(s.probe.at).toLocaleString()
+                : s.allowedTools + " allowlisted tools"
+            }
+            status={
+              <Badge
+                variant={
+                  s.enabled && s.probe?.state === "reachable" && !s.credentialMissing
+                    ? "success"
+                    : "secondary"
+                }
+              >
+                {probeName(s)}
+              </Badge>
+            }
+            control={
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={p.locked || !s.enabled || s.credentialMissing}
+                onClick={() =>
+                  void p.change("mcp-probe", { name: s.name, revision: data.revision })
+                }
+              >
+                Test connection
+              </Button>
+            }
+          />
+        ))}
+        {!data.servers.length && <Empty>No configured servers.</Empty>}
       </SettingsSection>
     </>
   );
@@ -1696,7 +1873,7 @@ export function AgentManagerSettings({ tab }: { tab: AgentTab }) {
       const d = r.data as { ok?: boolean } | undefined;
       if (d?.ok === false)
         throw Error("Operation did not complete cleanly. Review local state before retrying.");
-      setMessage("Saved locally.");
+      setMessage(operation === "mcp-probe" ? "Connection test recorded." : "Saved locally.");
       refresh();
       return true;
     } catch (e) {
@@ -1802,6 +1979,8 @@ function AgentTabContent(p: ContextProps & { tab: AgentTab }) {
   switch (p.tab) {
     case "overview":
       return <OverviewPanel {...p} />;
+    case "diagnostics":
+      return <DiagnosticsPanel {...p} />;
     case "runtime":
       return <RuntimePanel {...p} />;
     case "skills":

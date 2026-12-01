@@ -240,3 +240,99 @@ test("local owner can inspect past scoped tasks and restore reviewed checkpoints
   assert.equal(await fs.readFile(path.join(root, "a.json"), "utf8"), '{"v":1}');
   assert.equal((await manage("checkpoints", { owner: "a" })).checkpoints.length, 2);
 });
+test("diagnostics exposes bounded local health and actual discovery without using a remote grant", async (t) => {
+  const { h, root, folder, manage } = await fixture(t);
+  const { createServer } = await import("node:http");
+  let calls = 0;
+  const server = createServer(async (req, res) => {
+    if (req.method !== "POST") {
+      res.writeHead(405);
+      res.end();
+      return;
+    }
+    let text = "";
+    for await (const c of req) text += c;
+    const msg = JSON.parse(text);
+    if (msg.id === undefined) {
+      res.writeHead(202);
+      res.end();
+      return;
+    }
+    let result;
+    if (msg.method === "initialize")
+      result = {
+        protocolVersion: msg.params.protocolVersion,
+        capabilities: { tools: {} },
+        serverInfo: { name: "diagnostic-fixture", version: "1" },
+      };
+    else if (msg.method === "tools/list")
+      result = { tools: [{ name: "read_fixture", inputSchema: { type: "object" } }] };
+    else {
+      calls++;
+      result = { content: [] };
+    }
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result }));
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const config = {
+    servers: {
+      fixture: {
+        transport: "http",
+        url: "http://127.0.0.1:" + server.address().port + "/mcp",
+        allowTools: ["read_fixture"],
+      },
+    },
+  };
+  await fs.writeFile(path.join(folder, "external-mcp.json"), JSON.stringify(config), {
+    mode: 0o600,
+  });
+  const localHealth = async () => ({
+    available: true,
+    checks: [{ label: "Health", status: 200, expected: 200, passed: true }],
+  });
+  const data = await manage(
+    "diagnostics",
+    {},
+    {
+      localHealth,
+      relayStatus: async () => ({ phase: "stopped", paired: false }),
+      clients: async () => [],
+    },
+  );
+  assert.equal(data.backend.available, true);
+  assert.equal(data.oauth.count, 0);
+  assert.equal(data.servers[0].probe, null);
+  const result = await manage("mcp-probe", { revision: data.revision, name: "fixture" });
+  assert.equal(result.result.state, "reachable");
+  assert.equal(result.result.tools, 1);
+  assert.equal(calls, 0);
+  assert.equal((await manage("diagnostics")).servers[0].probe.state, "reachable");
+  const probeFile = await fs.readFile(path.join(folder, "mcp-diagnostics.json"), "utf8");
+  assert.ok(!probeFile.includes("127.0.0.1"));
+  assert.ok(!probeFile.includes("read_fixture"));
+  const registry = await manage("mcp");
+  const { name, ...entry } = registry.servers[0];
+  await manage("mcp-save", {
+    revision: registry.revision,
+    name,
+    previousName: name,
+    server: { ...entry, enabled: false },
+  });
+  const changed = await manage("diagnostics");
+  assert.equal(changed.servers[0].probe, null);
+  await assert.rejects(
+    manage("mcp-probe", { revision: changed.revision, name: "fixture" }),
+    /Enable/,
+  );
+  await h.configure({ root, provider: "mcp-driven" });
+  await h.setRemote("a");
+  await assert.rejects(
+    manage("mcp-probe", { revision: changed.revision, name: "fixture" }),
+    /Revoke/,
+  );
+});

@@ -13,7 +13,7 @@ import {prepareCommand,runPreparedCommand} from "./process-runner.mjs";
 import {captureBatch,assertFreshBatch,verifyProposals,applyReviewedBatch} from "./batch.mjs";
 import {prepareDcRequest} from "./dc-policy.mjs";
 import {createDcGateway} from "./dc-worker.mjs";
-import {createExternalGateway,prepareExternalRequest} from "./external-mcp.mjs";
+import {createExternalGateway,prepareExternalRequest,normalizeExternalRequest} from "./external-mcp.mjs";
 import {prepareAgentRequest,runAgentOperation} from "./agent-runtime.mjs";
 import {loadHooks,hookContext,runHooks,recordSessionEvent} from "./agent-hooks.mjs";
 import {saveCheckpoint} from "./agent-state.mjs";
@@ -421,7 +421,34 @@ export async function createHarness({folder,runtimeDir,model=generate,unseal=()=
       return await fn(cfg,commit);
     }finally{changing=false;}
   }
-  return {store,configure,setRemote,step,previewCommand,previewDc,previewExternal,previewAgent,manageLocal,closeDc:async()=>{if(active)throw Error("A stage is running");await dc.close();},create:async input=>{
+  // Local diagnostics, not an MCP operation. Only called inside the
+  // manager's exclusive (no grant/no active job) operation after consent.
+  async function probeExternal(name,cfg){
+    if(!changing||closed||active||cfg?.remoteSession)throw Error("Local diagnostic not authorized");
+    const request=await normalizeExternalRequest(folder,{server:name,operation:"discover"});
+    const prepared=await prepareExternalRequest(folder,request);
+    const start=Date.now();
+    if(prepared.server.bearerEnv&&!process.env[prepared.server.bearerEnv])
+      return {state:"credential-missing",tools:0,durationMs:0};
+    const tmp=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),"t3-mcp-probe-")));
+    const custom=prepared.server.transport==="stdio"&&!prepared.server.builtin;
+    const root=custom?cfg?.root:tmp;
+    let gateway;
+    try{
+      if(!root||await fs.realpath(root)!==root)throw Error("Select a valid workspace before testing a custom STDIO server");
+      const guardProbe=async()=>{
+        const fresh=await store.config();
+        if(closed||!changing||active||fresh?.remoteSession||fresh?.profile!==cfg?.profile||
+          (await prepareExternalRequest(folder,request)).hash!==prepared.hash)throw Error("Diagnostic scope changed");
+      };
+      gateway=createExternalGateway({runtimeDir:dcRuntimeDir,archive:dcArchive,folder:tmp,guard:guardProbe});
+      const result=await gateway.call({root,owner:"local-diagnostic",profile:"diagnostic"},prepared,AbortSignal.timeout(20000));
+      const count=JSON.parse(result.structuredJson).tools.length;
+      return {state:count?"reachable":"no-allowed-tools",tools:count,durationMs:Date.now()-start};
+    }catch{return {state:"unavailable",tools:0,durationMs:Date.now()-start};}
+    finally{await gateway?.close();await fs.rm(tmp,{recursive:true,force:true});}
+  }
+  return {store,configure,setRemote,step,previewCommand,previewDc,previewExternal,previewAgent,manageLocal,probeExternal,closeDc:async()=>{if(active)throw Error("A stage is running");await dc.close();},create:async input=>{
     const c=await store.config();
     return store.create(input,c?.provider===MCP_MODE?c.remoteSession??null:null,accessMode(c));
   },

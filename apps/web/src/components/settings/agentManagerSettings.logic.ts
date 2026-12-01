@@ -9,6 +9,7 @@ export const AGENT_TABS = [
   "checkpoints",
   "worktrees",
   "audit",
+  "diagnostics",
 ] as const;
 export type AgentTab = (typeof AGENT_TABS)[number];
 export function parseAgentTab(value: unknown): AgentTab {

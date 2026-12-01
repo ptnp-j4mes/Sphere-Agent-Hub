@@ -1,6 +1,6 @@
 # T3 Agent Hub Self-hosted Relay 0.1.0
 
-Single-owner, single-device development preview. The Dev server exposes an
+Development preview with legacy single-device mode and an opt-in SQLite multi-user mode. The Dev server exposes an
 HTTPS MCP endpoint and holds a hash-only device registry. A Mac initiates an
 authenticated outbound WebSocket. The relay forwards only the existing OAuth
 and MCP routes to the Mac's local T3 gateway. T3 retains its own OAuth PKCE,
@@ -17,10 +17,8 @@ user's agents or shell commands on the Dev server.
   directly to the Internet.
 - The Mac already has the T3 Agent Hub preview and the local launcher. For
   another Mac with the preview installed, run integrations/relay/install-device.sh
-  from the source repository. Node.js 22.12 or newer is required.
-- This version intentionally supports one enrolled device per deployment. For
-  additional devices use separate instances, state volumes, ports and hostnames.
-  There is no shared multi-tenant registry, SSO, or multi-device routing UI.
+  from the source repository. Node.js 22.13 or newer is required for the relay server.
+- Legacy mode intentionally supports one device. Use the opt-in SQLite mode below for multiple users on one hostname. Each user still needs a separate enrolled device/T3 environment; there is no shared-OS multi-tenant sandbox or SSO.
 
 ## Dev server
 
@@ -153,11 +151,74 @@ The native mode uses the same private enrollment record as the foreground
 launcher. Do not run both modes simultaneously. An existing app with active
 threads must remain running for remote work to continue. Native remote is opt-in
 and does not start automatically at launch. Direct desktop tools retain their
-existing local grants and approval boundaries. The Dev relay continues to support
-one enrolled Mac per instance. This feature is not a replacement for a provider
+existing local grants and approval boundaries. Legacy mode supports one enrolled Mac per instance; SQLite mode routes to one enrolled Mac per user. This feature is not a replacement for a provider
 engine's required CLI or SDK.
 
 The native integration fixture in native-fixture.mjs exercises the installed
 T3 server, controller and relay with an isolated temporary state; no external
 connection is made. The Python test harness is only used for automated tests,
 not the native application runtime.
+
+
+## SQLite multi-user mode
+
+Set `RELAY_MULTI_USER=1` in the relay server environment before starting
+Compose. The registry is `relay-users.sqlite` in the private relay-state
+volume. This is a separate registry from legacy device.json/pair.json;
+existing credentials are not migrated or accepted in multi-user mode.
+Re-enroll each device explicitly; do not delete the old state.
+
+```sh
+docker compose config -q
+docker compose up -d --build --wait
+docker compose exec relay node admin.mjs pair user01
+docker compose exec relay node admin.mjs pair user02
+docker compose exec relay node admin.mjs status
+docker compose exec relay node admin.mjs revoke user01
+```
+
+Enter each one-time enrollment code only on the user's own T3 Agent Hub
+device. The updated native Remote > Dev Relay panel accepts the same
+hostname and code, and displays the exact user-scoped MCP URL:
+
+```text
+https://mcp-dev.example.com/user01/<43-character-base64url-route-id>
+```
+
+The route ID is random and stable for that enrollment. It is a routing
+identifier, not a secret, OAuth session ID, device key or access token.
+It rotates when the device is revoked and re-enrolled. The legacy
+Python/ngrok launcher is not a scoped OAuth client.
+
+OAuth issuer, resource and RFC 8414/9728 metadata URLs are scoped to
+the enrollment. The native gateway validates/rewrites the resource
+and issuer for its own local backend and stores token hashes in an
+enrollment-specific private ledger. Cross-tenant bearer tokens are
+rejected by the destination gateway; T3 independently authenticates
+and authorizes MCP tool calls. Each device must own its own local
+backend and workspace. Do not enroll multiple users against one
+shared local OS account/backend and assume it is a sandbox.
+
+The SQLite registry uses transactions for one-time enrollment and
+revocation. It stores user/device metadata and hashes, not plaintext
+keys. One device per user, up to 64 users, 12 in-flight requests per
+device and 96 globally. Request limits and rate counters are bounded.
+Revocation blocks new requests and the heartbeat closes the revoked
+connection; completed side effects cannot be recalled. A transport
+disconnect cancels in-flight requests and reconnects without replay.
+Legacy mode and scoped mode both retain the local OAuth/approval
+policy (remote OAuth issues read-only or supervised sessions).
+No public access is enabled automatically.
+
+Use the updated Nginx route allowlist in deploy/nginx.conf.example.
+Run nginx -t on the actual Dev host before loading it. TLS, DNS,
+reverse proxy, live ChatGPT registration and real multi-device
+deployment remain separate acceptance tests.
+
+Local regression (synthetic users and no public domain):
+
+```sh
+npm test
+# From repo root, with an installed compatible Agent Hub:
+T3_SCOPED_RELAY=1 python3 integrations/harness/mcp-smoke.py
+```

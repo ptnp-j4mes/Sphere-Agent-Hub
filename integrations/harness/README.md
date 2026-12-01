@@ -541,3 +541,28 @@ same controller, folder pickers, native confirmation dialogs, access grants,
 revision checks and file restore guards are reused. Skill previews are
 plain text in a native T3 dialog. Remote access must still be revoked before
 local policy changes.
+
+
+### MCP diagnostics and live provider checks
+
+In Agent Hub Settings > Agent Manager > Diagnostics, inspect the
+actual local health endpoint, both OAuth discovery endpoints, the
+expected unauthenticated MCP rejection, current OAuth/relay state and
+journal counts. External server status distinguishes configuration,
+missing host credentials and the last explicit connection probe.
+A probe requires local confirmation with no active remote grant. It
+initializes the configured server and lists only allowlisted tools.
+It does not invoke a tool, send source text, or persist response bodies.
+STDIO may execute a locally trusted executable; no OS sandbox is implied.
+Probe evidence is invalidated when server configuration changes.
+
+An opt-in integration smoke can contact public Firecrawl and Context7
+with synthetic inputs using the real local gateway. Supabase is skipped
+unless an authorized project reference and host token are provided.
+
+```sh
+T3_LIVE_MCP=1 node integrations/harness/external-mcp-live-smoke.mjs
+```
+
+Use the scoped relay E2E test in integrations/relay/README.md to
+verify the complete OAuth and Harness workflow without a public domain.

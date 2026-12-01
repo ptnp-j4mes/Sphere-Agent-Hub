@@ -15,9 +15,12 @@ import urllib.parse
 from t3_hub_ngrok import Gateway, callback_ok, domain_name, pairing_command, META, REG, AUTH, TOKEN
 
 
-def run(launcher, via_relay=False, native=False, harness=False, mcp_driven=False, agent_v2=False):
+def run(launcher, via_relay=False, native=False, harness=False, mcp_driven=False, agent_v2=False, scoped=False):
     domain = "hub-test.example.com" if via_relay or native else "hub-test.ngrok-free.app"
     origin = "https://" + domain
+    scope = ""
+    issuer = origin
+    resource = origin + "/mcp"
     cb = "https://chatgpt.com/connector/oauth/hub_test"
     assert domain_name(origin + "/", allow_custom=via_relay or native) == domain
     for bad in ("https://evil.example", "http://test.ngrok-free.app",
@@ -44,10 +47,15 @@ def run(launcher, via_relay=False, native=False, harness=False, mcp_driven=False
         try:
             if native:
                 runtime=Path(__file__).resolve().parent.parent / "relay"
-                relay_proc=subprocess.Popen([shutil.which("node"),str(runtime/"native-fixture.mjs"),domain,str(home),"43975"],
+                relay_proc=subprocess.Popen([shutil.which("node"),str(runtime/"native-fixture.mjs"),domain,str(home),"43975","scoped" if scoped else "legacy"],
                     stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,start_new_session=True)
                 assert select.select([relay_proc.stdout],[],[],15)[0], "Native fixture startup timeout"
                 ports=json.loads(relay_proc.stdout.readline())
+                scope=ports.get("scope","")
+                if scoped:
+                    assert re.fullmatch(r"/user01/[A-Za-z0-9_-]{43}",scope)
+                    issuer=origin+scope
+                    resource=issuer
                 public_port=ports["relayPort"]
                 local_port=ports["approvalPort"]
                 local_origin="http://127.0.0.1:"+str(local_port)
@@ -64,7 +72,18 @@ def run(launcher, via_relay=False, native=False, harness=False, mcp_driven=False
                     relay_proc, public_port = start_fixture(launcher, domain, home, public_port)
                     print("PASS: authenticated reverse WebSocket relay to real T3")
 
-            def call(method, path, payload=None, headers=None, local=False, host=None):
+            def call(method, path, payload=None, headers=None, local=False, host=None, raw=False):
+                if scope and not local and not raw:
+                    pathname,sep,query=path.partition("?")
+                    if pathname=="/mcp":
+                        pathname=scope
+                    elif pathname in (AUTH,REG,TOKEN):
+                        pathname=scope+pathname
+                    elif pathname=="/.well-known/oauth-authorization-server":
+                        pathname+=scope
+                    elif pathname in ("/.well-known/oauth-protected-resource","/.well-known/oauth-protected-resource/mcp"):
+                        pathname="/.well-known/oauth-protected-resource"+scope
+                    path=pathname+(sep+query if sep else "")
                 port = local_port if local else public_port
                 conn = http.client.HTTPConnection("127.0.0.1", port, timeout=15)
                 try:
@@ -84,10 +103,14 @@ def run(launcher, via_relay=False, native=False, harness=False, mcp_driven=False
                 assert st == 200, (p,st)
                 doc = json.loads(data)
                 if p.endswith("authorization-server"):
-                    assert doc["issuer"] == origin
-                    assert doc["authorization_endpoint"] == origin + AUTH
+                    assert doc["issuer"] == issuer
+                    assert doc["authorization_endpoint"] == issuer + AUTH
                 else:
-                    assert doc["resource"] == origin + "/mcp"
+                    assert doc["resource"] == resource
+            if scoped:
+                assert call("GET","/mcp",raw=True)[0]==404
+                assert call("GET",scope+"/mcp",raw=True)[0]==404
+                assert call("GET","/.well-known/oauth-authorization-server",raw=True)[0]==404
             print("PASS: pinned public HTTPS issuer and metadata")
             for p in ("/", "/api/settings", "/api/auth/session", "/connect-agent", "/oauth/mcp/approval",
                       "/oauth/mcp/decision", "/assets/main.js", "/mcp/../api", "/%6dcp"):
@@ -108,7 +131,7 @@ def run(launcher, via_relay=False, native=False, harness=False, mcp_driven=False
             challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
             params = {"response_type":"code","client_id":client_id,"redirect_uri":cb,
                       "code_challenge":challenge,"code_challenge_method":"S256",
-                      "state":"test-state","resource":origin+"/mcp"}
+                      "state":"test-state","resource":resource}
             st, _, body = call("GET", AUTH+"?"+urllib.parse.urlencode(params))
             assert st == 200, ("authorize",st)
             ticket = re.search(r"ticket=([A-Za-z0-9_-]+)",body.decode()).group(1)
@@ -130,9 +153,9 @@ def run(launcher, via_relay=False, native=False, harness=False, mcp_driven=False
             assert st == 303, ("decision",st)
             assert call("POST","/approve",urllib.parse.urlencode(form).encode(),form_headers,True)[0] == 403
             q = urllib.parse.parse_qs(urllib.parse.urlsplit(hdr["location"]).query)
-            assert q.get("iss") == [origin] and q.get("state") == ["test-state"]
+            assert q.get("iss") == [issuer] and q.get("state") == ["test-state"]
             token_form = {"grant_type":"authorization_code","code":q["code"][0],"client_id":client_id,
-                          "redirect_uri":cb,"code_verifier":verifier,"resource":origin+"/mcp"}
+                          "redirect_uri":cb,"code_verifier":verifier,"resource":resource}
             st, _, body = call("POST", TOKEN, urllib.parse.urlencode(token_form).encode(),
                              {"Content-Type":"application/x-www-form-urlencoded"})
             assert st == 200, ("token",st)
@@ -152,8 +175,9 @@ def run(launcher, via_relay=False, native=False, harness=False, mcp_driven=False
                 for tool_name in ("t3_mcp_list_servers","t3_mcp_call","t3_context_collect","t3_context_code_intelligence","t3_skills_list","t3_skills_load","t3_hooks_status","t3_task_create","t3_task_handoff","t3_checkpoint_restore","t3_agent_worktree_create"):
                     assert ('"'+tool_name+'"').encode() in body, ("Missing packaged tool",tool_name)
             print("PASS: real T3 OAuth PKCE approval and MCP tool discovery")
-            assert token not in (state/"token-hashes.json").read_text()
-            assert (state/"token-hashes.json").stat().st_mode & 0o077 == 0
+            ledger=state/"token-hashes.json" if not scope else state/("token-hashes-"+hashlib.sha256(scope.encode()).hexdigest()+".json")
+            assert token not in ledger.read_text()
+            assert ledger.stat().st_mode & 0o077 == 0
             print("PASS: local-only approval, no full-access option, no plaintext token in ledger")
             # The existing T3 authorization boundary rejects revoked tokens.
             sessions = subprocess.run([str(launcher.EXE),str(launcher.ENTRY),"auth","session","list",

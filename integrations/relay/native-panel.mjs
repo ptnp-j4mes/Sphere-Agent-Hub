@@ -68,7 +68,11 @@ export function createNativePanel(options) {
     w.once("ready-to-show",()=>{if(!w.isDestroyed())w.show();});
     await w.loadFile(path.join(here,"remote-panel.html"));
   }
-  return {open,initialize,close:async()=>{
+  return {open,initialize,diagnostics:async()=>{
+    if(disposed)return {paired:false,phase:"unavailable",autoStart:false,pending:0};
+    const s=(await getController()).state();
+    return {paired:s.paired,phase:s.phase,autoStart:s.autoStart,pending:s.pending};
+  },close:async()=>{
     disposed=true;
     if(registered){ipcMain.removeHandler(channel);registered=false;}
     if(window&&!window.isDestroyed())window.destroy();

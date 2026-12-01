@@ -1,3 +1,4 @@
+import { harnessInputs } from "./contract-fixture.ts";
 import { pathToFileURL } from "node:url";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { EnvironmentId } from "@t3tools/contracts";
@@ -83,6 +84,14 @@ it.effect("native DC MCP aliases queue owned requests without remote execution o
       ...scope,
       client: { ...scope.client!, access: "read-only" },
     };
+    // Exercise the actual registered handler of every published Harness tool
+    // with schema-valid inputs but a different OAuth owner. No job may be
+    // admitted, nor may any scoped result be disclosed.
+    for (const { name, input } of harnessInputs()) {
+      const result = yield* call(name, input, other);
+      expect(result.isError, name + " must reject a foreign OAuth owner").toBe(true);
+      expect(result.structuredContent, name + " must not disclose data").toBeUndefined();
+    }
     const externalServers = yield* call("t3_mcp_list_servers", {});
     expect(externalServers.structuredContent).toMatchObject({
       servers: [

@@ -2,8 +2,9 @@ import http from "node:http";
 import { pathToFileURL } from "node:url";
 import { randomUUID } from "node:crypto";
 import { WebSocketServer, WebSocket } from "ws";
-import { MAX_BODY, MAX_FRAME, MAX_CHUNK, MAX_PENDING, TIMEOUT, domain, route, filterHeaders, decodeBody } from "./protocol.mjs";
+import { MAX_BODY, MAX_FRAME, MAX_CHUNK, MAX_PENDING, TIMEOUT, domain, route, scopedRoute, filterHeaders, decodeBody } from "./protocol.mjs";
 import { privateState, enroll, authenticate } from "./registry.mjs";
+import {initRegistry,enrollUser,authenticateUser,userScopeExists} from "./registry-sqlite.mjs";
 
 const log = (event, extra={}) => console.log(JSON.stringify({time:new Date().toISOString(),event,...extra}));
 const send=(ws,message)=>{if(ws.readyState!==WebSocket.OPEN)throw new Error("Device disconnected");ws.send(JSON.stringify(message));};
@@ -23,10 +24,16 @@ function bearer(req) {
   const h=req.headers.authorization;
   return typeof h==="string"&&h.startsWith("Bearer ") ? h.slice(7):"";
 }
-export async function createRelay({host,state,listen="127.0.0.1",port=44080,logger=log}) {
+export async function createRelay({host,state,listen="127.0.0.1",port=44080,logger=log,multiUser=false,requestTimeout=TIMEOUT,heartbeatMs=10000}) {
   host=domain(host);
   await privateState(state);
-  let active=null, pairing=false;
+  if(multiUser)await initRegistry(state);
+  const auth=key=>multiUser?authenticateUser(state,host,key):authenticate(state,host,key);
+  const active=new Map();
+  let pairing=false;
+  const scopeOf=d=>multiUser?d.scope:"";
+  const pendingFor=ws=>[...pending.values()].filter(p=>p.ws===ws).length;
+  const maxPending=multiUser?96:MAX_PENDING;
   const pending=new Map();
   const rates=new Map();
   const wss=new WebSocketServer({noServer:true, maxPayload:MAX_FRAME, perMessageDeflate:false});
@@ -47,22 +54,22 @@ export async function createRelay({host,state,listen="127.0.0.1",port=44080,logg
     logger("request_end",{id,route:p.path.split("?")[0],outcome:why});
   }
   function disconnect(ws) {
-    if(active?.ws===ws){active=null;logger("device_offline");}
+    for(const [scope,a] of active)if(a.ws===ws){active.delete(scope);logger("device_offline",{id:a.id});}
     for(const [id,p] of pending)if(p.ws===ws)finish(id,"disconnected",false);
   }
-  async function stillAuthorized() {
-    const a=active;
+  async function stillAuthorized(a) {
     if(!a)return false;
-    const d=await authenticate(state,host,a.key);
-    if(!d||d.id!==a.id||a.ws.readyState!==WebSocket.OPEN){a.ws.terminate();return false;}
-    return active===a;
+    const d=await auth(a.key);
+    if(!d||d.id!==a.id||scopeOf(d)!==a.scope||a.ws.readyState!==WebSocket.OPEN){a.ws.terminate();return false;}
+    return active.get(a.scope)===a;
   }
   wss.on("connection",(ws,req,d)=>{
-    const key=bearer(req);
-    if(active){ws.close(1008,"device already connected");return;}
-    active={ws,id:d.id,key,alive:true};
+    const key=bearer(req),scope=scopeOf(d);
+    if(active.has(scope)){ws.close(1008,"device already connected");return;}
+    const a={ws,id:d.id,key,scope,alive:true};
+    active.set(scope,a);
     logger("device_online",{id:d.id});
-    ws.on("pong",()=>{if(active?.ws===ws)active.alive=true;});
+    ws.on("pong",()=>{if(active.get(scope)===a)a.alive=true;});
     ws.on("error",()=>disconnect(ws));
     ws.on("close",()=>disconnect(ws));
     ws.on("message",raw=>{
@@ -96,21 +103,27 @@ export async function createRelay({host,state,listen="127.0.0.1",port=44080,logg
       }catch{ws.close(1008,"invalid protocol frame");}
     });
   });
+  let heartbeating=false;
   const heartbeat=setInterval(async()=>{
-    const a=active;if(!a)return;
-    try {
-      if(!a.alive||!await stillAuthorized()){a.ws.terminate();return;}
-      if(active!==a)return;
-      a.alive=false;a.ws.ping();
-    }catch{a.ws.terminate();}
-  },10_000);heartbeat.unref();
+    if(heartbeating)return;heartbeating=true;
+    try{
+      for(const [key,value] of rates)if(Date.now()>=value.until)rates.delete(key);
+      for(const a of active.values()){
+        try{
+          if(!a.alive||!await stillAuthorized(a)){a.ws.terminate();continue;}
+          if(active.get(a.scope)!==a)continue;
+          a.alive=false;a.ws.ping();
+        }catch{a.ws.terminate();}
+      }
+    }finally{heartbeating=false;}
+  },heartbeatMs);heartbeat.unref();
   const server=http.createServer({maxHeaderSize:32*1024,requestTimeout:20_000,headersTimeout:10_000},async(req,res)=>{
     try {
       const target=req.url??"",method=req.method??"";
       if(target==="/healthz"&&method==="GET")return reply(res,200,"ok");
       if(req.headers.host!==host)return reply(res,421,"Host not allowed");
       if(target==="/readyz"&&method==="GET"){
-        const ready=await stillAuthorized();
+        let ready=false;for(const a of active.values())if(await stillAuthorized(a))ready=true;
         return reply(res,ready?200:503,ready?"device online":"device offline");
       }
       if(target==="/device/pair"&&method==="POST"){
@@ -118,26 +131,33 @@ export async function createRelay({host,state,listen="127.0.0.1",port=44080,logg
         pairing=true;
         try{
           const input=JSON.parse((await body(req,4096)).toString());
-          const credential=await enroll(state,host,input.code);
+          const credential=await (multiUser?enrollUser(state,host,input.code):enroll(state,host,input.code));
           if(!credential)return reply(res,403,"Pairing refused");
           logger("device_enrolled",{id:credential.id});
           return reply(res,200,JSON.stringify(credential),{"content-type":"application/json"});
         }finally{pairing=false;}
       }
-      if(!route(method,target))return reply(res,404,"Not exposed");
-      const key=target.split("?")[0];
-      if(!rate(key,key==="/mcp"?600:60))return reply(res,429,"Try again later",{"retry-after":"60"});
-      if(pending.size>=MAX_PENDING||!await stillAuthorized())return reply(res,503,"Device unavailable",{"retry-after":"3"});
-      const a=active;
+      const routed=multiUser?scopedRoute(method,target):(route(method,target)?{scope:"",path:target}:null);
+      if(!routed)return reply(res,404,"Not exposed");
+      if(multiUser&&!await userScopeExists(state,host,routed.scope))return reply(res,404,"Not exposed");
+      const key=routed.path.split("?")[0];
+      const a=active.get(routed.scope);
+      if(!a||pending.size>=maxPending||pendingFor(a.ws)>=MAX_PENDING||!await stillAuthorized(a))
+        return reply(res,503,"Device unavailable",{"retry-after":"3"});
+      if(!rate(a.id+":"+key,key==="/mcp"?600:60))return reply(res,429,"Try again later",{"retry-after":"60"});
       const headers=filterHeaders(req.headers,"request");
       const payload=method==="POST"?await body(req):Buffer.alloc(0);
-      if(active!==a||pending.size>=MAX_PENDING||!await stillAuthorized())return reply(res,503,"Device unavailable",{"retry-after":"3"});
+      if(!await stillAuthorized(a))return reply(res,503,"Device unavailable",{"retry-after":"3"});
+      // Admission must be atomic after the asynchronous registry check.
+      // Otherwise simultaneous requests can all observe the old capacity,
+      // or a closed HTTP client can still dispatch a new operation.
+      if(res.destroyed||active.get(routed.scope)!==a||pending.size>=maxPending||pendingFor(a.ws)>=MAX_PENDING)return reply(res,503,"Device unavailable",{"retry-after":"3"});
       const id=randomUUID();
-      const timer=setTimeout(()=>finish(id,"timeout"),TIMEOUT);timer.unref();
-      pending.set(id,{res,ws:a.ws,path:target,timer,head:false,seq:0,waiting:false});
+      const timer=setTimeout(()=>finish(id,"timeout"),requestTimeout);timer.unref();
+      pending.set(id,{res,ws:a.ws,path:routed.path,timer,head:false,seq:0,waiting:false});
       res.on("close",()=>finish(id,"client_closed"));
       logger("request_start",{id,route:key,method});
-      try{send(a.ws,{type:"request",id,method,path:target,headers,body:payload.toString("base64")});}
+      try{send(a.ws,{type:"request",id,method,path:routed.path,headers,body:payload.toString("base64")});}
       catch{finish(id,"disconnected",false);}
     }catch{if(!res.headersSent)reply(res,400,"Request refused");else res.destroy();}
   });
@@ -146,9 +166,9 @@ export async function createRelay({host,state,listen="127.0.0.1",port=44080,logg
     const refuse=(status="401 Unauthorized")=>{socket.end("HTTP/1.1 "+status+"\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");};
     try{
       if(req.url!=="/device/connect"||req.headers.host!==host||req.headers.origin||!rate("upgrade",30))return refuse();
-      const device=await authenticate(state,host,bearer(req));
+      const device=await auth(bearer(req));
       if(!device)return refuse();
-      if(active)return refuse("409 Conflict");
+      if(active.has(scopeOf(device)))return refuse("409 Conflict");
       wss.handleUpgrade(req,socket,head,ws=>wss.emit("connection",ws,req,device));
     }catch{refuse();}
   });
@@ -161,7 +181,7 @@ export async function createRelay({host,state,listen="127.0.0.1",port=44080,logg
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   const relay=await createRelay({host:process.env.RELAY_PUBLIC_HOST,state:process.env.RELAY_STATE??"/app/state",
-    listen:process.env.RELAY_LISTEN??"0.0.0.0",port:Number(process.env.RELAY_PORT??44080)});
+    listen:process.env.RELAY_LISTEN??"0.0.0.0",port:Number(process.env.RELAY_PORT??44080),multiUser:process.env.RELAY_MULTI_USER==="1"});
   log("relay_started",{port:relay.port});
   for(const signal of ["SIGTERM","SIGINT"])process.once(signal,async()=>{await relay.close();process.exit(0);});
 }

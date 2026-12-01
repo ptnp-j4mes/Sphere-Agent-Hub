@@ -3,7 +3,7 @@ import http from "node:http";
 import { readFile, lstat } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { WebSocket } from "ws";
-import { MAX_FRAME, MAX_BODY, MAX_CHUNK, MAX_PENDING, TIMEOUT, domain, route, validSecret, filterHeaders, decodeBody } from "./protocol.mjs";
+import { MAX_FRAME, MAX_BODY, MAX_CHUNK, MAX_PENDING, TIMEOUT, domain, route, validSecret, tenantScope, filterHeaders, decodeBody } from "./protocol.mjs";
 
 export async function readCredential(file) {
   const st=await lstat(file);
@@ -12,6 +12,7 @@ export async function readCredential(file) {
   const d=JSON.parse(await readFile(file,"utf8"));
   if(!validSecret(d.key)||typeof d.id!=="string"||!d.id)throw new Error("Invalid device credential");
   domain(d.host);
+  if(d.scope!==undefined)tenantScope(d.scope);
   return d;
 }
 

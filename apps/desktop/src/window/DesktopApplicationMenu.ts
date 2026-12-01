@@ -332,6 +332,7 @@ export const make = Effect.gen(function* () {
           { label: "Checkpoints...", click: openHarnessSection("checkpoints") },
           { label: "Worktrees...", click: openHarnessSection("worktrees") },
           { label: "Audit Log...", click: openHarnessSection("audit") },
+          { label: "MCP Diagnostics...", click: openHarnessSection("diagnostics") },
         ],
       };
       const windowIndex = template.findIndex((item) => item.role === "windowMenu");
