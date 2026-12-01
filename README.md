@@ -1,145 +1,145 @@
 # T3 Commander Hub
 
-This local combined edition adds an embedded Commander Engine and MCP Driven Harness to T3 Code. No separate DC command or AI provider login is required for MCP Driven mode. See [Commander Hub setup and architecture](README.commander.md). The original upstream T3 Code README follows.
+**A standalone, MCP-driven agent harness for local software development.**
 
-# T3 Code
+T3 Commander Hub combines T3 Code's desktop experience with a T3-owned execution runtime, an embedded Desktop Commander engine, and a self-hosted MCP relay. An external model such as ChatGPT provides reasoning and planning over MCP; T3 manages local tools, workflow state, permissions, approvals, and execution.
 
-T3 Code is an "agent harness control surface". It enables control of the agents on your machine with a best-in-class mobile app ([iOS](https://apps.apple.com/us/app/t3-code-remote-claude-more/id6787819824), [Android](https://play.google.com/store/apps/details?id=com.t3tools.t3code)), [web app](https://app.t3.codes) and [Electron-based desktop app](https://t3.codes).
+In **MCP Driven** mode, no Claude Code CLI, Claude Agent SDK, Codex CLI, separate Desktop Commander server, model login, or model API key is required by T3.
 
-Works with your subscriptions on Claude Code, Codex, Cursor, Grok Build, OpenCode, and Google Antigravity. If they're set up on your computer, T3 Code can control them.
+> [!NOTE]
+> The standalone Agent Hub is a development preview for macOS. The original T3 Code provider integrations remain available, but they are not dependencies of MCP Driven mode.
 
-## "Wait, what are you selling me?"
+## Architecture
 
-Nothing. We built T3 Code because we wanted the best possible development experience with agents. We were inspired by existing solutions like the Codex desktop app, Conductor, Claude Desktop and Cursor Glass, but none met our bar.
+```mermaid
+flowchart TD
+    M["ChatGPT / external MCP client"] -->|"MCP + OAuth"| R["Dev Relay (optional remote transport)"]
+    M -->|"Local MCP access"| G["T3 MCP Gateway"]
+    R -->|"Authenticated reverse connection"| G
+    G --> H["T3 Native Agent Harness"]
+    H --> P["Access policy, approvals & audit"]
+    H --> C["Context, skills & hooks"]
+    H --> S["Tasks, checkpoints & worktrees"]
+    H --> E["Commander & process execution"]
+    H --> X["External MCP gateway"]
+    E --> W["Local project, filesystem, terminal & Git"]
+    X --> T["Configured MCP servers"]
+```
 
-We wanted something performant, remote-ready, and truly open. If we ever go the wrong direction, we want you to have everything you need to fork and build the editor that you want.
+The model decides what to do next. T3 executes authorized operations and returns results. The relay transports requests to the enrolled machine; it does not execute project commands.
 
-## Installation
+## Capabilities
 
-> [!WARNING]
-> T3 Code currently supports Codex, Claude, Cursor, Grok Build, OpenCode, and Antigravity. Install and authenticate at least one provider before use:
->
-> - Codex: install [Codex CLI](https://developers.openai.com/codex/cli) and run `codex login`
-> - Claude: install [Claude Code](https://claude.com/product/claude-code) and run `claude auth login`
-> - Cursor: install [Cursor CLI](https://cursor.com/cli) and run `agent login`
-> - Grok Build: install [Grok Build CLI](https://x.ai/cli) and run `grok login`
-> - OpenCode: install [OpenCode](https://opencode.ai) and run `opencode auth login`
-> - Antigravity: enable it in Settings, then use **Install Antigravity** and **Sign in with Google**. No CLI is required.
+| Component | What it does |
+| --- | --- |
+| Standalone runtime | Model-driven operations without delegating to a coding-agent CLI |
+| Commander engine | Exact text edits, atomic file replacement, file and directory operations, project search, interactive terminal sessions |
+| Context & code intelligence | Bounded project context, instruction discovery, literal search, TS/JS definitions, references and syntax diagnostics |
+| Skills | Discover and search local skills; explicitly load SKILL.md and trusted resources |
+| Hooks | Host-owned lifecycle, pre-operation and post-operation rules with optional authorized commands |
+| Task state | Scoped SQLite task ledger, progress, handoff and worktree operations |
+| Checkpoints | Reviewed source snapshots and hash-guarded restoration |
+| External MCP | Discover and call allowlisted tools from configured MCP servers |
+| Agent Manager | Local runtime access, skills, hooks, MCP configuration, tasks, checkpoints, worktrees, audit and diagnostics |
+| Dev Relay | Authenticated remote MCP, OAuth session isolation and optional SQLite multi-user enrollment |
 
-### Command line
+Firecrawl and Context7 are supported through Streamable HTTP; Sequential Thinking and scoped Memory are bundled STDIO integrations. Supabase can be configured separately with authorized credentials. Availability depends on local configuration and the provider; diagnostics can probe connectivity.
+
+## Getting started
+
+### 1. Install the Agent Hub preview
+
+Use a packaged **T3 Agent Hub** macOS build from this repository, or build one from source using the instructions below. The upstream T3 Code installers do not include these fork-specific standalone features.
+
+### 2. Configure the runtime
+
+1. Open **Settings > Agent Manager > Runtime & Access** (or the native **Harness > Standalone Harness** shortcut).
+2. Select **MCP Driven** and save a dedicated project workspace.
+3. Connect an MCP client through the T3 gateway, using the [MCP connection guide](docs/user/outside-agents.md).
+4. Select the intended OAuth session and explicitly grant access in Agent Hub.
+5. Start with **Supervised Access**. Enable **Full Access** only for an explicitly trusted Full Access client when unattended tool execution is appropriate.
+6. Use **Settings > Agent Manager > Diagnostics** to check local gateway, OAuth, relay and external MCP status.
+
+Manage skills, hooks, external servers and other local configuration in **Settings > Agent Manager**. Revoke active remote access before changing local execution policy.
+
+### 3. Connect remotely (optional)
+
+Deploy the [self-hosted Dev Relay](integrations/relay/README.md) on an authorized HTTPS host, enroll the Mac and connect it through **Remote > Dev Relay**. Configure the external MCP client using the relay endpoint for that enrollment and complete OAuth consent.
+
+Device enrollment and client OAuth consent are separate authorization steps. The relay supports a legacy single-device mode and an opt-in SQLite multi-user mode. Multiple users need separate enrolled T3 environments; it is not a shared-OS tenant sandbox.
+
+## Access modes
+
+| Mode | Behavior |
+| --- | --- |
+| Supervised Access | Local approval of eligible requests and release of results |
+| Full Access | Automatically advances eligible new jobs and shares bounded results under one explicitly granted session |
+
+Full Access does not grant root privileges or bypass the host operating system. It is active only while the local app and grant remain active; restarting requires re-enabling it. Commands run with the local OS user's privileges and may access resources beyond the selected workspace. Revocation prevents further authorized work but cannot undo completed actions.
+
+## Runtime options
+
+| Mode | Reasoning engine | Authentication |
+| --- | --- | --- |
+| MCP Driven (standalone) | External MCP client, e.g. ChatGPT | T3 OAuth and local grant; no model API key in T3 |
+| Optional Claude SDK | Anthropic model via official SDK | Authorized Anthropic API key and locally provisioned SDK |
+| Optional direct model API | OpenAI-compatible endpoint (e.g. OpenRouter, Ollama, MLX) | Provider credentials if required; a running server for local models |
+| Legacy T3 providers | Claude Code, Codex and other upstream agents | Provider-specific installation and authentication |
+
+## Build from source (macOS preview)
+
+Requirements: Git, Node.js matching the root package engines (`^24.13.1`), the pinned pnpm version and [Vite+](https://viteplus.dev/).
 
 ```bash
-curl -fsSL https://t3.codes/install.sh | sh
+git clone https://github.com/ptnp-j4mes/T3-Commander-Hub.git
+cd T3-Commander-Hub
+vp i
+npm --prefix integrations/desktop-commander ci --ignore-scripts
+npm --prefix integrations/harness ci --ignore-scripts
+npm --prefix integrations/relay ci --ignore-scripts
 ```
 
-On Windows, in PowerShell:
-
-```powershell
-irm https://t3.codes/install.ps1 | iex
-```
-
-Then run `t3` to start the server and open the local web app. `t3 service install` keeps it running in the background, `t3 update` moves to a newer release, and `t3 --help` has the full reference.
-
-To try it once without installing, run `npx t3@latest` instead.
-
-### Desktop app
-
-Install the latest version of the desktop app from [GitHub Releases](https://github.com/pingdotgg/t3code/releases), or from your favorite package registry:
-
-#### Windows (`winget`)
+Build an Apple Silicon DMG using an Agent Hub preview version (adjust the version for the intended release):
 
 ```bash
-winget install T3Tools.T3Code
+node scripts/build-desktop-artifact.ts --platform mac --target dmg --arch arm64 --build-version 0.0.45-agenthub.20261201.1
 ```
 
-#### Windows (`scoop`)
+The `-agenthub.` version suffix selects the Agent Hub application identity and bundled resources. The relay is deployed separately.
+
+For ordinary upstream T3 Code development, use `vp run dev` and see the [development guide](docs/operations/development.md).
+
+## Verification
+
+Run the focused local regression suites:
 
 ```bash
-scoop install extras/t3code
+node scripts/verify-commander-core.mjs
+npm --prefix integrations/harness test
+npm --prefix integrations/relay test
 ```
 
-#### macOS (Homebrew)
+The [harness guide](integrations/harness/README.md) also describes isolated UI smoke tests, optional live MCP checks and configuration requirements. Live provider tests are opt-in and may need provider credentials.
 
-```bash
-brew install --cask t3-code
-```
+## Current boundaries
 
-#### Debian, Ubuntu (`.deb`)
-
-Download the `.deb` from [GitHub Releases](https://github.com/pingdotgg/t3code/releases), then:
-
-```bash
-sudo apt install ./T3-Code-*.deb
-```
-
-#### Arch Linux (AUR)
-
-Stable:
-
-```bash
-yay -S t3code-bin
-```
-
-Nightly:
-
-```bash
-yay -S t3code-nightly-bin
-```
-
-The AUR packaging is maintained in this repository under [`packaging/aur`](./packaging/aur).
-
-## Some notes
-
-We are very very early in this project. Expect bugs.
-
-We are (mostly) not accepting contributions yet. Small fixes may be considered. Big features will not be.
+- MCP Driven is an externally model-driven execution harness, not an autonomous model loop equivalent to Claude Code or Codex.
+- Managed edit workflows have file count/size limits, hash checks and supported syntax gates; these are not whole-project correctness guarantees. Native Commander operations have their own execution policy.
+- Checkpoint restoration and multi-file rollback are guarded operations, not general filesystem transactions.
+- Local tool policy is not an OS sandbox. Remote access is opt-in; interrupted jobs are not automatically replayed.
+- The standalone desktop preview is documented for macOS; feature parity on other platforms is not claimed.
 
 ## Documentation
 
-Full docs live in [docs/](./docs). There's no docs site yet.
+- [Commander Hub setup, architecture and security boundaries](README.commander.md)
+- [Standalone Harness: tools, permissions, skills, hooks and Agent Manager](integrations/harness/README.md)
+- [Self-hosted relay deployment and multi-user setup](integrations/relay/README.md)
+- [MCP client connection guide](docs/user/outside-agents.md)
+- [T3 Code development and architecture](docs/internals/overview.md)
+- [Contributing](CONTRIBUTING.md)
 
-- [Install and first run](./docs/user/install.md)
-- [Permission modes](./docs/user/permission-modes.md)
-- [Keyboard shortcuts](./docs/user/keybindings.md)
-- [Project settings](./docs/user/project-settings.md)
-- [Appearance preferences](./docs/user/appearance.md)
-- [Remote access from a phone or another machine](./docs/user/remote-access.md)
-- [Connect Claude Code, Codex, ChatGPT and other agents over MCP](./docs/user/outside-agents.md)
-- [Keeping app and server in sync](./docs/user/updating.md)
-- [Source control integrations](./docs/user/source-control.md)
-- Multiple accounts: [Codex](./docs/user/providers-codex.md) · [Claude](./docs/user/providers-claude.md)
-- [Run T3 Code as a background service](./docs/user/background-service.md)
+## Upstream and licenses
 
-Building from source? Start at [docs/internals/overview.md](./docs/internals/overview.md).
+Built on [T3 Code](https://github.com/pingdotgg/t3code) and [Desktop Commander MCP](https://github.com/wonderwhy-er/DesktopCommanderMCP). The original upstream provider integrations and applicable licenses are retained. The embedded Commander core and pinned native DC worker are described in the [provenance and source layout](README.commander.md#source-layout-and-provenance).
 
-## If you REALLY want to contribute still.... read this first
-
-### Install `vp`
-
-T3 Code uses Vite+ so you'll need to install the global `vp` command-line tool.
-
-#### macOS / Linux
-
-```bash
-curl -fsSL https://vite.plus | bash
-```
-
-#### Windows
-
-```bash
-irm https://vite.plus/ps1 | iex
-```
-
-Checkout their getting started guide for more information: https://viteplus.dev/guide/
-
-### Install dependencies
-
-```bash
-vp i
-```
-
-Read [CONTRIBUTING.md](./CONTRIBUTING.md) before reporting a bug or opening a PR.
-
-Have a feature request? Start an [Ideas discussion](https://github.com/pingdotgg/t3code/discussions/categories/ideas).
-
-Need support? Join the [Discord](https://discord.gg/jn4EGJjrvv).
+See [LICENSE](LICENSE) and the bundled [Commander license](integrations/harness/commander/LICENSE.desktop-commander) for license details.
