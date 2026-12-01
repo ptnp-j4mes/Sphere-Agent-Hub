@@ -1,3 +1,4 @@
+import type { IpcMainInvokeEvent, WebContents } from "electron";
 import { pathToFileURL } from "node:url";
 
 interface NativeRemoteOptions {
@@ -6,11 +7,42 @@ interface NativeRemoteOptions {
   readonly baseDir: string;
   readonly backend: () => Promise<string>;
   readonly bearer: () => Promise<string>;
+  readonly relayStatus?: () => Promise<unknown>;
+  readonly isTrustedManagerRenderer?: (event: IpcMainInvokeEvent) => boolean;
 }
 interface NativeRemotePanel {
-  readonly open: () => Promise<void>;
+  readonly open: (section?: string) => Promise<void>;
   readonly initialize: () => Promise<unknown>;
   readonly close: () => Promise<void>;
+  readonly diagnostics?: () => Promise<unknown>;
+}
+
+const trustedManagerRenderers = new WeakSet<WebContents>();
+/** Only the packaged app's actual main window is registered, never webviews. */
+export function registerNativeManagerRenderer(contents: WebContents) {
+  trustedManagerRenderers.add(contents);
+}
+export function isTrustedManagerRenderer(event: IpcMainInvokeEvent): boolean {
+  try {
+    if (
+      !trustedManagerRenderers.has(event.sender) ||
+      event.sender.isDestroyed() ||
+      !event.senderFrame ||
+      event.senderFrame !== event.sender.mainFrame
+    )
+      return false;
+    const u = new URL(event.senderFrame.url);
+    return (
+      u.protocol === "t3code:" &&
+      u.host === "app" &&
+      u.pathname === "/" &&
+      /^#\/settings\/agent-manager\/?(?:[?#]|$)/.test(u.hash) &&
+      !u.username &&
+      !u.password
+    );
+  } catch {
+    return false;
+  }
 }
 
 let configured: NativeRemoteOptions | undefined;
@@ -48,7 +80,11 @@ function harness(): Promise<NativeRemotePanel> {
       const module: {
         createHarnessPanel: (options: NativeRemoteOptions) => NativeRemotePanel;
       } = await import(/* @vite-ignore */ pathToFileURL(options.harnessModulePath).href);
-      return module.createHarnessPanel(options);
+      return module.createHarnessPanel({
+        ...options,
+        isTrustedManagerRenderer,
+        relayStatus: async () => (await remote()).diagnostics?.(),
+      });
     })().catch((error) => {
       harnessPanel = undefined;
       throw error;
@@ -72,8 +108,8 @@ export async function initializeNativeRuntime(): Promise<void> {
 export async function openNativeRemotePanel(): Promise<void> {
   await (await remote()).open();
 }
-export async function openNativeHarnessPanel(): Promise<void> {
-  await (await harness()).open();
+export async function openNativeHarnessPanel(section = "runtime"): Promise<void> {
+  await (await harness()).open(section);
 }
 export async function closeNativeRemotePanel(): Promise<void> {
   const previous = panel;

@@ -1,0 +1,224 @@
+/** Launch the actual packaged Agent Hub with a separate synthetic HOME.
+ * Verify the main renderer route, native menu navigation, local IPC and UI.
+ * Never use the live app's workspace, OAuth state, or user settings. */
+import fs from "node:fs/promises";
+import path from "node:path";
+import os from "node:os";
+import net from "node:net";
+import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
+import { createRequire } from "node:module";
+const here = path.dirname(fileURLToPath(import.meta.url));
+const require = createRequire(path.resolve(here, "../../apps/desktop/package.json"));
+const { _electron } = require("playwright-core");
+const appPath = process.env.T3_AGENT_HUB_TEST_APP;
+if (!appPath) throw Error("Set T3_AGENT_HUB_TEST_APP");
+const tmp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "t3-integrated-ui-")));
+const home = path.join(tmp, "home"),
+  root = path.join(tmp, "workspace"),
+  base = path.join(home, ".t3-agent-hub"),
+  folder = path.join(base, "agent-hub", "harness");
+await fs.mkdir(folder, { recursive: true, mode: 0o700 });
+await fs.mkdir(root);
+await fs.mkdir(path.join(base, "userdata"), { recursive: true });
+await fs.writeFile(
+  path.join(base, "userdata", "client-settings.json"),
+  JSON.stringify({ onboardingCompletedAt: "2026-12-01T00:00:00.000Z" }),
+  { mode: 0o600 },
+);
+let electron;
+try {
+  await fs.writeFile(
+    path.join(folder, "config.json"),
+    JSON.stringify({
+      root,
+      provider: "mcp-driven",
+      model: "chatgpt-mcp",
+      profile: "fixture",
+      remoteSession: null,
+      accessMode: "approval-required",
+      fullAccessGrant: null,
+    }),
+    { mode: 0o600 },
+  );
+  const skill = path.join(root, ".agents", "skills", "integrated-fixture");
+  await fs.mkdir(skill, { recursive: true });
+  await fs.writeFile(
+    path.join(skill, "SKILL.md"),
+    "---\nname: integrated-fixture\ndescription: Synthetic packaged main-window skill\n---\nIntegrated preview <img src=x onerror=alert(1)>.",
+  );
+  await fs.writeFile(path.join(root, "AGENTS.md"), "Synthetic integrated workspace.");
+  const server = net.createServer();
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const port = server.address().port;
+  await new Promise((r) => server.close(r));
+  const env = { ...process.env, HOME: home, T3CODE_HOME: base, T3CODE_PORT: String(port) };
+  delete env.ELECTRON_RUN_AS_NODE;
+  delete env.VITE_DEV_SERVER_URL;
+  electron = await _electron.launch({
+    executablePath: path.join(appPath, "Contents/MacOS/T3 Agent Hub"),
+    args: [],
+    env,
+    timeout: 45000,
+  });
+  let page;
+  for (let i = 0; i < 100; i++) {
+    page = electron.windows().find((p) => p.url().startsWith("t3code://app/"));
+    if (page) break;
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  assert.ok(page, "Packaged T3 main window did not start");
+  const paths = await electron.evaluate(({ app }) => ({
+    userData: app.getPath("userData"),
+    home: process.env.HOME,
+  }));
+  assert.equal(paths.home, home, "HOME is not isolated");
+  assert.ok(paths.userData.startsWith(home + path.sep), "User data path is not isolated");
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  try {
+    await page.locator("[data-app-sidebar]").waitFor({ timeout: 45000 });
+  } catch (error) {
+    console.error(
+      "Packaged renderer startup:",
+      page.url(),
+      (await page.locator("body").innerText({ timeout: 3000 }).catch(() => "unavailable")).slice(0, 1500),
+      errors,
+    );
+    throw error;
+  }
+  // Native menu shortcut must navigate the existing main window, not create a popup.
+  await electron.evaluate(({ Menu, BrowserWindow, dialog }) => {
+    const main = BrowserWindow.getAllWindows().find((w) =>
+      w.webContents.getURL().startsWith("t3code://app/"),
+    );
+    const item = Menu.getApplicationMenu()
+      ?.items.find((x) => x.label === "Harness")
+      ?.submenu?.items.find((x) => x.label.startsWith("Skills"));
+    if (!main || !item) throw Error("Missing native Skills menu");
+    dialog.showMessageBox = async () => ({ response: 1 });
+    item.click(item, main, undefined);
+  });
+  await page.waitForURL(/#\/settings\/agent-manager\?[^#]*tab=skills/, { timeout: 30000 });
+  await page
+    .getByRole("heading", { name: "Skill library", exact: true })
+    .waitFor({ timeout: 30000 });
+  await page.getByRole("button", { name: "Agent Manager", exact: true }).waitFor();
+  await page.getByRole("switch", { name: "Enable integrated-fixture", exact: true }).waitFor();
+  await page.getByRole("button", { name: "Preview", exact: true }).click();
+  await page
+    .getByText("Integrated preview <img src=x onerror=alert(1)>.", { exact: false })
+    .waitFor();
+  assert.equal(await page.locator('[role="dialog"] img[src="x"]').count(), 0);
+  await page.keyboard.press("Escape");
+  await page.getByRole("switch", { name: "Enable integrated-fixture", exact: true }).click();
+  await page.waitForFunction(
+    () =>
+      document
+        .querySelector('[role="switch"][aria-label="Enable integrated-fixture"]')
+        ?.getAttribute("aria-checked") === "false",
+  );
+  const registry = JSON.parse(await fs.readFile(path.join(folder, "agent-skills.json"), "utf8"));
+  assert.equal(registry.disabled.length, 1);
+  await page.getByRole("switch", { name: "Enable integrated-fixture", exact: true }).click();
+  await page.waitForFunction(
+    () =>
+      document
+        .querySelector('[role="switch"][aria-label="Enable integrated-fixture"]')
+        ?.getAttribute("aria-checked") === "true",
+  );
+  const tabs = page.getByLabel("Agent Manager sections");
+  await tabs.getByRole("button", { name: "Hooks", exact: true }).click();
+  await page.getByRole("heading", { name: "Hook policy", exact: true }).waitFor();
+  await page.getByLabel("Rule ID").fill("integrated-audit");
+  await page.getByRole("button", { name: "Add to draft", exact: true }).click();
+  await page.getByRole("button", { name: "Save rules", exact: true }).click();
+  await page.getByText("Saved locally.", { exact: true }).waitFor();
+  assert.equal(
+    JSON.parse(await fs.readFile(path.join(folder, "agent-hooks.json"), "utf8")).hooks[0].id,
+    "integrated-audit",
+  );
+  await tabs.getByRole("button", { name: "MCP Servers", exact: true }).click();
+  await page.getByRole("heading", { name: "Native MCP servers", exact: true }).waitFor();
+  await page.getByRole("switch", { name: "Enable firecrawl", exact: true }).click();
+  await page.waitForFunction(
+    () =>
+      document
+        .querySelector('[role="switch"][aria-label="Enable firecrawl"]')
+        ?.getAttribute("aria-checked") === "false",
+  );
+  assert.equal(
+    JSON.parse(await fs.readFile(path.join(folder, "external-mcp.json"), "utf8")).servers.firecrawl
+      .enabled,
+    false,
+  );
+  await tabs.getByRole("button", { name: "Diagnostics", exact: true }).click();
+  await page.getByRole("heading", { name: "Local MCP endpoint", exact: true }).waitFor();
+  await page.getByText("HTTP 401 · Expected 401", { exact: true }).waitFor();
+  await page.getByRole("heading", { name: "External MCP health", exact: true }).waitFor();
+  // The bundled Memory server runs only in a disposable diagnostic scope.
+  const memory = page.locator("#agent-manager").getByText(/^memory\s*STDIO$/i);
+  await memory.waitFor();
+  const memoryRow = memory.locator(
+    "xpath=ancestor::*[.//button[normalize-space(.)='Test connection']][1]",
+  );
+  await memoryRow.getByRole("button", { name: "Test connection", exact: true }).click();
+  await page.getByText("Connection test recorded.", { exact: true }).waitFor();
+  const health = JSON.parse(await fs.readFile(path.join(folder, "mcp-diagnostics.json"), "utf8"));
+  assert.equal(health.memory.state, "reachable");
+  assert.ok(health.memory.tools > 0);
+  await tabs.getByRole("button", { name: "Context", exact: true }).click();
+  await page.getByRole("button", { name: "Collect instructions & index" }).click();
+  await page.getByText("Synthetic integrated workspace.", { exact: false }).waitFor();
+  await tabs.getByRole("button", { name: "Runtime & Access", exact: true }).click();
+  await page.getByRole("heading", { name: "Runtime & workspace", exact: true }).waitFor();
+  await page.getByText(root, { exact: true }).waitFor();
+  for (const name of ["Tasks", "Checkpoints", "Worktrees", "Audit Log", "Overview"]) {
+    await tabs.getByRole("button", { name, exact: true }).click();
+    await page.waitForFunction(
+      () => !document.body.textContent.includes("Loading local Agent Manager"),
+    );
+    assert.equal(await page.locator('[role="alert"]').count(), 0);
+  }
+  // Check local-only route enforcement from the actual renderer.
+  await page.getByRole("button", { name: "General", exact: true }).click();
+  await page.waitForURL(/#\/settings\/general/);
+  const denied = await page.evaluate(async () => {
+    try {
+      await window.desktopBridge.agentManager({ action: "status" });
+      return false;
+    } catch {
+      return true;
+    }
+  });
+  assert.equal(denied, true);
+  await page.getByRole("button", { name: "Agent Manager", exact: true }).click();
+  await page.getByRole("heading", { name: "Agent capabilities", exact: true }).waitFor();
+  await tabs.getByRole("button", { name: "MCP Servers", exact: true }).click();
+  await page.getByRole("heading", { name: "Native MCP servers", exact: true }).waitFor();
+  // Validate no manager content overflows the readable panel at common sizes.
+  for (const width of [900, 1180]) {
+    await electron.evaluate(
+      ({ BrowserWindow }, w) =>
+        BrowserWindow.getAllWindows()
+          .find((x) => x.webContents.getURL().startsWith("t3code://app/"))
+          ?.setSize(w, 820),
+      width,
+    );
+    const overflow = await page
+      .locator("#agent-manager")
+      .evaluate((el) => el.scrollWidth > el.clientWidth + 2);
+    assert.equal(overflow, false, "Manager page overflow at " + width);
+  }
+  const winCount = await electron.evaluate(
+    ({ BrowserWindow }) => BrowserWindow.getAllWindows().filter((w) => w.isVisible()).length,
+  );
+  assert.equal(winCount, 1, "Manager opened an extra window");
+  assert.deepEqual(errors, []);
+  console.log(
+    "PASS: actual packaged main T3 renderer; sidebar and native menu route; real IPC; skill preview/toggle; hook save; MCP toggle; context/runtime/scoped tabs; unauthorized route rejected; responsive layout; single window.",
+  );
+} finally {
+  await electron?.close().catch(() => {});
+  await fs.rm(tmp, { recursive: true, force: true });
+}

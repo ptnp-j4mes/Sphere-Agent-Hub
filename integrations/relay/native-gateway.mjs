@@ -5,7 +5,7 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { lstat, mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
-import { domain, route, filterHeaders, MAX_BODY, MAX_PENDING, TIMEOUT } from "./protocol.mjs";
+import { domain, route, publicUrls, filterHeaders, MAX_BODY, MAX_PENDING, TIMEOUT } from "./protocol.mjs";
 
 const AUTH="/oauth/mcp/authorize", REG="/oauth/mcp/register", TOKEN="/oauth/mcp/token";
 const APPROVAL="/oauth/mcp/approval", DECISION="/oauth/mcp/decision";
@@ -80,15 +80,35 @@ function equal(a,b) {
   return x.length===y.length&&timingSafeEqual(x,y);
 }
 
-export async function createNativeGateway({host,folder,backend,publicPort=0,approvalPort=0,onApproval=()=>{}}) {
-  host=domain(host);const origin="https://"+host;
+export async function createNativeGateway({host,scope="",folder,backend,publicPort=0,approvalPort=0,onApproval=()=>{}}) {
+  host=domain(host);const urls=publicUrls(host,scope),origin=urls.origin;
+  // The backend issues its normal origin-bound authorization codes. On a
+  // tenant device the gateway translates only its own exact public resource,
+  // and publishes the scoped issuer. Other tenant resources are rejected.
+  function translateResource(fields){
+    if(!scope)return fields;
+    if(Object.hasOwn(fields,"resource")){
+      if(fields.resource!==urls.resource)throw Error("Wrong tenant OAuth resource");
+      fields.resource=origin+"/mcp";
+    }
+    return fields;
+  }
+  function callback(value){
+    if(!callbackOK(value,true))throw Error("Invalid callback");
+    if(!scope)return value;
+    const u=new URL(value);
+    if(u.searchParams.getAll("iss").length!==1||u.searchParams.get("iss")!==origin)throw Error("Unexpected backend issuer");
+    u.searchParams.set("iss",urls.issuer);
+    return u.href;
+  }
+  const challenge='Bearer resource_metadata="'+urls.metadata+'"';
   await privateFolder(folder);
-  const ledgerFile=path.join(folder,"token-hashes.json");
+  const ledgerFile=path.join(folder,scope?"token-hashes-"+createHash("sha256").update(scope).digest("hex")+".json":"token-hashes.json");
   let ledger;
   try{ledger=await privateJSON(ledgerFile);}catch(e){if(e.code!=="ENOENT")throw e;ledger={};}
   if(!ledger||Array.isArray(ledger)||typeof ledger!=="object")throw new Error("Invalid token ledger");
   let ledgerQueue=Promise.resolve();
-  const tokenHash=token=>createHash("sha256").update(host+"\0"+token).digest("hex");
+  const tokenHash=token=>createHash("sha256").update(host+(scope?"\0"+scope:"")+"\0"+token).digest("hex");
   function addToken(token,ttl) {
     const result=ledgerQueue.then(async()=>{
       if(typeof token!=="string"||token.length>16384||!Number.isFinite(ttl)||ttl<=0)throw new Error("Invalid token response");
@@ -136,13 +156,14 @@ export async function createNativeGateway({host,folder,backend,publicPort=0,appr
       const [target,query=""]=req.url.split(/\?(.*)/s,2);
       if(target==="/mcp"){
         const auth=headerOnce(req,"authorization");
-        if(!auth?.startsWith("Bearer ")||!(ledger[tokenHash(auth.slice(7))]>Date.now()/1000))return send(res,401,"Authentication required",{"www-authenticate":'Bearer resource_metadata="'+origin+'/.well-known/oauth-protected-resource/mcp"'});
+        if(!auth?.startsWith("Bearer ")||!(ledger[tokenHash(auth.slice(7))]>Date.now()/1000))return send(res,401,"Authentication required",{"www-authenticate":challenge});
         const requestOrigin=headerOnce(req,"origin");
         if(requestOrigin&&![origin,"https://chatgpt.com"].includes(requestOrigin))return send(res,403,"Origin not allowed");
         for(const key of ["accept","content-type","mcp-protocol-version","mcp-session-id","last-event-id"])headerOnce(req,key);
         const data=req.method==="POST"?await body(req):undefined;
         const upstreamResponse=await upstream(req.method,"/mcp",data,filterHeaders(req.headers,"request"),TIMEOUT);
         const headers=filterHeaders(upstreamResponse.headers,"response");
+        if(scope&&upstreamResponse.statusCode===401)headers["www-authenticate"]=challenge;
         res.writeHead(upstreamResponse.statusCode,{...headers,...safeHeaders,"connection":"close"});res.flushHeaders();
         await pipeline(upstreamResponse,res);
         return;
@@ -154,6 +175,10 @@ export async function createNativeGateway({host,folder,backend,publicPort=0,appr
         if(target.endsWith("authorization-server")){
           if(d.issuer!==origin||d.authorization_endpoint!==origin+AUTH||d.token_endpoint!==origin+TOKEN||d.registration_endpoint!==origin+REG)return send(res,502,"OAuth issuer mismatch");
         }else if(d.resource!==origin+"/mcp"||JSON.stringify(d.authorization_servers)!==JSON.stringify([origin]))return send(res,502,"OAuth resource mismatch");
+        if(scope){
+          if(target.endsWith("authorization-server"))Object.assign(d,{issuer:urls.issuer,authorization_endpoint:urls.issuer+AUTH,token_endpoint:urls.issuer+TOKEN,registration_endpoint:urls.issuer+REG});
+          else Object.assign(d,{resource:urls.resource,authorization_servers:[urls.issuer]});
+        }
         return json(res,200,d);
       }
       if(!limit(target,60))return send(res,429,"Try again later",{"retry-after":"60"});
@@ -166,16 +191,17 @@ export async function createNativeGateway({host,folder,backend,publicPort=0,appr
       if(target===TOKEN){
         const data=await body(req,32768);const f=params(data.toString());
         if(f.grant_type!=="authorization_code"||!callbackOK(f.redirect_uri))return json(res,400,{error:"invalid_request"});
-        const r=await small("POST",TOKEN,data,"application/x-www-form-urlencoded");
+        const forwarded=scope?Buffer.from(new URLSearchParams(translateResource(f)).toString()):data;
+        const r=await small("POST",TOKEN,forwarded,"application/x-www-form-urlencoded");
         if(r.status===200){const d=JSON.parse(r.data);if(d.token_type!=="Bearer")return send(res,502,"Unexpected token");await addToken(d.access_token,d.expires_in);}
         return send(res,r.status,r.data,{"content-type":"application/json"});
       }
       if(target===AUTH){
-        const auth=params(query);
+        const auth=translateResource(params(query));
         if(!callbackOK(auth.redirect_uri))return send(res,400,"Only ChatGPT callbacks are allowed");
-        const r=await small("GET",req.url);const loc=r.headers.location??"";
+        const r=await small("GET",scope?AUTH+"?"+new URLSearchParams(auth).toString():req.url);const loc=r.headers.location??"";
         if(r.status!==302||!loc.startsWith("/connect-agent?")){
-          if(r.status===302&&callbackOK(loc,true))return send(res,302,"",{location:loc});
+          if(r.status===302&&callbackOK(loc,true))return send(res,302,"",{location:callback(loc)});
           return send(res,400,"T3 rejected authorization");
         }
         const approval=await small("POST",APPROVAL,Buffer.from(JSON.stringify(auth)));
@@ -198,7 +224,7 @@ export async function createNativeGateway({host,folder,backend,publicPort=0,appr
       const ticket=params(parsed.search,3).ticket;
       const p=pending.get(ticket);if(!p)return send(res,404,"Expired approval");
       p.csrf=random();
-      return page(res,"Authorize T3 Agent Hub","<p>App: <strong>"+esc(p.detail.clientName)+"</strong> (self-declared)</p><p>Callback: <small>"+esc(p.auth.redirect_uri)+"</small></p><p>Public endpoint: "+esc(origin)+"</p><p>In T3 Agent Hub, open Remote → Dev Relay and select Create OAuth code. Paste the code below only for the sign-in you just started.</p><form method='post' action='/approve'><input type='hidden' name='ticket' value='"+esc(ticket)+"'><input type='hidden' name='csrf' value='"+esc(p.csrf)+"'><label>Access <select name='access'><option value='read-only'>Read only</option><option value='approval-required'>Supervised (requires approval)</option></select></label><label>Local pairing code <input type='password' name='code' autocomplete='off' required maxlength='512'></label><button name='decision' value='approve'>Approve</button> <button name='decision' value='deny' formnovalidate>Reject</button></form>");
+      return page(res,"Authorize T3 Agent Hub","<p>App: <strong>"+esc(p.detail.clientName)+"</strong> (self-declared)</p><p>Callback: <small>"+esc(p.auth.redirect_uri)+"</small></p><p>Public endpoint: "+esc(urls.resource)+"</p><p>In T3 Agent Hub, open Remote → Dev Relay and select Create OAuth code. Paste the code below only for the sign-in you just started.</p><form method='post' action='/approve'><input type='hidden' name='ticket' value='"+esc(ticket)+"'><input type='hidden' name='csrf' value='"+esc(p.csrf)+"'><label>Access <select name='access'><option value='read-only'>Read only</option><option value='approval-required'>Supervised (requires approval)</option></select></label><label>Local pairing code <input type='password' name='code' autocomplete='off' required maxlength='512'></label><button name='decision' value='approve'>Approve</button> <button name='decision' value='deny' formnovalidate>Reject</button></form>");
     }
     if(req.method!=="POST"||parsed.search||headerOnce(req,"origin")!==localOrigin)return send(res,403,"Local approval only");
     const f=params((await body(req,8192)).toString(),8),p=pending.get(f.ticket);
@@ -211,7 +237,7 @@ export async function createNativeGateway({host,folder,backend,publicPort=0,appr
     const r=await small("POST",DECISION,Buffer.from(JSON.stringify({authorization:p.auth,decision})));
     const d=JSON.parse(r.data);
     if(r.status!==200||!callbackOK(d.redirectTo,true))return page(res,"Approval not completed","<p>The code was refused or expired. Start sign-in again from ChatGPT.</p>");
-    return send(res,303,"",{location:d.redirectTo});
+    return send(res,303,"",{location:callback(d.redirectTo)});
   }
   function makeServer(local) {
     return http.createServer({maxHeaderSize:32768,requestTimeout:20000,headersTimeout:10000},async(req,res)=>{

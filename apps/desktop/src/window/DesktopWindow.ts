@@ -34,6 +34,7 @@ import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
 import { makeQuitShortcutHandler } from "./QuitHold.ts";
 import { copyContextMenuImage } from "./ContextMenuImage.ts";
+import { registerNativeManagerRenderer } from "../remote/DesktopNativeRemote.ts";
 
 const TITLEBAR_HEIGHT = 40;
 // Matches --workspace-topbar-height in apps/web/src/index.css. Native macOS
@@ -436,6 +437,13 @@ export const make = Effect.gen(function* () {
       },
     });
 
+    if (
+      environment.platform === "darwin" &&
+      environment.isPackaged &&
+      environment.appVersion.includes("-agenthub.")
+    ) {
+      registerNativeManagerRenderer(window.webContents);
+    }
     yield* rendererHistory.register(window.webContents, { surface: "main" });
     if (environment.platform === "darwin") {
       window.setAutoHideCursor(false);

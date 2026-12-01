@@ -15,9 +15,12 @@ import urllib.parse
 from t3_hub_ngrok import Gateway, callback_ok, domain_name, pairing_command, META, REG, AUTH, TOKEN
 
 
-def run(launcher, via_relay=False, native=False, harness=False, mcp_driven=False):
+def run(launcher, via_relay=False, native=False, harness=False, mcp_driven=False, agent_v2=False, scoped=False):
     domain = "hub-test.example.com" if via_relay or native else "hub-test.ngrok-free.app"
     origin = "https://" + domain
+    scope = ""
+    issuer = origin
+    resource = origin + "/mcp"
     cb = "https://chatgpt.com/connector/oauth/hub_test"
     assert domain_name(origin + "/", allow_custom=via_relay or native) == domain
     for bad in ("https://evil.example", "http://test.ngrok-free.app",
@@ -44,10 +47,15 @@ def run(launcher, via_relay=False, native=False, harness=False, mcp_driven=False
         try:
             if native:
                 runtime=Path(__file__).resolve().parent.parent / "relay"
-                relay_proc=subprocess.Popen([shutil.which("node"),str(runtime/"native-fixture.mjs"),domain,str(home),"43975"],
+                relay_proc=subprocess.Popen([shutil.which("node"),str(runtime/"native-fixture.mjs"),domain,str(home),"43975","scoped" if scoped else "legacy"],
                     stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,start_new_session=True)
                 assert select.select([relay_proc.stdout],[],[],15)[0], "Native fixture startup timeout"
                 ports=json.loads(relay_proc.stdout.readline())
+                scope=ports.get("scope","")
+                if scoped:
+                    assert re.fullmatch(r"/user01/[A-Za-z0-9_-]{43}",scope)
+                    issuer=origin+scope
+                    resource=issuer
                 public_port=ports["relayPort"]
                 local_port=ports["approvalPort"]
                 local_origin="http://127.0.0.1:"+str(local_port)
@@ -64,7 +72,18 @@ def run(launcher, via_relay=False, native=False, harness=False, mcp_driven=False
                     relay_proc, public_port = start_fixture(launcher, domain, home, public_port)
                     print("PASS: authenticated reverse WebSocket relay to real T3")
 
-            def call(method, path, payload=None, headers=None, local=False, host=None):
+            def call(method, path, payload=None, headers=None, local=False, host=None, raw=False):
+                if scope and not local and not raw:
+                    pathname,sep,query=path.partition("?")
+                    if pathname=="/mcp":
+                        pathname=scope
+                    elif pathname in (AUTH,REG,TOKEN):
+                        pathname=scope+pathname
+                    elif pathname=="/.well-known/oauth-authorization-server":
+                        pathname+=scope
+                    elif pathname in ("/.well-known/oauth-protected-resource","/.well-known/oauth-protected-resource/mcp"):
+                        pathname="/.well-known/oauth-protected-resource"+scope
+                    path=pathname+(sep+query if sep else "")
                 port = local_port if local else public_port
                 conn = http.client.HTTPConnection("127.0.0.1", port, timeout=15)
                 try:
@@ -84,10 +103,14 @@ def run(launcher, via_relay=False, native=False, harness=False, mcp_driven=False
                 assert st == 200, (p,st)
                 doc = json.loads(data)
                 if p.endswith("authorization-server"):
-                    assert doc["issuer"] == origin
-                    assert doc["authorization_endpoint"] == origin + AUTH
+                    assert doc["issuer"] == issuer
+                    assert doc["authorization_endpoint"] == issuer + AUTH
                 else:
-                    assert doc["resource"] == origin + "/mcp"
+                    assert doc["resource"] == resource
+            if scoped:
+                assert call("GET","/mcp",raw=True)[0]==404
+                assert call("GET",scope+"/mcp",raw=True)[0]==404
+                assert call("GET","/.well-known/oauth-authorization-server",raw=True)[0]==404
             print("PASS: pinned public HTTPS issuer and metadata")
             for p in ("/", "/api/settings", "/api/auth/session", "/connect-agent", "/oauth/mcp/approval",
                       "/oauth/mcp/decision", "/assets/main.js", "/mcp/../api", "/%6dcp"):
@@ -108,7 +131,7 @@ def run(launcher, via_relay=False, native=False, harness=False, mcp_driven=False
             challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
             params = {"response_type":"code","client_id":client_id,"redirect_uri":cb,
                       "code_challenge":challenge,"code_challenge_method":"S256",
-                      "state":"test-state","resource":origin+"/mcp"}
+                      "state":"test-state","resource":resource}
             st, _, body = call("GET", AUTH+"?"+urllib.parse.urlencode(params))
             assert st == 200, ("authorize",st)
             ticket = re.search(r"ticket=([A-Za-z0-9_-]+)",body.decode()).group(1)
@@ -130,9 +153,9 @@ def run(launcher, via_relay=False, native=False, harness=False, mcp_driven=False
             assert st == 303, ("decision",st)
             assert call("POST","/approve",urllib.parse.urlencode(form).encode(),form_headers,True)[0] == 403
             q = urllib.parse.parse_qs(urllib.parse.urlsplit(hdr["location"]).query)
-            assert q.get("iss") == [origin] and q.get("state") == ["test-state"]
+            assert q.get("iss") == [issuer] and q.get("state") == ["test-state"]
             token_form = {"grant_type":"authorization_code","code":q["code"][0],"client_id":client_id,
-                          "redirect_uri":cb,"code_verifier":verifier,"resource":origin+"/mcp"}
+                          "redirect_uri":cb,"code_verifier":verifier,"resource":resource}
             st, _, body = call("POST", TOKEN, urllib.parse.urlencode(token_form).encode(),
                              {"Content-Type":"application/x-www-form-urlencoded"})
             assert st == 200, ("token",st)
@@ -148,9 +171,13 @@ def run(launcher, via_relay=False, native=False, harness=False, mcp_driven=False
             call("POST","/mcp",{"jsonrpc":"2.0","method":"notifications/initialized"},headers)
             st,_,body = call("POST","/mcp",{"jsonrpc":"2.0","id":2,"method":"tools/list"},headers)
             assert st == 200 and b"t3_desktop_read_text" in body, ("tools/list",st)
+            if agent_v2:
+                for tool_name in ("t3_mcp_list_servers","t3_mcp_call","t3_context_collect","t3_context_code_intelligence","t3_skills_list","t3_skills_load","t3_hooks_status","t3_task_create","t3_task_handoff","t3_checkpoint_restore","t3_agent_worktree_create"):
+                    assert ('"'+tool_name+'"').encode() in body, ("Missing packaged tool",tool_name)
             print("PASS: real T3 OAuth PKCE approval and MCP tool discovery")
-            assert token not in (state/"token-hashes.json").read_text()
-            assert (state/"token-hashes.json").stat().st_mode & 0o077 == 0
+            ledger=state/"token-hashes.json" if not scope else state/("token-hashes-"+hashlib.sha256(scope.encode()).hexdigest()+".json")
+            assert token not in ledger.read_text()
+            assert ledger.stat().st_mode & 0o077 == 0
             print("PASS: local-only approval, no full-access option, no plaintext token in ledger")
             # The existing T3 authorization boundary rejects revoked tokens.
             sessions = subprocess.run([str(launcher.EXE),str(launcher.ENTRY),"auth","session","list",
@@ -204,24 +231,31 @@ def run(launcher, via_relay=False, native=False, harness=False, mcp_driven=False
                     # trusted local panel. A model invocation fails the test.
                     module=launcher.APP/"Contents/Resources/agent-hub/harness/controller.mjs"
                     js = """
-import {pathToFileURL} from 'node:url';
+import {pathToFileURL,fileURLToPath} from 'node:url';
 const [module,folder,root,session,action,id]=process.argv.slice(1);
 const {createHarness}=await import(pathToFileURL(module).href);
 const fail=()=>{throw Error('Model or credential call forbidden in MCP Driven');};
-const h=await createHarness({folder,runtimeDir:folder+'/missing-sdk',model:fail,unseal:fail,seal:fail});
+const h=await createHarness({folder,runtimeDir:folder+'/missing-sdk',dcRuntimeDir:folder+'/test-runtime',dcArchive:fileURLToPath(new URL('../runtime.tar.gz',pathToFileURL(module))),skillHome:folder+'/fixture-home',model:fail,unseal:fail,seal:fail});
+try{
 if(action==='configure'){
   await h.configure({root,provider:'mcp-driven'});
   await h.setRemote(session);
   if((await h.status()).config.hasKey)throw Error('Unexpected API key');
 }else if(action==='revoke'){
   await h.setRemote(null);
+}else if(action==='run_agent'||action==='run_external'){
+  const p=await (action==='run_agent'?h.previewAgent(id):h.previewExternal(id));
+  console.log((await h.step(id,action,p.hash)).phase);
+}else if(action==='share'){
+  await h.share(id);console.log('shared');
 }else{
   console.log((await h.step(id,action)).phase);
 }
+}finally{await h.close();}
 """
                     def local(action, job_id=""):
                         proc=subprocess.run([str(launcher.EXE),"--input-type=module","-e",js,str(module),str(folder),str(workspace.resolve()),matches[0]["sessionId"],action,job_id],
-                            env=launcher.cli_env(home),capture_output=True,text=True,check=True,timeout=15)
+                            env=launcher.cli_env(home),capture_output=True,text=True,check=True,timeout=90)
                         return proc.stdout.strip()
                     def data(result):
                         assert not result.get("isError"), "Unexpected MCP tool failure"
@@ -264,6 +298,70 @@ if(action==='configure'){
                     assert data(tool("t3_harness_get",{"id":jid}))["gate"]["passed"] is True
                     assert tool("t3_commander_search",{"ids":[jid],"query":"value"}).get("isError") is True
                     print("PASS: packaged forked Commander line reads, snapshot search, fuzzy suggestion, approval and stale-hash enforcement")
+                    if agent_v2:
+                        # Only synthetic source and skills; do not touch real user skills,
+                        # production OAuth state, tokens, or current project.
+                        def agent(name,args,expected="completed"):
+                            j=data(tool(name,args))
+                            assert j["phase"]=="queued", (name,j["phase"])
+                            assert "agentResult" not in data(tool("t3_agent_get_result",{"id":j["id"]}))
+                            assert local("run_agent",j["id"])==expected, name
+                            private=data(tool("t3_agent_get_result",{"id":j["id"]}))
+                            assert "agentResult" not in private, name
+                            if expected!="completed":
+                                return private
+                            assert local("share",j["id"])=="shared"
+                            j=data(tool("t3_agent_get_result",{"id":j["id"]}))
+                            assert not j["agentResult"]["isError"],name
+                            return json.loads(j["agentResult"]["json"])
+                        (workspace/"AGENTS.md").write_text("Synthetic fixture instructions")
+                        skill=workspace/".agents"/"skills"/"fixture-skill"
+                        skill.mkdir(parents=True)
+                        (skill/"SKILL.md").write_text("---\nname: fixture-skill\ndescription: Synthetic smoke-test skill\n---\nFixture skill instructions.")
+                        (workspace/"a.ts").write_text("export function fixture() { return 42; }\n")
+                        (workspace/"b.ts").write_text("import { fixture } from './a';\nconst n = fixture();\n")
+                        ctx=agent("t3_context_collect",{})
+                        assert any(r["path"]=="AGENTS.md" for r in ctx["instructions"])
+                        skills=agent("t3_skills_search",{"query":"fixture-skill"})
+                        picked=next(s for s in skills["skills"] if s["name"]=="fixture-skill")
+                        loaded=agent("t3_skills_load",{"id":picked["id"],"sha256":picked["sha256"]})
+                        assert "Fixture skill instructions" in loaded["text"]
+                        definition=agent("t3_context_code_intelligence",{"file":"b.ts","kind":"definition","line":2,"column":11})
+                        assert any(d["file"]=="a.ts" for d in definition["items"])
+                        print("PASS: packaged context, TS definition, skill discovery and lazy load over reverse relay")
+                        hooks=folder/"agent-hooks.json"
+                        hooks.write_text(json.dumps({"workspace":str(workspace.resolve()),"enableCommands":False,"hooks":[{"id":"block-test","event":"PreToolUse","effect":"deny","match":{"tool":"context_search"}}]}))
+                        hooks.chmod(0o600)
+                        denied=agent("t3_context_search",{"query":"fixture"},expected="blocked")
+                        assert denied["hookEvidence"]["prePassed"] is False
+                        events=agent("t3_hooks_status",{})
+                        assert any(e["hookId"]=="block-test" and not e["passed"] for e in events["events"])
+                        task=agent("t3_task_create",{"title":"Fixture","goal":"Track relay test","steps":["Inspect"]})
+                        updated=agent("t3_task_update",{"id":task["id"],"expectedRevision":task["revision"],"status":"paused","summary":"Fixture paused","nextAction":"Resume explicitly"})
+                        handoff=agent("t3_task_handoff",{"id":task["id"]})
+                        assert handoff["task"]["nextAction"]=="Resume explicitly" and updated["revision"]==task["revision"]+1
+                        checkpoints=agent("t3_checkpoint_list",{})
+                        prior=next(c for c in checkpoints["checkpoints"] if c["sourceJobId"]==jid)
+                        restored=agent("t3_checkpoint_restore",{"id":prior["id"],"expectedHashes":[{"file":"sample.json","sha256":hashlib.sha256(b'{"value":2}').hexdigest()}]})
+                        assert restored["ok"] and (workspace/"sample.json").read_text()=='{"value":1}'
+                        print("PASS: packaged hooks, durable SQLite task handoff and hash-guarded checkpoint restore over reverse relay")
+                        servers=data(tool("t3_mcp_list_servers",{}))
+                        assert {"firecrawl","context7","sequential-thinking","memory"} <= {s["name"] for s in servers["servers"]}
+                        # Bundled local memory uses the shipped archive, no network
+                        # or external API key. Every call runs in a separate
+                        # controller process to verify persisted scoped memory.
+                        def external(name,args):
+                            j=data(tool(name,args)); assert j["phase"]=="queued",name
+                            assert local("run_external",j["id"])=="completed",name
+                            assert "externalResult" not in data(tool("t3_mcp_get_result",{"id":j["id"]}))
+                            assert local("share",j["id"])=="shared"
+                            return data(tool("t3_mcp_get_result",{"id":j["id"]}))["externalResult"]
+                        found=external("t3_mcp_discover",{"server":"memory"})
+                        assert "read_graph" in found["structuredJson"]
+                        external("t3_mcp_call",{"server":"memory","tool":"create_entities","argumentsJson":json.dumps({"entities":[{"name":"fixture-memory","entityType":"test","observations":["Synthetic relay fixture"]}]})})
+                        graph=external("t3_mcp_call",{"server":"memory","tool":"read_graph","argumentsJson":"{}"})
+                        assert "fixture-memory" in graph["text"] or "fixture-memory" in graph["structuredJson"]
+                        print("PASS: packaged native MCP archive, local Memory discovery and persisted state over reverse relay")
                     local("revoke")
                     assert tool("t3_harness_get",{"id":jid}).get("isError") is True
                     print("PASS: packaged MCP Driven browse, consent, snapshot, plan, exact edit, syntax gate, apply, revoke; no model or credential")

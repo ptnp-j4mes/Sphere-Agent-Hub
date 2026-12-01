@@ -2,18 +2,21 @@ import { BrowserWindow,ipcMain,dialog,safeStorage } from "electron";
 import path from "node:path";
 import { fileURLToPath,pathToFileURL } from "node:url";
 import { createHarness } from "./controller.mjs";
+import {managerAction,isManagerWrite} from "./agent-manager.mjs";
 import { claudeRuntime } from "./models.mjs";
 import {readLines,replaceExact} from "./commander/engine.mjs";
 import { loopbackPort } from "../remote/native-gateway.mjs";
 const here=path.dirname(fileURLToPath(import.meta.url));
 const url=pathToFileURL(path.join(here,"harness.html")).href;
 const channel="t3-standalone-harness:action";
+const integratedChannel="desktop:agent-manager";
 export function createHarnessPanel(options){
-  let controller=null,loading=null,window=null,disposed=false,registered=false,selectedRoot=null;
+  let controller=null,loading=null,window=null,disposed=false,registered=false,integratedRegistered=false;
+  const selectedRoots=new WeakMap();
   const runtimeDir=path.join(options.baseDir,"agent-hub","claude-runtime");
   const get=()=>controller?Promise.resolve(controller):loading??(loading=createHarness({
     folder:path.join(options.baseDir,"agent-hub","harness"),runtimeDir,
-    dcRuntimeDir:path.join(options.baseDir,"agent-hub","runtime"),dcArchive:path.join(here,"..","runtime.tar.gz"),
+    dcRuntimeDir:path.join(options.baseDir,"agent-hub","runtime-v2"),dcArchive:path.join(here,"..","runtime.tar.gz"),
     authorizeFullAccess:hasLiveFullAccess,
     seal:key=>{if(typeof key!=="string"||key.length>4096||!safeStorage.isEncryptionAvailable())throw Error("Secure storage unavailable");return safeStorage.encryptString(key).toString("base64");},
     unseal:value=>safeStorage.decryptString(Buffer.from(value,"base64"))
@@ -32,6 +35,20 @@ export function createHarnessPanel(options){
         fullAccess:["orchestration:operate","settings:write","source-control:write"].every(scope=>scopes.includes(scope))};
     });
   }
+  async function localHealth(){
+    const port=loopbackPort(await options.backend());
+    const base="http://127.0.0.1:"+port;
+    const spec=[["Health","/healthz",200],["OAuth resource","/.well-known/oauth-protected-resource",200],["OAuth issuer","/.well-known/oauth-authorization-server",200],["Unauthenticated MCP","/mcp",401]];
+    const checks=await Promise.all(spec.map(async([label,route,expected])=>{
+      let status=null;
+      try{
+        const res=await fetch(base+route,{redirect:"error",signal:AbortSignal.timeout(3000),...(route==="/mcp"?{method:"POST",headers:{"content-type":"application/json","accept":"application/json, text/event-stream"},body:JSON.stringify({jsonrpc:"2.0",id:1,method:"initialize",params:{protocolVersion:"2025-06-18",capabilities:{},clientInfo:{name:"T3 local diagnostics",version:"1"}}})}:{})});
+        status=res.status;await res.body?.cancel();
+      }catch{}
+      return {label,status,expected,passed:status===expected};
+    }));
+    return {available:checks[0].passed,checks};
+  }
   async function hasLiveFullAccess(id){
     if(!cachedClients||Date.now()-cachedClients.at>=1000){
       if(!clientCheck)clientCheck=clients().then(rows=>(cachedClients={at:Date.now(),rows})).catch(()=>({at:0,rows:[]})).finally(()=>{clientCheck=null;});
@@ -40,43 +57,56 @@ export function createHarnessPanel(options){
     }
     return cachedClients.rows.some(s=>s.id===id&&s.fullAccess&&Date.parse(s.expiresAt)>Date.now());
   }
-  const confirm=async(message,detail,button="Approve")=>(await dialog.showMessageBox(window,{type:"warning",message,detail,buttons:["Cancel",button],defaultId:0,cancelId:0})).response===1;
-  async function initialize(){
-    if(disposed)throw Error("Harness is closing");
-    const line=readLines("runtime\nready",{offset:1,length:1});
-    if(line.text!=="ready"||replaceExact("ready","ready","ok")!=="ok")throw Error("Commander core failed self-check");
-    // Loads the native engine and creates the private journal while the app
-    // starts, even if no Harness or Remote window is ever opened.
-    await get();
-  }
-  async function open(){
-    if(disposed)throw Error("Harness is closing");
-    await initialize();
-    if(window&&!window.isDestroyed()){window.show();window.focus();return;}
-    window=new BrowserWindow({title:"T3 Agent Hub - Standalone Harness",width:1000,height:820,minWidth:730,minHeight:600,show:false,
-      webPreferences:{preload:path.join(here,"harness-preload.cjs"),sandbox:true,contextIsolation:true,nodeIntegration:false,devTools:false,partition:"t3-standalone-harness"}});
-    const w=window;
-    w.webContents.session.setPermissionRequestHandler((_wc,_p,cb)=>cb(false));
-    w.webContents.session.setPermissionCheckHandler(()=>false);
-    w.webContents.setWindowOpenHandler(()=>({action:"deny"}));
-    w.webContents.on("will-navigate",e=>e.preventDefault());w.webContents.on("will-redirect",e=>e.preventDefault());
-    if(!registered){
-      ipcMain.handle(channel,async(e,action,input)=>{
-        if(disposed||!window||window.isDestroyed()||e.sender!==window.webContents||e.senderFrame!==window.webContents.mainFrame||e.senderFrame.url!==url)throw Error("Unauthorized harness panel");
+  // The same controller and approvals serve the integrated React settings
+  // and the legacy recovery window. The desktop main process supplies a
+  // renderer identity check; arbitrary webviews/remote HTTP callers cannot use IPC.
+  async function callLocal(parent,action,input={},authorized=()=>false){
+        if(disposed||!parent||parent.isDestroyed()||!authorized())throw Error("Unauthorized agent manager");
+        const confirm=async(message,detail,button="Approve")=>{
+          if(!authorized()||parent.isDestroyed())throw Error("Agent Manager is no longer active");
+          const result=await dialog.showMessageBox(parent,{type:"warning",message,detail,buttons:["Cancel",button],defaultId:0,cancelId:0});
+          return result.response===1&&authorized()&&!parent.isDestroyed()&&!disposed;
+        };
         const c=await get();
         try{
+          if(action==="manager"){
+            const {operation,params={}}=input??{};
+            if(typeof operation!=="string")throw Error("Invalid management operation");
+            let pickedRoot;
+            if(isManagerWrite(operation)){
+              const state=await c.status();
+              if(state.active||state.config?.remoteSession)return {ok:false,message:"Finish running work and revoke remote access before changing settings or restoring files."};
+              if(operation==="skill-root-add"){
+                const r=await dialog.showOpenDialog(parent,{title:"Choose trusted skill collection",properties:["openDirectory"]});
+                if(r.canceled||r.filePaths.length!==1)return {ok:true,cancelled:true};
+                if(!authorized())throw Error("Agent Manager is no longer active");
+                pickedRoot=r.filePaths[0];
+              }
+              const detail=(pickedRoot?"Trusted local folder: "+pickedRoot+"\n\n":"")+(
+                operation==="checkpoint-restore"?"Restore the reviewed files only if their current SHA256 and modes still match. A new backup is made first.\n\n":
+                operation==="hooks-save"?"Configured command hooks run local project code as your OS user. Only enable commands you trust.\n\n":
+                operation==="mcp-save"?"External tools can send data to third parties or execute a locally configured process. Confirm the endpoint, executable and allowlist.\n\n":
+                operation==="mcp-reset"?"This replaces all custom MCP entries with the four bundled defaults.\n\n":"")+
+                "Local policy changes invalidate previously queued approvals. Re-grant the MCP session when ready.";
+              if(operation==="mcp-probe"){
+                if(!await confirm("Test this MCP server?","Server: "+String(params.name??"").slice(0,48)+"\n\nConnect and list allowed tools only. HTTP contacts the configured endpoint; STDIO starts the locally configured executable as your OS user. No tool calls or workspace data are sent by the diagnostic itself.","Test connection"))return {ok:true,cancelled:true};
+              }else if(!await confirm("Save local agent change?",detail,"Confirm change"))return {ok:true,cancelled:true};
+            }
+            try{return {ok:true,data:await managerAction(c,operation,params,{pickedRoot,localHealth,clients,relayStatus:options.relayStatus})};}
+            catch(err){return {ok:false,message:err instanceof Error?String(err.message).slice(0,300):"Local management operation refused"};}
+          }
           if(action==="status")return {ok:true,state:await c.status()};
           if(action==="pick"){
-            const r=await dialog.showOpenDialog(window,{properties:["openDirectory"]});
-            if(!r.canceled&&r.filePaths.length===1)selectedRoot=r.filePaths[0];
-            return {ok:true,root:selectedRoot};
+            const r=await dialog.showOpenDialog(parent,{properties:["openDirectory"]});
+            if(!r.canceled&&r.filePaths.length===1&&authorized())selectedRoots.set(parent,r.filePaths[0]);
+            return {ok:true,root:selectedRoots.get(parent)??null};
           }
           if(action==="configure"){
             const previous=(await c.status()).config;
-            const root=selectedRoot??previous?.root;
+            const root=selectedRoots.get(parent)??previous?.root;
             if(!root)throw Error("Choose a dedicated workspace");
             if(!await confirm("Save runtime and workspace?",root+"\n"+input.provider+(input.provider==="mcp-driven"?"\nNo model API or login. A separately granted MCP client can browse eligible filenames.":" / "+input.model+"\nOnly explicitly approved files will be sent to the selected model endpoint."),"Save profile"))return {ok:true,state:await c.status()};
-            await c.configure({root,provider:input.provider,model:input.model,key:input.key});selectedRoot=null;
+            await c.configure({root,provider:input.provider,model:input.model,key:input.key});selectedRoots.delete(parent);
           }else if(action==="sdk-status"){
             try{await claudeRuntime(runtimeDir);return {ok:true,ready:true};}catch{return {ok:true,ready:false};}
           }else if(action==="clients")return {ok:true,clients:await clients()};
@@ -91,7 +121,7 @@ export function createHarnessPanel(options){
             const cfg=(await c.status()).config;
             if(!chosen?.fullAccess||cfg?.provider!=="mcp-driven")throw Error("Choose an active Full Access OAuth client and MCP Driven workspace");
             if(await confirm("Enable Full Access for this MCP client?",
-              chosen.label+"\nWorkspace: "+cfg.root+"\n\nThis client can execute DC shell commands, create and modify files, search, run project commands and automatically share results without per-operation prompts. Shell commands run as your OS user and can access files and networks beyond the workspace. Only grant this to a trusted client. Revoke stops new work and closes the managed DC worker; escaped processes and completed changes cannot be undone automatically. This grant lasts until revoked, changed or T3 exits.",
+              chosen.label+"\nWorkspace: "+cfg.root+"\n\nThis client can execute DC shell commands, create and modify files, search, run project commands and automatically share results without per-operation prompts. Allowlisted external MCP tools may send arguments to third-party services; local memory is scoped to this workspace and OAuth session. Shell commands run as your OS user and can access files and networks beyond the workspace. Only grant this to a trusted client. Revoke stops new work and closes the managed DC worker; escaped processes and completed changes cannot be undone automatically. This grant lasts until revoked, changed or T3 exits.",
               "Enable Full Access"))await c.setRemote(chosen.id,"full-access");
           }else if(action==="revoke")await c.setRemote(null);
           else if(action==="close-dc"){if(await confirm("Close the native DC session?","This terminates the local worker and its managed process group. Existing handles become invalid.","Close worker"))await c.closeDc();}
@@ -104,12 +134,28 @@ export function createHarnessPanel(options){
           else if(action==="cancel"){c.cancel();}
           else if(action==="share"){
             const j=await c.store.get(input.id);
-            const detail=j.kind==="dc"?JSON.stringify(j.dcResult??{},null,2):j.kind==="command"?JSON.stringify(j.commandResult??{},null,2):String(j.summary??"");
+            const detail=j.kind==="agent"?JSON.stringify(j.agentResult??{},null,2):j.kind==="external"?JSON.stringify(j.externalResult??{},null,2):j.kind==="dc"?JSON.stringify(j.dcResult??{},null,2):j.kind==="command"?JSON.stringify(j.commandResult??{},null,2):String(j.summary??"");
             if(await confirm("Share this reviewed result with the requesting MCP client?",detail,"Share result"))await c.share(input.id);
           }else if(action==="step"){
             const j=await c.store.get(input.id),cfg=(await c.status()).config;
             const detail="Workspace: "+j.root+"\n"+(j.kind==="batch"?"Files: "+j.files.join("\n"): "File: "+j.file)+"\nTask: "+j.goal;
-            if(j.kind==="dc"&&input.action==="run_dc"){
+            if(j.kind==="agent"&&input.action==="run_agent"){
+              const reviewed=await c.previewAgent(j.id);
+              if(input.expectedHash!==j.agentRequestHash)throw Error("Agent request changed; reopen review");
+              const agentDetail="Workspace: "+j.root+"\nOperation: "+reviewed.request.operation+"\nArguments: "+reviewed.request.argumentsJson+"\n\nAgent tools may read workspace instructions or local skill resources, update private task state, create a Git worktree, or restore reviewed source files. Configured local hooks may execute. Output requires separate review.";
+              if(!await confirm("Run this reviewed agent operation?",agentDetail,"Run agent tool"))return {ok:true,job:j,state:await c.status()};
+              const result=await c.step(j.id,"run_agent",reviewed.hash);
+              return {ok:true,job:result,state:await c.status()};
+            }else if(j.kind==="external"&&input.action==="run_external"){
+              const reviewed=await c.previewExternal(j.id);
+              if(input.expectedHash!==j.externalRequestHash)throw Error("External MCP request changed; reopen review");
+              const {server,request}=reviewed;
+              const target=server.transport==="http"?server.url:server.builtin?"Bundled "+server.builtin:server.command+" "+JSON.stringify(server.args);
+              const externalDetail="Server: "+server.name+"\nTransport: "+server.transport+"\nTarget: "+target+"\nRequest: "+JSON.stringify(request,null,2)+"\n\nThis sends the reviewed arguments to an external service or runs a locally configured executable. Results require separate sharing approval. Do not send confidential data without authorization.";
+              if(!await confirm("Run this reviewed external MCP operation?",externalDetail,"Run external tool"))return {ok:true,job:j,state:await c.status()};
+              const result=await c.step(j.id,"run_external",reviewed.hash);
+              return {ok:true,job:result,state:await c.status()};
+            }else if(j.kind==="dc"&&input.action==="run_dc"){
               const reviewed=await c.previewDc(j.id);
               const dcDetail="Workspace: "+j.root+"\nDC tool: "+reviewed.effectiveTool+"\nArguments: "+JSON.stringify(reviewed.args,null,2)+"\n\nThis runs the local Desktop Commander worker with your OS permissions. Shell commands and document rendering may access files or the network. It is not an OS sandbox. Results require separate sharing approval.";
               // A native dialog can clip large arguments; the renderer below
@@ -145,11 +191,53 @@ export function createHarnessPanel(options){
         }catch{
           return {ok:false,message:"Operation refused or failed. Check the workspace, model profile, session grant and current job stage."};
         }
+
+  }
+  async function initialize(){
+    if(disposed)throw Error("Harness is closing");
+    const line=readLines("runtime\nready",{offset:1,length:1});
+    if(line.text!=="ready"||replaceExact("ready","ready","ok")!=="ok")throw Error("Commander core failed self-check");
+    // Loads the native engine and creates the private journal while the app
+    // starts, even if no Harness or Remote window is ever opened.
+    await get();
+    if(!integratedRegistered&&typeof options.isTrustedManagerRenderer==="function"){
+      ipcMain.handle(integratedChannel,async(e,request)=>{
+        const authorized=()=>!disposed&&options.isTrustedManagerRenderer(e);
+        if(!authorized())throw Error("Unauthorized Agent Manager renderer");
+        if(!request||typeof request!=="object"||typeof request.action!=="string"||
+          !["manager","status","pick","configure","sdk-status","clients","grant","grant-full-access","revoke","close-dc","create","get","cancel","share","step"].includes(request.action)||
+          Buffer.byteLength(JSON.stringify(request))>96*1024)throw Error("Invalid Agent Manager request");
+        const parent=BrowserWindow.fromWebContents(e.sender);
+        return callLocal(parent,request.action,request.input??{},authorized);
+      });
+      integratedRegistered=true;
+    }
+  }
+  const sections=new Set(["runtime","overview","skills","hooks","mcp","context","tasks","checkpoints","worktrees","audit"]);
+  async function open(section="runtime"){
+    if(!sections.has(section))section="runtime";
+    if(disposed)throw Error("Harness is closing");
+    await initialize();
+    if(window&&!window.isDestroyed()){window.show();window.focus();window.webContents.send("t3-standalone-harness:section",section);return;}
+    window=new BrowserWindow({title:"T3 Agent Hub - Agent Manager",width:1180,height:850,minWidth:820,minHeight:620,show:false,
+      webPreferences:{preload:path.join(here,"harness-preload.cjs"),sandbox:true,contextIsolation:true,nodeIntegration:false,devTools:false,partition:"t3-standalone-harness"}});
+    const w=window;
+    w.webContents.session.setPermissionRequestHandler((_wc,_p,cb)=>cb(false));
+    w.webContents.session.setPermissionCheckHandler(()=>false);
+    w.webContents.setWindowOpenHandler(()=>({action:"deny"}));
+    w.webContents.on("will-navigate",e=>e.preventDefault());w.webContents.on("will-redirect",e=>e.preventDefault());
+    if(!registered){
+      ipcMain.handle(channel,async(e,action,input)=>{
+        const parent=window;
+        const authorized=()=>!disposed&&!!parent&&!parent.isDestroyed()&&window===parent&&e.sender===parent.webContents&&e.senderFrame===parent.webContents.mainFrame&&e.senderFrame?.url===url;
+        if(!authorized())throw Error("Unauthorized harness panel");
+        return callLocal(parent,action,input,authorized);
       });registered=true;
     }
     w.on("closed",()=>{if(window===w)window=null;});
     w.once("ready-to-show",()=>{if(!w.isDestroyed())w.show();});
     await w.loadFile(path.join(here,"harness.html"));
+    if(!w.isDestroyed())w.webContents.send("t3-standalone-harness:section",section);
   }
-  return {open,initialize,close:async()=>{disposed=true;if(registered){ipcMain.removeHandler(channel);registered=false;}if(window&&!window.isDestroyed())window.destroy();if(loading)await loading.catch(()=>{});if(controller)await controller.close();}};
+  return {open,initialize,close:async()=>{disposed=true;if(integratedRegistered){ipcMain.removeHandler(integratedChannel);integratedRegistered=false;}if(registered){ipcMain.removeHandler(channel);registered=false;}if(window&&!window.isDestroyed())window.destroy();if(loading)await loading.catch(()=>{});if(controller)await controller.close();}};
 }

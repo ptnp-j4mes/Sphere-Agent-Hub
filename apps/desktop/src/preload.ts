@@ -84,6 +84,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     }
     return result as ReturnType<DesktopBridge["getAppBranding"]>;
   },
+  agentManager: (request) => ipcRenderer.invoke(IpcChannels.AGENT_MANAGER_CHANNEL, request),
   getPathForFile: (file: File) => webUtils.getPathForFile(file),
   getClientPlatform: () => clientPlatform,
   setNotificationBadge: (badge) =>

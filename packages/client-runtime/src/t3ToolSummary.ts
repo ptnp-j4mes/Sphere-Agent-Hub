@@ -437,6 +437,15 @@ export function summarizeT3ToolCalls(
     case "html-render":
       label = phrase("Rendered", "render", quantity(selected.length, "HTML page"));
       break;
+    case "desktop-file-list":
+      label = phrase("Listed", "list", quantity(selected.length, "directory"));
+      break;
+    case "desktop-file-read":
+      label = phrase("Read", "read", quantity(selected.length, "file"));
+      break;
+    case "desktop-action":
+      label = phrase("Requested", "request", quantity(selected.length, "desktop operation"));
+      break;
     case "capabilities":
       label = phrase("Checked", "check", `orchestration capabilities ${times}`);
       break;
