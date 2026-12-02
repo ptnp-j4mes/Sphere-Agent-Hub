@@ -8,6 +8,7 @@ import { createRequire } from "node:module";
 import assert from "node:assert/strict";
 import { createHarness } from "./controller.mjs";
 import { managerAction } from "./agent-manager.mjs";
+import { configure as configureBridge, status as bridgeStatus } from "../dc-bridge/state.mjs";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(path.resolve(here, "../../apps/desktop/package.json"));
 const { chromium } = require("playwright-core");
@@ -50,8 +51,25 @@ try {
   page.on("pageerror", (e) => errors.push(e.message));
   await page.exposeFunction("fixtureCall", async (action, input) => {
     try {
-      if (action === "manager")
+      if (action === "manager") {
+        const bridgeFolder = path.join(tmp, "bridge");
+        const endpoint = "http://127.0.0.1:43973/mcp";
+        if (["dc-bridge-enable", "dc-bridge-disable"].includes(input.operation))
+          await configureBridge(bridgeFolder, input.operation === "dc-bridge-enable", endpoint);
+        if (input.operation.startsWith("dc-bridge-")) {
+          const state = await bridgeStatus(bridgeFolder);
+          return {
+            ok: true,
+            data: {
+              ...state,
+              endpoint,
+              endpointMatches: state.url === endpoint,
+              command: "fixture-t3-bridge",
+            },
+          };
+        }
         return { ok: true, data: await managerAction(h, input.operation, input.params, { home }) };
+      }
       if (action === "status") return { ok: true, state: await h.status() };
       if (action === "get") return { ok: true, job: await h.store.get(input.id) };
       return { ok: false, message: "Unsupported fixture action" };
@@ -97,6 +115,13 @@ try {
   await page.locator("#manager-message").filter({ hasText: "Saved locally." }).waitFor();
   assert.equal((await managerAction(h, "hooks", {}, { home })).config.hooks[0].id, "ui-audit");
   await tab("mcp", "MCP Servers");
+  await page.getByRole("heading", { name: "Access Gateway", exact: true }).waitFor();
+  await page.getByRole("button", { name: "Enable bridge", exact: true }).click();
+  await page.getByText("fixture-t3-bridge login", { exact: true }).waitFor();
+  assert.equal((await bridgeStatus(path.join(tmp, "bridge"))).enabled, true);
+  await page.getByRole("button", { name: "Disable bridge", exact: true }).click();
+  await page.getByRole("button", { name: "Enable bridge", exact: true }).waitFor();
+  assert.equal((await bridgeStatus(path.join(tmp, "bridge"))).enabled, false);
   const fire = page
     .locator(".manager-row")
     .filter({ has: page.getByRole("heading", { name: "firecrawl", exact: true }) });

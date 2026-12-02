@@ -178,7 +178,9 @@
       } else if (current === "mcp") {
         const data = await api("mcp");
         if (g !== generation) return;
-        content = renderMcp(data);
+        const bridge = await api("dc-bridge-status");
+        if (g !== generation) return;
+        content = append(E("div"), renderBridge(bridge), renderMcp(data));
       } else if (current === "context") content = renderContext();
       else content = await renderRecords(current, g);
       if (g === generation && content) $("manager-content").replaceChildren(content);
@@ -497,6 +499,46 @@
         ),
       ),
     );
+  }
+  function renderBridge(data) {
+    const section = card(
+      "Access Gateway",
+      row("T3 Native MCP", data.endpoint ?? "Local endpoint unavailable", [tag("Native")]),
+      row(
+        "Desktop Commander Bridge",
+        "Use DC to call the existing T3 MCP server.",
+        [
+          tag(
+            !data.enabled
+              ? "Disabled"
+              : !data.endpointMatches
+                ? "Endpoint changed"
+                : data.signedIn
+                  ? "Credential saved"
+                  : "Sign-in required",
+            data.enabled && data.endpointMatches,
+          ),
+        ],
+        actions(
+          button(data.enabled ? "Reconfigure bridge" : "Enable bridge", () =>
+            mutate("dc-bridge-enable", {}),
+          ),
+          button("Disable bridge", () => mutate("dc-bridge-disable", {})),
+        ),
+      ),
+      hint(
+        "One active Harness grant per workspace. Grant the separately approved bridge client in Runtime & Access. Revoke its OAuth session in Connections when disabling.",
+      ),
+    );
+    if (data.enabled && data.endpointMatches)
+      append(
+        section,
+        hint("Run locally to sign in, then use DC to run tool calls."),
+        pre(data.command + " login"),
+        pre(data.command + " tools list"),
+        pre(data.command + " call t3_harness_list '{}'"),
+      );
+    return section;
   }
   function renderMcp(data) {
     const list = card("Native MCP servers"),

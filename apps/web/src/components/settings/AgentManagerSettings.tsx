@@ -1483,6 +1483,84 @@ function nextJobAction(j: Job): [string, string] | undefined {
   };
   return stages[j.phase];
 }
+type BridgeInfo = {
+  enabled: boolean;
+  signedIn: boolean;
+  expiresAt: number | null;
+  endpoint: string | null;
+  endpointMatches: boolean;
+  command: string;
+};
+function AccessGatewayPanel(p: ContextProps) {
+  const { data } = useData<BridgeInfo>(p, "dc-bridge-status");
+  return (
+    <SettingsSection title="Access Gateway">
+      <SettingsRow
+        title="T3 Native MCP"
+        description={
+          data?.endpoint ?? "Direct OAuth connection through the existing T3 MCP server."
+        }
+        control={<Badge variant="secondary">Native</Badge>}
+      />
+      <SettingsRow
+        title="Desktop Commander Bridge"
+        description="Use the existing DC connection to invoke the same local T3 MCP tools."
+        control={
+          <Badge variant={data?.enabled && data.endpointMatches ? "success" : "secondary"}>
+            {!data?.enabled
+              ? "Disabled"
+              : !data.endpointMatches
+                ? "Endpoint changed"
+                : data.signedIn
+                  ? "Credential saved"
+                  : "Sign-in required"}
+          </Badge>
+        }
+      />
+      <Box>
+        <Buttons>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!data || p.busy || !data.endpoint || (data.enabled && data.endpointMatches)}
+            onClick={() => void p.change("dc-bridge-enable", {})}
+          >
+            {data?.enabled ? "Reconfigure bridge" : "Enable bridge"}
+          </Button>
+          <Button
+            size="sm"
+            variant="destructive-outline"
+            disabled={!data?.enabled || p.busy}
+            onClick={() => void p.change("dc-bridge-disable", {})}
+          >
+            Disable bridge
+          </Button>
+        </Buttons>
+        {data?.enabled && data.endpointMatches && (
+          <>
+            <Text>
+              Run this command in a local terminal, then approve the separate OAuth client in your
+              browser.
+            </Text>
+            <Details value={data.command + " login"} />
+            <Text>
+              After signing in, select the T3 Desktop Commander Bridge session under Remote access
+              and grant the desired Harness access. DC can then run:
+            </Text>
+            <Details value={data.command + " tools list"} />
+            <Details value={data.command + " call t3_harness_list '{}'"} />
+          </>
+        )}
+        <Text>
+          Both routes use the same T3 runtime. The current workspace allows one active Harness grant
+          at a time. Switch the grant when changing clients. A saved credential is not proof of a
+          live OAuth session. Disabling the bridge removes its local credential; revoke its OAuth
+          session in Connections separately.
+        </Text>
+      </Box>
+    </SettingsSection>
+  );
+}
 function RuntimePanel(p: ContextProps) {
   const [state, setState] = useState<Runtime | null>(null);
   const [job, setJob] = useState<Job | null>(null);
@@ -1642,6 +1720,7 @@ function RuntimePanel(p: ContextProps) {
           </Button>
         </Box>
       </SettingsSection>
+      <AccessGatewayPanel {...p} />
       <SettingsSection title="Remote access">
         <SettingsRow
           title="Current grant"

@@ -3903,6 +3903,16 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
     ]) {
       yield* fs.copyFile(path.join(harnessRoot, name), path.join(harnessResources, name));
     }
+    // Optional local DC-to-T3 client; uses Node built-ins and the existing MCP
+    // endpoint, so it adds neither a public listener nor a bundled dependency.
+    const dcBridgeResources = path.join(sidecar, "dc-bridge");
+    yield* fs.makeDirectory(dcBridgeResources, { recursive: true });
+    for (const name of ["state.mjs", "client.mjs", "oauth.mjs", "cli.mjs"]) {
+      yield* fs.copyFile(
+        path.join(repoRoot, "integrations/dc-bridge", name),
+        path.join(dcBridgeResources, name),
+      );
+    }
     // MIT-derived local Commander engine; source provenance and licenses
     // travel with the build. No upstream cloud, telemetry or server entrypoint.
     yield* fs.copy(path.join(harnessRoot, "commander"), path.join(harnessResources, "commander"));

@@ -73,6 +73,16 @@ MCP Driven supports one approved existing text file per edit task (24 KiB) or a 
 The T3 compatibility catalog has 18 upstream operational handlers, scoped substitutes for list_processes, kill_process, get_config, get_usage_stats and get_recent_tool_calls, and two T3 result/journal helpers. Raw set_config_value and feedback/cloud/UI tools are not exposed. Direct paths must be relative, canonical and eligible; URL reads, hidden search, unrestricted document renderer options and non-text media delivery are not exposed. Native shell commands and approved document rendering have local OS privileges, so paths and command approvals are application policy, not an OS sandbox. The worker closes on local grant/profile change or app exit, with a five-minute idle and fifteen-minute total lifetime; old process/search handles expire. A multi-file filesystem transaction or dedicated deletion tool is not provided. The model-free runner is T3-owned; the optional official Claude Agent SDK is separate and requires authorized model authentication. The existing legacy export-folder tools are separate. Local permission checks are not an operating-system sandbox. No automatic remote grant, public port exposure or model API call is enabled at startup.
 
 
+## Desktop Commander bridge (optional)
+
+Keep using the existing native T3 MCP URL, or connect through an already
+authorized Desktop Commander on the same Mac. Enable and enroll the separate
+bridge client from Runtime & Access > Access Gateway; DC invokes the packaged
+bridge using its normal process tool. No external DC installation is required
+for native T3 access. See the [DC bridge guide](integrations/dc-bridge/README.md).
+The bridge never approves its own OAuth or local Harness grant, and does not
+change the existing single-active-grant rule.
+
 ## Native MCP gateway
 
 The Standalone Harness also exposes a host-owned registry of external MCP

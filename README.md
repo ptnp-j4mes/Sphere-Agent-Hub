@@ -15,6 +15,9 @@ In **MCP Driven** mode, no Claude Code CLI, Claude Agent SDK, Codex CLI, separat
 flowchart TD
     M["ChatGPT / external MCP client"] -->|"MCP + OAuth"| R["Dev Relay (optional remote transport)"]
     M -->|"Local MCP access"| G["T3 MCP Gateway"]
+    M -->|"Existing DC connection"| D["Desktop Commander"]
+    D -->|"DC start_process"| B["Local DC Bridge OAuth client"]
+    B -->|"Loopback MCP + OAuth"| G
     R -->|"Authenticated reverse connection"| G
     G --> H["T3 Native Agent Harness"]
     H --> P["Access policy, approvals & audit"]
@@ -62,7 +65,22 @@ Use a packaged **T3 Agent Hub** macOS build from this repository, or build one f
 
 Manage skills, hooks, external servers and other local configuration in **Settings > Agent Manager**. Revoke active remote access before changing local execution policy.
 
-### 3. Connect remotely (optional)
+### 3. Choose a connection route
+
+Use either the native T3 MCP connection or your existing Desktop Commander
+(DC) connection. Both reach the same Harness; neither requires a model API key
+in T3. For DC, open **Settings > Agent Manager > Runtime & Access > Access
+Gateway**, enable the bridge and run the displayed sign-in command on the Mac.
+Approve the new OAuth client and grant its session in Runtime & Access. DC can
+then run the displayed tools/list or call command using its existing
+`start_process` tool. The bridge is local-only and does not require a new relay
+or a second ChatGPT plugin. See the [DC bridge guide](integrations/dc-bridge/README.md).
+
+Only one Harness client grant is active per workspace. Both OAuth clients may
+be connected, but switch the local grant to change which client can operate the
+Harness. The native MCP route and its authorization behavior are unchanged.
+
+### 4. Connect remotely (optional)
 
 Deploy the [self-hosted Dev Relay](integrations/relay/README.md) on an authorized HTTPS host, enroll the Mac and connect it through **Remote > Dev Relay**. Configure the external MCP client using the relay endpoint for that enrollment and complete OAuth consent.
 
@@ -117,6 +135,7 @@ Run the focused local regression suites:
 node scripts/verify-commander-core.mjs
 npm --prefix integrations/harness test
 npm --prefix integrations/relay test
+node --test integrations/dc-bridge/bridge.test.mjs
 ```
 
 The [harness guide](integrations/harness/README.md) also describes isolated UI smoke tests, optional live MCP checks and configuration requirements. Live provider tests are opt-in and may need provider credentials.

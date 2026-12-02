@@ -6,6 +6,7 @@ import {managerAction,isManagerWrite} from "./agent-manager.mjs";
 import { claudeRuntime } from "./models.mjs";
 import {readLines,replaceExact} from "./commander/engine.mjs";
 import { loopbackPort } from "../remote/native-gateway.mjs";
+import { configure as configureBridge, status as bridgeStatus } from "../dc-bridge/state.mjs";
 const here=path.dirname(fileURLToPath(import.meta.url));
 const url=pathToFileURL(path.join(here,"harness.html")).href;
 const channel="t3-standalone-harness:action";
@@ -21,6 +22,18 @@ export function createHarnessPanel(options){
     seal:key=>{if(typeof key!=="string"||key.length>4096||!safeStorage.isEncryptionAvailable())throw Error("Secure storage unavailable");return safeStorage.encryptString(key).toString("base64");},
     unseal:value=>safeStorage.decryptString(Buffer.from(value,"base64"))
   }).then(c=>(controller=c)).finally(()=>{loading=null;}));
+  const bridgeFolder=path.join(options.baseDir,"agent-hub","dc-bridge");
+  const bridgeCli=path.join(here,"..","dc-bridge","cli.mjs");
+  const shellQuote=value=>"'"+String(value).replaceAll("'","'\\''")+"'";
+  const bridgeCommand=()=>"ELECTRON_RUN_AS_NODE=1 "+shellQuote(process.execPath)+" "+shellQuote(bridgeCli)+" --state-dir "+shellQuote(bridgeFolder);
+  const bridgeEndpoint=async()=>"http://127.0.0.1:"+loopbackPort(await options.backend())+"/mcp";
+  async function bridgeInfo(){
+    const state=await bridgeStatus(bridgeFolder);
+    let endpoint=null;
+    try{endpoint=await bridgeEndpoint();}catch{}
+    return {...state,endpoint,endpointMatches:state.url===endpoint&&!!endpoint,command:bridgeCommand()};
+  }
+  let bridgeChanging=false;
   let cachedClients=null,clientCheck=null;
   async function clients(){
     const port=loopbackPort(await options.backend());
@@ -72,6 +85,25 @@ export function createHarnessPanel(options){
           if(action==="manager"){
             const {operation,params={}}=input??{};
             if(typeof operation!=="string")throw Error("Invalid management operation");
+            // Bridge enrollment is local IPC only. It issues no credential and
+            // does not change the existing Native MCP or Harness grant.
+            if(operation==="dc-bridge-status")return {ok:true,data:await bridgeInfo()};
+            if(operation==="dc-bridge-enable"||operation==="dc-bridge-disable"){
+              if(bridgeChanging)throw Error("Bridge access change in progress");
+              bridgeChanging=true;
+              try{
+                const enable=operation==="dc-bridge-enable";
+                const current=await bridgeInfo();
+                if(enable&&!current.endpoint)throw Error("Local T3 endpoint unavailable");
+                if(!await confirm(enable?"Enable Desktop Commander Bridge?":"Disable Desktop Commander Bridge?",
+                  enable?"Allow this OS user to enroll a separate T3 OAuth client through the packaged local bridge. Login and Harness grant still require approval. The existing Native MCP stays enabled.":"Remove the local bridge credential and block new bridge requests. Revoke the OAuth client in Connections and its Harness grant in Runtime & Access to stop other copies or previously admitted work.",
+                  enable?"Enable bridge":"Disable bridge"))return {ok:true,cancelled:true};
+                const target=enable?await bridgeEndpoint():null;
+                if(enable&&current.endpoint!==target)throw Error("Local MCP endpoint changed; retry");
+                await configureBridge(bridgeFolder,enable,target);
+                return {ok:true,data:await bridgeInfo()};
+              }finally{bridgeChanging=false;}
+            }
             let pickedRoot;
             if(isManagerWrite(operation)){
               const state=await c.status();
