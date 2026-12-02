@@ -102,7 +102,7 @@ with tempfile.TemporaryDirectory(prefix="t3-dc-bridge-live-", dir="/private/tmp"
         catalog = cli(bridge, "tools", "list")
         names = {t["name"] for t in catalog["tools"]}
         assert {"t3_harness_list", "t3_dc_read_file", "t3_skills_list", "t3_hooks_status",
-                "t3_task_create", "t3_agent_worktree_create", "t3_mcp_list_servers"} <= names
+                "t3_task_create", "t3_agent_worktree_create", "t3_mcp_list_servers", "t3_commander_edit_files"} <= names
         assert cli(native, "tools", "list")["tools"]
         assert cli(bridge, "call", "t3_harness_list", "{}", success=False)["isError"]
         # Synthetic host-local grant: same journal boundary used by the real app.
@@ -132,6 +132,44 @@ with tempfile.TemporaryDirectory(prefix="t3-dc-bridge-live-", dir="/private/tmp"
         assert cli(bridge, "call", "t3_harness_list", "{}", success=False)["isError"]
         assert (workspace / "sample.txt").read_text() == "fixture"
         print("PASS: real T3 OAuth PKCE, tool discovery, independent sessions, single grant isolation")
+        files = [f"batch-{i}.json" for i in range(16)]
+        for file in files:
+            (workspace / file).write_text('{"value":1}')
+        changes = json.dumps({"goal": "Edit 16 disposable fixture files", "changes": [
+            {"file": file, "edits": [{"oldText": "1", "newText": "2"}]} for file in files
+        ]})
+        assert cli(bridge, "call", "t3_commander_edit_files", changes, success=False)["isError"]
+        batch = cli(native, "call", "t3_commander_edit_files", changes)
+        job = batch.get("structuredContent") or json.loads(batch["content"][0]["text"])
+        assert job["phase"] == "queued" and job["files"] == files
+        assert all((workspace / f).read_text() == '{"value":1}' for f in files)
+        # Exercise the packaged controller locally in the disposable journal only.
+        program = """
+import assert from "node:assert/strict";
+const {createHarness}=await import(process.argv[1]);
+const h=await createHarness({folder:process.argv[2],runtimeDir:process.argv[3]});
+try{
+ const id=process.argv[4];
+ assert.equal((await h.step(id,"plan")).phase,"awaiting_review");
+ assert.equal((await h.step(id,"validate")).phase,"awaiting_apply");
+ const result=await h.step(id,"apply");
+ assert.equal(result.phase,"completed",result.error);
+ assert.equal(result.batchOutcome.applied.length,16);
+ assert.ok(result.checkpointId);
+}finally{await h.close();}
+"""
+        run = subprocess.run([node, "--input-type=module", "-e", program,
+            (launcher.RESOURCES / "harness/controller.mjs").as_uri(), str(journal),
+            str(home / "sdk"), job["id"]], capture_output=True, text=True, timeout=30)
+        assert run.returncode == 0, run.stderr
+        grant(native_id)
+        status = cli(native, "call", "t3_harness_get", json.dumps({"id": job["id"]}))
+        result = status.get("structuredContent") or json.loads(status["content"][0]["text"])
+        assert result["phase"] == "completed" and result["batchOutcome"]["applied"] == files
+        assert result["checkpointId"]
+        assert all((workspace / f).read_text() == '{"value":2}' for f in files)
+        print("PASS: packaged MCP + DC CLI + controller edit 16 files with local review and checkpoint")
+
         subprocess.run([str(launcher.EXE), str(launcher.ENTRY), "auth", "session", "revoke",
             "--base-dir", str(home), bridge_id], env=launcher.cli_env(home), capture_output=True, text=True, check=True)
         cli(bridge, "tools", "list", success=False)

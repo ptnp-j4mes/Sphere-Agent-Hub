@@ -6,7 +6,7 @@ import { randomUUID, createHash } from "node:crypto";
 import { MCP_MODE, normalizePlan, planHash, artifactFor, browse } from "./mcp-driven.mjs";
 import {readLines,searchSnapshots,suggestMatch} from "./commander/engine.mjs";
 import {normalizeCommand} from "./process-runner.mjs";
-import {normalizeFiles,assertFreshBatch,batchArtifact} from "./batch.mjs";
+import {normalizeFiles,normalizeDirectChanges,assertFreshBatch,batchArtifact} from "./batch.mjs";
 import {normalizeDcRequest} from "./dc-policy.mjs";
 import {normalizeExternalRequest,externalServers} from "./external-mcp.mjs";
 import {normalizeAgentRequest} from "./agent-runtime.mjs";
@@ -163,7 +163,8 @@ export async function createStore(folder){
       if(!["analyze","edit","command","batch","dc","external","agent"].includes(input.kind)||typeof input.goal!=="string"||!input.goal.trim()||input.goal.length>4000)throw Error("Invalid task");
       if(["command","batch","dc","external","agent"].includes(input.kind)&&c.provider!==MCP_MODE)throw Error("Project tasks require MCP Driven mode");
       const command=input.kind==="command"?normalizeCommand(input.command,commandDirectory):null;
-      const files=input.kind==="batch"?normalizeFiles(input.files,relativeFile):null;
+      const directChanges=input.kind==="batch"&&input.directChanges!==undefined?normalizeDirectChanges(input.directChanges,relativeFile):null;
+      const files=input.kind==="batch"?(directChanges?directChanges.map(c=>c.file):normalizeFiles(input.files,relativeFile)):null;
       const dcRequest=input.kind==="dc"?normalizeDcRequest(input.tool,input.args):null;
       const externalRequest=input.kind==="external"?await normalizeExternalRequest(folder,input):null;
       const agentRequest=input.kind==="agent"?normalizeAgentRequest(input):null;
@@ -180,7 +181,7 @@ export async function createStore(folder){
       }
       const time=new Date().toISOString(),id=randomUUID();
       const job={id,owner,root:c.root,profile:c.profile,mode:c.provider===MCP_MODE?MCP_MODE:"model",kind:input.kind,file,goal:input.goal.trim(),
-        phase:"queued",createdAt:time,updatedAt:time,events:[{phase:"queued",at:time}],...(automatic?{automationId:c.fullAccessGrant}:{}),...(command?{command}:{}),...(files?{files}:{}),...(dcRequest?{dcRequest,dcRequestHash:sha(JSON.stringify(dcRequest))}:{}),...(externalRequest?{externalRequest,externalRequestHash:sha(JSON.stringify(externalRequest))}:{}),...(agentRequest?{agentRequest,agentRequestHash:sha(JSON.stringify(agentRequest))}:{})};
+        phase:"queued",createdAt:time,updatedAt:time,events:[{phase:"queued",at:time}],...(automatic?{automationId:c.fullAccessGrant}:{}),...(command?{command}:{}),...(files?{files}:{}),...(directChanges?{directChanges}:{}),...(dcRequest?{dcRequest,dcRequestHash:sha(JSON.stringify(dcRequest))}:{}),...(externalRequest?{externalRequest,externalRequestHash:sha(JSON.stringify(externalRequest))}:{}),...(agentRequest?{agentRequest,agentRequestHash:sha(JSON.stringify(agentRequest))}:{})};
       await atomicJSON(jobFile(id),job);
       return job;
     });
@@ -222,10 +223,10 @@ export async function createStore(folder){
     return next(0);
   }
   async function remote(owner,action,input,access="approval-required"){
-    if(action==="request"||action==="request-command"||action==="request-batch"||action==="request-dc"||action==="request-external"||action==="request-agent"){
+    if(action==="request"||action==="request-command"||action==="request-batch"||action==="request-direct-batch"||action==="request-dc"||action==="request-external"||action==="request-agent"){
       const c=await grant(owner);requireAccess(c,access);
       if(action==="request"&&!["analyze","edit"].includes(input.kind))throw Error("Use the dedicated command request");
-      return publicJob(await create(action==="request-command"?{kind:"command",goal:input.goal,command:input}:action==="request-batch"?{kind:"batch",goal:input.goal,files:input.files}:action==="request-dc"?{kind:"dc",goal:input.goal,tool:input.tool,args:input.args}:action==="request-external"?{kind:"external",goal:input.goal,server:input.server,operation:input.operation,tool:input.tool,argumentsJson:input.argumentsJson}:action==="request-agent"?{kind:"agent",goal:input.goal,operation:input.operation,argumentsJson:input.argumentsJson}:input,owner,access));
+      return publicJob(await create(action==="request-command"?{kind:"command",goal:input.goal,command:input}:action==="request-batch"?{kind:"batch",goal:input.goal,files:input.files}:action==="request-direct-batch"?{kind:"batch",goal:input.goal,directChanges:input.changes}:action==="request-dc"?{kind:"dc",goal:input.goal,tool:input.tool,args:input.args}:action==="request-external"?{kind:"external",goal:input.goal,server:input.server,operation:input.operation,tool:input.tool,argumentsJson:input.argumentsJson}:action==="request-agent"?{kind:"agent",goal:input.goal,operation:input.operation,argumentsJson:input.argumentsJson}:input,owner,access));
     }
     // Serialize access against profile and grant changes. Revocation affects
     // subsequent calls, but cannot retract a snapshot already delivered.

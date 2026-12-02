@@ -263,7 +263,30 @@ it.effect("native DC MCP aliases queue owned requests without remote execution o
       phase: "completed",
       dcResult: { text: expect.stringContaining("no approval clicks") },
     });
-    const context = yield* call("t3_context_search", { query: "no approval clicks" }, fullScope);
+    const changes = {
+      goal: "Edit two related files",
+      changes: [
+        { file: "note.txt", edits: [{ oldText: "original", newText: "updated" }] },
+        { file: "automatic.txt", edits: [{ oldText: "no approval clicks", newText: "batch edit" }] },
+      ],
+    };
+    expect((yield* call("t3_commander_edit_files", changes, readOnly)).isError).toBe(true);
+    expect((yield* call("t3_commander_edit_files", changes, other)).isError).toBe(true);
+    const batch = yield* call("t3_commander_edit_files", changes, fullScope);
+    expect(batch.isError, JSON.stringify(batch.content)).not.toBe(true);
+    expect(batch.structuredContent).toMatchObject({
+      kind: "batch",
+      phase: "completed",
+      accessMode: "full-access",
+      gate: { passed: true },
+      batchOutcome: { ok: true, applied: ["note.txt", "automatic.txt"] },
+      checkpointId: expect.any(String),
+    });
+    expect(batch.structuredContent).not.toHaveProperty("originals");
+    expect(batch.structuredContent).not.toHaveProperty("proposals");
+    expect(yield* fs.readFileString(path.join(root, "note.txt"))).toBe("updated");
+    expect(yield* fs.readFileString(path.join(root, "automatic.txt"))).toBe("batch edit");
+    const context = yield* call("t3_context_search", { query: "batch edit" }, fullScope);
     expect(context.isError, JSON.stringify(context.content)).not.toBe(true);
     expect(context.structuredContent).toMatchObject({
       kind: "agent",
@@ -274,7 +297,7 @@ it.effect("native DC MCP aliases queue owned requests without remote execution o
       "t3_context_parallel",
       {
         requestsJson: JSON.stringify([
-          { operation: "context_search", arguments: { query: "no approval clicks" } },
+          { operation: "context_search", arguments: { query: "batch edit" } },
           { operation: "context_collect", arguments: {} },
         ]),
       },

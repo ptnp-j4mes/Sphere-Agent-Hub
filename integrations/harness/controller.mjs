@@ -10,7 +10,7 @@ import { PROVIDERS,generate } from "./models.mjs";
 import { MCP_MODE,MCP_MODEL,planHash } from "./mcp-driven.mjs";
 import {commitReviewedText} from "./commander/engine.mjs";
 import {prepareCommand,runPreparedCommand} from "./process-runner.mjs";
-import {captureBatch,assertFreshBatch,verifyProposals,applyReviewedBatch} from "./batch.mjs";
+import {captureBatch,assertFreshBatch,verifyProposals,applyReviewedBatch,directBatchArtifact} from "./batch.mjs";
 import {prepareDcRequest} from "./dc-policy.mjs";
 import {createDcGateway,DcSessionError} from "./dc-worker.mjs";
 import {createExternalGateway,prepareExternalRequest,normalizeExternalRequest} from "./external-mcp.mjs";
@@ -252,6 +252,17 @@ export async function createHarness({folder,runtimeDir,model=generate,unseal=()=
       if(job.kind==="batch"){
         if(c.provider!==MCP_MODE||job.mode!==MCP_MODE)throw Error("MCP Driven batch required");
         if(action==="plan"){
+          if(job.directChanges){
+            try{
+              const snapshot=await captureBatch(job.root,job.files,existingFile);
+              const proposal=directBatchArtifact(job,snapshot);
+              await guard(job);
+              if(abort.signal.aborted)throw Error("Cancelled");
+              // The local owner reviews the complete original/proposed files
+              // in supervised mode; Full Access advances the same stages.
+              return store.update(job,"awaiting_review",proposal);
+            }catch{return store.update(job,"blocked",{error:"Direct batch preparation refused: check file scope, size, source hashes and unique exact edit context."});}
+          }
           const snapshot=await captureBatch(job.root,job.files,existingFile);
           return store.update(job,"awaiting_snapshot_approval",snapshot);
         }

@@ -64,6 +64,7 @@ type HarnessAction =
   | "command-get"
   | "cancel-command"
   | "request-batch"
+  | "request-direct-batch"
   | "batch-snapshot"
   | "batch-submit-plan"
   | "batch-submit-result"
@@ -103,6 +104,7 @@ function invoke(action: HarnessAction, input: unknown) {
         "request-command",
         "cancel-command",
         "request-batch",
+        "request-direct-batch",
         "batch-submit-plan",
         "batch-submit-result",
         "request-dc",
@@ -127,6 +129,7 @@ function invoke(action: HarnessAction, input: unknown) {
             "request",
             "request-command",
             "request-batch",
+            "request-direct-batch",
             "request-dc",
             "request-external",
             "request-agent",
@@ -363,6 +366,9 @@ export const layer = McpToolAccess.toLayer(HarnessToolkit, {
   ),
   t3_commander_terminate_process: McpToolAccess.writes((input) =>
     invoke("cancel-command", input).pipe(Effect.flatMap(decodeJob), Effect.mapError(mapFailure)),
+  ),
+  t3_commander_edit_files: McpToolAccess.writes((input) =>
+    invoke("request-direct-batch", input).pipe(Effect.flatMap(decodeJob), Effect.mapError(mapFailure)),
   ),
   t3_harness_request_batch: McpToolAccess.writes((input) =>
     invoke("request-batch", input).pipe(Effect.flatMap(decodeJob), Effect.mapError(mapFailure)),
