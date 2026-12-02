@@ -29,6 +29,15 @@ export function relativeDirectory(value){
   if(value.split("/").some(p=>!p||p.startsWith(".")||SENSITIVE.test(p)||["node_modules","vendor","dist","build"].includes(p)))throw Error("Path is outside the allowed source scope");
   return value;
 }
+// Git worktrees are a dedicated source subtree; keep other hidden paths denied.
+export function commandDirectory(value){
+  if(typeof value==="string"&&value.startsWith(".worktrees/")){
+    const rest=value.slice(".worktrees/".length);
+    if(rest===".")throw Error("Choose a worktree directory");
+    relativeDirectory(rest);return value;
+  }
+  return relativeDirectory(value);
+}
 export function relativeFile(value){
   relativeDirectory(value);
   if(!/\.(ts|tsx|mts|cts|js|jsx|mjs|cjs|json|md|txt|css|html|sql|yaml|yml)$/i.test(value))throw Error("Unsupported source file type");
@@ -153,7 +162,7 @@ export async function createStore(folder){
       if(c.provider===MCP_MODE&&!owner)throw Error("MCP-driven jobs require an explicitly granted remote owner");
       if(!["analyze","edit","command","batch","dc","external","agent"].includes(input.kind)||typeof input.goal!=="string"||!input.goal.trim()||input.goal.length>4000)throw Error("Invalid task");
       if(["command","batch","dc","external","agent"].includes(input.kind)&&c.provider!==MCP_MODE)throw Error("Project tasks require MCP Driven mode");
-      const command=input.kind==="command"?normalizeCommand(input.command,relativeDirectory):null;
+      const command=input.kind==="command"?normalizeCommand(input.command,commandDirectory):null;
       const files=input.kind==="batch"?normalizeFiles(input.files,relativeFile):null;
       const dcRequest=input.kind==="dc"?normalizeDcRequest(input.tool,input.args):null;
       const externalRequest=input.kind==="external"?await normalizeExternalRequest(folder,input):null;

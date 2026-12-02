@@ -5,14 +5,14 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
-import { createStore,existingFile,sha,MAX_FILE,relativeDirectory,accessMode,autoJob } from "./store.mjs";
+import { createStore,existingFile,sha,MAX_FILE,relativeDirectory,commandDirectory,accessMode,autoJob } from "./store.mjs";
 import { PROVIDERS,generate } from "./models.mjs";
 import { MCP_MODE,MCP_MODEL,planHash } from "./mcp-driven.mjs";
 import {commitReviewedText} from "./commander/engine.mjs";
 import {prepareCommand,runPreparedCommand} from "./process-runner.mjs";
 import {captureBatch,assertFreshBatch,verifyProposals,applyReviewedBatch} from "./batch.mjs";
 import {prepareDcRequest} from "./dc-policy.mjs";
-import {createDcGateway} from "./dc-worker.mjs";
+import {createDcGateway,DcSessionError} from "./dc-worker.mjs";
 import {createExternalGateway,prepareExternalRequest,normalizeExternalRequest} from "./external-mcp.mjs";
 import {prepareAgentRequest,runAgentOperation} from "./agent-runtime.mjs";
 import {loadHooks,hookContext,runHooks,recordSessionEvent} from "./agent-hooks.mjs";
@@ -148,7 +148,7 @@ export async function createHarness({folder,runtimeDir,model=generate,unseal=()=
     const job=await store.get(id);
     await guard(job);
     if(job.kind!=="command"||job.phase!=="queued"||job.mode!==MCP_MODE)throw Error("No queued command");
-    const {paths,identity,...preview}=await prepareCommand(job.root,job.command,relativeDirectory);
+    const {paths,identity,...preview}=await prepareCommand(job.root,job.command,commandDirectory);
     return preview;
   }
   async function step(id,action,expectedHash){
@@ -224,14 +224,14 @@ export async function createHarness({folder,runtimeDir,model=generate,unseal=()=
           const dcResult=await dc.call(job,prepared,abort.signal);
           await guard(job);
           return store.update(job,dcResult.isError?"failed":"completed",{dcResult,gate:{name:"Desktop Commander tool result",passed:!dcResult.isError}});
-        }catch{
-          return store.update(job,abort.signal.aborted?"cancelled":"failed",{error:"DC call refused or interrupted. Inspect the workspace and worker session before retrying."});
+        }catch(e){
+          return store.update(job,abort.signal.aborted?"cancelled":"failed",{error:e instanceof DcSessionError?e.message:"DC call refused or interrupted. Inspect the workspace and worker session before retrying."});
         }
       }
       if(action==="run_dc")throw Error("Only a DC job can run");
       if(job.kind==="command"){
         if(action!=="run"||c.provider!==MCP_MODE||job.mode!==MCP_MODE)throw Error("Command requires explicit local execution approval");
-        const prepared=await prepareCommand(job.root,job.command,relativeDirectory);
+        const prepared=await prepareCommand(job.root,job.command,commandDirectory);
         if(prepared.hash!==expectedHash)throw Error("Reviewed command changed; reopen approval");
         job=await store.update(job,"running_command",{approvedCommandHash:prepared.hash,approvedExecutable:prepared.executable});
         let checking=false;

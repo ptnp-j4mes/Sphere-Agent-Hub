@@ -146,3 +146,44 @@ test("revoking the session shuts down the owned worker and clears process handle
   assert.fail("Owned fixture process survived revocation");
 });
 
+
+test("completed process handles do not exhaust the active quota",async t=>{
+  const {h}=await fixture(t);
+  for(let i=0;i<20;i++){
+    const result=await call(h,"start_process",{command:"pwd",timeout_ms:1000});
+    assert.equal(JSON.parse(result.structuredJson).status,"finished");
+  }
+});
+
+test("unpolled processes release capacity when they exit, without consuming output",async t=>{
+  const {h,root}=await fixture(t);
+  const pids=[];
+  for(let i=0;i<16;i++){
+    const r=await call(h,"start_process",{command:"while [ ! -f release ]; do sleep 0.1; done; printf 'finished-marker\\n'",timeout_ms:100});
+    const state=JSON.parse(r.structuredJson);assert.notEqual(state.status,"finished");pids.push(state.pid);
+  }
+  const blocked=await call(h,"start_process",{command:"pwd"},"failed");
+  assert.match(blocked.error,/16 active handles/);
+  await fs.writeFile(path.join(root,"release"),"go");
+  // Wait for the worker's exit events, but do not poll/read any process output.
+  for(let i=0;i<30;i++){
+    const status=await call(h,"list_sessions");
+    if(!pids.some(pid=>status.text.includes(`PID: ${pid},`)))break;
+    await new Promise(r=>setTimeout(r,100));
+  }
+  assert.match((await call(h,"start_process",{command:"pwd"})).text,/workspace/);
+  const output=await call(h,"read_process_output",{pid:pids[0],timeout_ms:100});
+  assert.match(output.text,/finished-marker/);
+  await assert.rejects(request(h,"t3_owned_handle_status",{}));
+});
+test("completed searches release capacity even without result polling",async t=>{
+  const {h,root}=await fixture(t);
+  await fs.writeFile(path.join(root,"sample.txt"),"fixture-needle\n");
+  let last;
+  for(let i=0;i<20;i++){
+    const r=await call(h,"start_search",{path:".",pattern:"fixture-needle",searchType:"content",literalSearch:true,timeout_ms:100});
+    last=JSON.parse(r.structuredJson).sessionId;
+  }
+  const result=await call(h,"get_more_search_results",{sessionId:last});
+  assert.match(result.text,/sample\.txt/);
+});
