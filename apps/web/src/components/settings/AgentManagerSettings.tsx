@@ -15,6 +15,7 @@ import {
   PlusIcon,
   SearchIcon,
   ActivityIcon,
+  MessageSquareIcon,
 } from "lucide-react";
 import type { DesktopAgentManagerResponse } from "@t3tools/contracts";
 import { Badge } from "../ui/badge";
@@ -39,6 +40,7 @@ const TABS = [
   { id: "skills", label: "Skills", icon: BookOpenIcon },
   { id: "hooks", label: "Hooks", icon: WorkflowIcon },
   { id: "mcp", label: "MCP Servers", icon: BlocksIcon },
+  { id: "conversations", label: "MCP History", icon: MessageSquareIcon },
   { id: "context", label: "Context", icon: CodeXmlIcon },
   { id: "tasks", label: "Tasks", icon: ListTodoIcon },
   { id: "checkpoints", label: "Checkpoints", icon: HistoryIcon },
@@ -211,7 +213,7 @@ function Choice({
       value={value}
       onChange={(e) => onChange(e.target.value)}
       disabled={disabled}
-      className="min-h-8 w-full min-w-0 rounded-lg border border-input bg-background px-2 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 dark:bg-input/32"
+      className="min-h-8 w-full min-w-0 rounded-lg border border-input bg-background px-2 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-50 dark:bg-input/32"
     >
       {options.map((o) => {
         const [key, name] = typeof o === "string" ? [o, o] : o;
@@ -1102,6 +1104,367 @@ function McpPanel(p: ContextProps) {
     </>
   );
 }
+type HistoryRow = {
+  id: string;
+  source: "chatgpt" | "dc-bridge" | "mcp";
+  created: number;
+  updated: number;
+  archived: number;
+  title: string | null;
+  eventCount: number;
+};
+type HistoryEvent = {
+  seq: number;
+  kind: "tool" | "note" | "user" | "assistant";
+  tool: string | null;
+  status: "running" | "completed" | "failed" | "interrupted";
+  text: string | null;
+  created: number;
+  finished: number | null;
+};
+type HistoryPage = {
+  conversation: Omit<HistoryRow, "eventCount">;
+  events: HistoryEvent[];
+  nextBefore: number | null;
+};
+function useHistoryData<T>(
+  p: ContextProps,
+  operation: string,
+  params: Record<string, unknown>,
+  enabled: boolean,
+  liveRefresh: boolean,
+) {
+  const [result, setResult] = useState<{ key: string; data?: T; failed: boolean }>();
+  const key = JSON.stringify(params);
+  const { read, report } = p;
+  useEffect(() => {
+    if (!enabled) return;
+    let active = true;
+    let pending = false;
+    const load = async () => {
+      if (pending) return;
+      pending = true;
+      try {
+        const value = await read<T>(operation, JSON.parse(key));
+        if (active) {
+          setResult({ key, data: value, failed: false });
+        }
+      } catch (error) {
+        if (active) {
+          setResult({ key, failed: true });
+          report(error);
+        }
+      } finally {
+        pending = false;
+      }
+    };
+    void load();
+    const timer = liveRefresh ? window.setInterval(() => void load(), 5000) : undefined;
+    return () => {
+      active = false;
+      if (timer !== undefined) window.clearInterval(timer);
+    };
+  }, [read, report, operation, key, enabled, liveRefresh]);
+  return enabled && result?.key === key ? result : { data: undefined, failed: false };
+}
+const historySourceLabel = (source: HistoryRow["source"]) =>
+  source === "chatgpt" ? "ChatGPT" : source === "dc-bridge" ? "DC Bridge" : "MCP client";
+function ConversationPanel(p: ContextProps) {
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState("");
+  const [includeArchived, setIncludeArchived] = useState(false);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [before, setBefore] = useState<number | undefined>();
+  const [autoRefresh, setAutoRefresh] = useState(true);
+  const [destination, setDestination] = useState("");
+  const [noteSeq, setNoteSeq] = useState("");
+  const [mutating, setMutating] = useState(false);
+  const list = useHistoryData<HistoryRow[]>(
+    p,
+    "conversation-list",
+    { query: filter, includeArchived },
+    true,
+    autoRefresh,
+  );
+  const page = useHistoryData<HistoryPage | null>(
+    p,
+    "conversation-get",
+    { id: selected, before },
+    selected !== null,
+    autoRefresh && before === undefined,
+  );
+  const destinations = useHistoryData<HistoryRow[]>(
+    p,
+    "conversation-list",
+    { includeArchived: true },
+    selected !== null,
+    false,
+  );
+  const selectedPage = page.data?.conversation.id === selected ? page.data : undefined;
+  const localAction = async (operation: string, params: Record<string, unknown>, clear = false) => {
+    if (mutating) return;
+    setMutating(true);
+    try {
+      const response = await p.run("manager", { operation, params });
+      if (!response.cancelled) {
+        if (clear) {
+          setSelected(null);
+          setBefore(undefined);
+        }
+        setNoteSeq("");
+        setDestination("");
+        p.refresh();
+      }
+    } catch (error) {
+      p.report(error);
+    } finally {
+      setMutating(false);
+    }
+  };
+  const copy = async (value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+    } catch (error) {
+      p.report(error);
+    }
+  };
+  return (
+    <SettingsSection title="MCP conversations">
+      <Text>
+        Local activity from external MCP clients. Tool names, outcomes and explicitly saved notes
+        are recorded. Raw tool arguments and results are not saved. OAuth histories stay isolated
+        unless a local note handoff is approved.
+      </Text>
+      <div className="flex flex-wrap items-center gap-2 py-2">
+        <Input
+          aria-label="Search conversations"
+          placeholder="Search notes or tool names"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") setFilter(query.trim());
+          }}
+        />
+        <Button size="sm" variant="outline" onClick={() => setFilter(query.trim())}>
+          Search
+        </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => {
+            setFilter("");
+            setQuery("");
+          }}
+        >
+          Clear
+        </Button>
+        <label className="flex items-center gap-2 text-xs">
+          <Switch checked={includeArchived} onCheckedChange={setIncludeArchived} />
+          Archived
+        </label>
+        <label className="flex items-center gap-2 text-xs">
+          <Switch checked={autoRefresh} onCheckedChange={setAutoRefresh} />
+          Live refresh (5s)
+        </label>
+      </div>
+      {list.data === undefined ? (
+        <Empty>{list.failed ? "History unavailable. Refresh to retry." : "Loading history…"}</Empty>
+      ) : (
+        <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+          <div className="flex max-h-[32rem] flex-col gap-1 overflow-auto">
+            {list.data.length === 0 && <Empty>No conversations yet.</Empty>}
+            {list.data.map((row) => (
+              <button
+                type="button"
+                key={row.id}
+                aria-pressed={selected === row.id}
+                className="rounded-lg border border-border/60 p-3 text-left text-xs hover:bg-muted aria-pressed:bg-muted"
+                onClick={() => {
+                  setSelected(row.id);
+                  setBefore(undefined);
+                  setDestination("");
+                  setNoteSeq("");
+                }}
+              >
+                <div className="truncate font-medium">{row.title ?? "MCP conversation"}</div>
+                <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
+                  <span>{historySourceLabel(row.source)}</span>
+                  <Badge variant="secondary">{row.eventCount} events</Badge>
+                </div>
+                <div className="mt-1 font-mono text-muted-foreground">
+                  {row.id.slice(0, 12)}
+                  {row.archived ? " · Archived" : ""}
+                </div>
+                <div className="text-muted-foreground">
+                  {new Date(row.updated).toLocaleString()}
+                </div>
+              </button>
+            ))}
+          </div>
+          <div className="min-w-0 space-y-3 rounded-lg border border-border/60 p-3">
+            {!selected ? (
+              <Empty>Select a conversation to view its timeline.</Empty>
+            ) : !selectedPage ? (
+              <Empty>
+                {page.failed
+                  ? "Unable to read conversation."
+                  : page.data === null
+                    ? "Conversation not found."
+                    : "Loading conversation…"}
+              </Empty>
+            ) : (
+              <>
+                <div className="flex flex-col gap-1">
+                  <span className="break-words font-medium">
+                    {selectedPage.conversation.title ?? "MCP conversation"}
+                  </span>
+                  <span className="break-all font-mono text-xs text-muted-foreground">
+                    {selectedPage.conversation.id}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => void copy(selectedPage.conversation.id)}
+                  >
+                    Copy ID
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={mutating}
+                    onClick={() =>
+                      void localAction(
+                        "conversation-archive",
+                        { id: selected, archived: !selectedPage.conversation.archived },
+                        true,
+                      )
+                    }
+                  >
+                    {selectedPage.conversation.archived ? "Unarchive" : "Archive"}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => void copy(JSON.stringify(selectedPage, null, 2))}
+                  >
+                    Copy page JSON
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={mutating}
+                    onClick={() => void localAction("conversation-delete", { id: selected }, true)}
+                  >
+                    Delete history
+                  </Button>
+                </div>
+                <div className="max-h-[28rem] space-y-2 overflow-auto">
+                  {selectedPage.events.map((event) => (
+                    <div key={event.seq} className="rounded-md bg-muted/40 p-3 text-xs">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-medium">
+                          {event.tool ??
+                            (event.kind === "note" ? "Note" : event.kind + " (supplied)")}
+                        </span>
+                        <Badge variant="secondary">{event.status}</Badge>
+                        <span className="text-muted-foreground">
+                          {new Date(event.created).toLocaleString()}
+                        </span>
+                      </div>
+                      {event.text !== null && (
+                        <p className="mt-2 whitespace-pre-wrap break-words">{event.text}</p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+                <Buttons>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={selectedPage.nextBefore === null}
+                    onClick={() => {
+                      setBefore(selectedPage.nextBefore ?? undefined);
+                      setNoteSeq("");
+                    }}
+                  >
+                    Older events
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={before === undefined}
+                    onClick={() => {
+                      setBefore(undefined);
+                      setNoteSeq("");
+                    }}
+                  >
+                    Latest events
+                  </Button>
+                </Buttons>
+                <div className="space-y-2 border-t border-border/60 pt-3">
+                  <Text>
+                    Handoff one saved note to another conversation (local approval required).
+                  </Text>
+                  <Choice
+                    label="Source note"
+                    value={noteSeq}
+                    onChange={setNoteSeq}
+                    options={[
+                      ["", "Select a note"],
+                      ...selectedPage.events.flatMap((event) =>
+                        event.text === null
+                          ? []
+                          : [[String(event.seq), event.text.slice(0, 80)] as const],
+                      ),
+                    ]}
+                  />
+                  <Choice
+                    label="Destination conversation"
+                    value={destination}
+                    onChange={setDestination}
+                    options={[
+                      ["", "Select destination"],
+                      ...(destinations.data ?? [])
+                        .filter((row) => row.id !== selected)
+                        .map(
+                          (row) =>
+                            [
+                              row.id,
+                              historySourceLabel(row.source) +
+                                " · " +
+                                row.id.slice(0, 12) +
+                                " · " +
+                                (row.title ?? "Conversation"),
+                            ] as const,
+                        ),
+                    ]}
+                  />
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={!noteSeq || !destination || mutating}
+                    onClick={() =>
+                      void localAction("conversation-handoff", {
+                        sourceId: selected,
+                        destinationId: destination,
+                        seq: Number(noteSeq),
+                      })
+                    }
+                  >
+                    Approve note handoff
+                  </Button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+    </SettingsSection>
+  );
+}
+
 function ContextPanel(p: ContextProps) {
   const [path, setPath] = useState(".");
   const [query, setQuery] = useState("");
@@ -2068,6 +2431,8 @@ function AgentTabContent(p: ContextProps & { tab: AgentTab }) {
       return <HooksPanel {...p} />;
     case "mcp":
       return <McpPanel {...p} />;
+    case "conversations":
+      return <ConversationPanel {...p} />;
     case "context":
       return <ContextPanel {...p} />;
     case "tasks":

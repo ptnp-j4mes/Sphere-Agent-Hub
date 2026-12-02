@@ -2,6 +2,7 @@ import { BrowserWindow,ipcMain,dialog,safeStorage } from "electron";
 import path from "node:path";
 import { fileURLToPath,pathToFileURL } from "node:url";
 import { createHarness } from "./controller.mjs";
+import {historyList,historyGet,historySearch,historyArchive,historyHandoffPreview,historyHandoff,historyDelete} from "./conversation-history.mjs";
 import {managerAction,isManagerWrite} from "./agent-manager.mjs";
 import { claudeRuntime } from "./models.mjs";
 import {readLines,replaceExact} from "./commander/engine.mjs";
@@ -87,6 +88,33 @@ export function createHarnessPanel(options){
             if(typeof operation!=="string")throw Error("Invalid management operation");
             // Bridge enrollment is local IPC only. It issues no credential and
             // does not change the existing Native MCP or Harness grant.
+            // Trusted desktop UI can inspect the local device's history across enrolled clients.
+            // No equivalent cross-owner MCP operation is exposed.
+            const historyFolder=path.join(options.baseDir,"agent-hub","harness");
+            if(operation==="conversation-list")return {ok:true,data:params.query?
+              historySearch(historyFolder,undefined,params.query,params.includeArchived===true):
+              historyList(historyFolder,undefined,params.includeArchived===true)};
+            if(operation==="conversation-get")return {ok:true,data:historyGet(historyFolder,undefined,params.id,params.before)};
+            if(operation==="conversation-handoff"){
+              const preview=historyHandoffPreview(historyFolder,params.sourceId,params.destinationId,params.seq);
+              if(!preview)throw Error("Note or destination unavailable");
+              if(!await confirm("Copy this note to another MCP conversation?",
+                "Destination: "+preview.destination.source+" / "+preview.destination.id+"\n\n"+preview.text+
+                "\n\nThe destination OAuth client can read this note. No tool results, credentials or permissions are transferred.","Copy note"))return {ok:true,cancelled:true};
+              return {ok:true,data:historyHandoff(historyFolder,params.sourceId,params.destinationId,params.seq)};
+            }
+            if(operation==="conversation-delete"){
+              if(typeof params.id!=="string"||!/^[a-f0-9]{64}$/.test(params.id))throw Error("Invalid conversation");
+              if(!await confirm("Delete this local conversation?",
+                "This removes its saved history and bindings. Ongoing or future MCP calls may create it again. It does not delete the ChatGPT chat or runtime tasks.","Delete history"))return {ok:true,cancelled:true};
+              return {ok:true,data:historyDelete(historyFolder,params.id)};
+            }
+            if(operation==="conversation-archive"){
+              if(typeof params.archived!=="boolean")throw Error("Invalid archive request");
+              if(!await confirm(params.archived?"Archive this conversation?":"Restore this conversation?",
+                "This only changes the local history list. It never replays commands.","Confirm"))return {ok:true,cancelled:true};
+              return {ok:true,data:historyArchive(historyFolder,undefined,params.id,params.archived)};
+            }
             if(operation==="dc-bridge-status")return {ok:true,data:await bridgeInfo()};
             if(operation==="dc-bridge-enable"||operation==="dc-bridge-disable"){
               if(bridgeChanging)throw Error("Bridge access change in progress");

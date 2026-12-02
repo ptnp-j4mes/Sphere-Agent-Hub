@@ -62,6 +62,7 @@ import { WorktreeToolkit } from "./worktree/tools.ts";
 import { DeviceToolkit } from "./device/tools.ts";
 import { DesktopCommanderToolkit } from "./desktopCommander/tools.ts";
 import { HarnessToolkit } from "./harness/tools.ts";
+import { ConversationToolkit } from "../McpConversationHistory.ts";
 
 const layerOrchestratorToolkit = McpHttpServer.layerOrchestratorToolkit.pipe(
   Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
@@ -108,6 +109,7 @@ it("publishes unique tool names with reference-free object-root inputs", () => {
     HarnessToolkit,
     PullRequestsToolkit,
     HtmlToolkit,
+    ConversationToolkit,
   ]) {
     for (const tool of Object.values(toolkit.tools)) {
       expect(names.has(tool.name)).toBe(false);

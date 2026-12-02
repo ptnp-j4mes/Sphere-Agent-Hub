@@ -70,3 +70,25 @@ python3 integrations/dc-bridge/live-smoke.py
 The second command uses a temporary home, isolated backend and disposable
 OAuth clients. Set T3_AGENT_HUB_TEST_APP to test another packaged app. It does
 not approve access to or change the installed live user's workspace.
+
+## Conversation history
+
+In **Settings > Agent Manager > MCP History**, inspect recent calls from both
+gateways. Native ChatGPT requests are grouped by their host-provided anonymous
+conversation ID. The DC CLI cannot see that host's conversation metadata:
+supply a stable, non-sensitive conversation key for every command in one chat
+(e.g. a randomly generated UUID), after the `--state-dir` option:
+
+```sh
+node integrations/dc-bridge/cli.mjs --state-dir /absolute/path \
+  --conversation my-chat-uuid call t3_conversation_current '{}'
+```
+
+The same option (or `T3_CONVERSATION_ID`) works on any `call`. Without it,
+separate CLI invocations may create separate conversations.
+
+Use `t3_conversation_list`, `t3_conversation_resume`, and optionally
+`t3_conversation_bind` to continue a previous history within the same OAuth
+session. To switch between independently enrolled Native MCP and DC clients,
+create a destination conversation, then approve a specific note handoff in the
+local MCP History tab. This does not transfer OAuth or Harness access.

@@ -133,7 +133,7 @@ export class BridgeClient {
     }
     throw Error("MCP tool catalog too large");
   }
-  async call(name, args) {
+  async call(name, args, conversation) {
     if (
       typeof name !== "string" ||
       !/^[a-zA-Z0-9_.-]{1,128}$/.test(name) ||
@@ -144,7 +144,16 @@ export class BridgeClient {
     )
       throw Error("Invalid MCP tool call");
     // Never retry a mutating tool automatically. T3 owns task and result state.
-    return this.exchange("tools/call", { name, arguments: args });
+    if (
+      conversation !== undefined &&
+      (typeof conversation !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(conversation))
+    )
+      throw Error("Invalid conversation key");
+    return this.exchange("tools/call", {
+      name,
+      arguments: args,
+      ...(conversation === undefined ? {} : { _meta: { "t3/conversation": conversation } }),
+    });
   }
   async close() {
     if (!this.session) return;

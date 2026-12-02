@@ -202,6 +202,14 @@ test("OAuth state and issuer, PKCE, and private credentials; CLI returns catalog
   assert.equal(result.code, 0, result.stderr);
   assert.equal(JSON.parse(JSON.parse(result.stdout).content[0].text).owner, "bridge");
   assert.equal(result.stdout.includes("bridge-fixture-token"), false);
+  const grouped = await runCli(dir, "--conversation", "chat-123", "call", "t3_harness_list", "{}");
+  assert.equal(grouped.code, 0, grouped.stderr);
+  assert.deepEqual(m.calls.filter((c) => c.method === "tools/call").at(-1).params._meta, {
+    "t3/conversation": "chat-123",
+  });
+  const invalid = await runCli(dir, "--conversation", "bad key", "call", "t3_harness_list", "{}");
+  assert.equal(invalid.code, 1);
+  assert.match(invalid.stderr, /Invalid conversation key/);
   assert.equal(m.sessions.size, 0);
 });
 test("native and bridge use separate sessions; revoked credentials fail without retry", async (t) => {

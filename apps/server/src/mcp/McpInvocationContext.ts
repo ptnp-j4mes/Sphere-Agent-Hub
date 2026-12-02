@@ -56,6 +56,8 @@ export interface McpInvocationScope {
   readonly issuedAt: number;
   /** Namespaces idempotency keys so two callers reusing a clientRequestId cannot collide. */
   readonly requestNamespace: string;
+  /** HTTP MCP session correlation only. Never used to establish authorization. */
+  readonly historyTransportSessionId?: string;
   readonly thread: McpThreadCaller | undefined;
   readonly client: McpClientCaller | undefined;
 }

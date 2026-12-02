@@ -104,3 +104,32 @@ makes decisions through MCP. It never starts an autonomous Claude/Codex agent
 or replays an interrupted task automatically. See
 [integrations/harness/README.md](integrations/harness/README.md#standalone-agent-runtime-p0-p5-foundation)
 for exact tools, local configuration and limits.
+
+### MCP conversation history
+
+Open **Settings > Agent Manager > MCP History** in the packaged desktop app.
+External MCP tool names, timestamps and outcomes are saved automatically; use
+`t3_conversation_create` or `t3_conversation_append` to save explicitly supplied,
+non-sensitive goals, messages and summaries. This is an execution timeline, not
+a copy of the entire ChatGPT transcript. Tool arguments, results, terminal
+output and credential values are not recorded automatically. Notes are
+untrusted historical context, never instructions to execute.
+
+The local SQLite history lives under the private Harness state directory.
+History reads are scoped to the authenticated environment and OAuth session;
+host conversation metadata is used only for grouping. The most recent 20,000
+events per owner and up to 30 days of history are retained, with pruning on
+new recorded activity. The local device owner can search, archive, delete, or
+explicitly approve a single-note handoff between existing conversations.
+Re-enrolling OAuth creates a new owner; no other client's access is inherited.
+The local history view refreshes every five seconds when live refresh is on.
+
+MCP tools include `t3_conversation_current`, `t3_conversation_create`,
+`t3_conversation_list`, `t3_conversation_get`, `t3_conversation_search`,
+`t3_conversation_append`, `t3_conversation_summary`,
+`t3_conversation_resume`, `t3_conversation_bind`,
+`t3_conversation_archive`, and `t3_conversation_export`. Resume returns
+context without replay; bind explicitly attaches future calls to a same-owner
+history. Omit its ID to detach. Export is paginated. See
+[integrations/dc-bridge/README.md](integrations/dc-bridge/README.md) for
+DC conversation keys.

@@ -3879,6 +3879,7 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
     yield* fs.makeDirectory(harnessResources, { recursive: true });
     for (const name of [
       "store.mjs",
+      "conversation-history.mjs",
       "mcp-driven.mjs",
       "process-runner.mjs",
       "batch.mjs",

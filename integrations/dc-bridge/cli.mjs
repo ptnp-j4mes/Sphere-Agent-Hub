@@ -11,12 +11,18 @@ if (args[0] === "--state-dir") {
   dir = args[1];
   args.splice(0, 2);
 }
+let conversation = process.env.T3_CONVERSATION_ID;
+if (args[0] === "--conversation") {
+  conversation = args[1];
+  if (!conversation) throw Error("Missing conversation key");
+  args.splice(0, 2);
+}
 const [verb, ...rest] = args;
 const print = (value) => console.log(JSON.stringify(value));
 async function main() {
   if (!verb || verb === "--help") {
     console.log(
-      "T3 DC Bridge: [--state-dir ABSOLUTE_PATH] status | login | tools list | call TOOL JSON",
+      "T3 DC Bridge: [--state-dir ABSOLUTE_PATH] [--conversation KEY] status | login | tools list | call TOOL JSON",
     );
     return;
   }
@@ -62,7 +68,7 @@ async function main() {
     } catch {
       throw Error("Tool arguments must be valid JSON");
     }
-    const result = await client.call(rest[0], input);
+    const result = await client.call(rest[0], input, conversation);
     print(result);
     if (result?.isError) process.exitCode = 1;
   } finally {
