@@ -10,18 +10,18 @@ const runtimeDir=await fs.realpath(fileURLToPath(new URL("../desktop-commander",
 const access="full-access";
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const plan={summary:"Update values",steps:["Inspect source","Replace exact values"],risks:[]};
-async function fixture(t){
+async function fixture(t,{authorizationTimeoutMs=10000}={}){
   const tmp=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),"t3-full-access-")));
   const root=path.join(tmp,"workspace"),folder=path.join(tmp,"journal");
   await fs.mkdir(root);
   for(const file of ["a.json","b.json"])await fs.writeFile(path.join(root,file),'{"value":1}\n');
-  let authorized=true;
-  const h=await createHarness({folder,runtimeDir:path.join(tmp,"sdk"),dcRuntimeDir:runtimeDir,
-    authorizeFullAccess:async id=>authorized&&id==="client-a",
+  let authorize=async id=>id==="client-a";
+  const h=await createHarness({folder,runtimeDir:path.join(tmp,"sdk"),dcRuntimeDir:runtimeDir,authorizationTimeoutMs,
+    authorizeFullAccess:id=>authorize(id),
     model:()=>assert.fail("MCP Driven must not call a model")});
   t.after(async()=>{await h.close();await fs.rm(tmp,{recursive:true,force:true});});
   await h.configure({root,provider:"mcp-driven"});
-  return {h,root,folder,disableOAuth:()=>{authorized=false;}};
+  return {h,root,folder,disableOAuth:()=>{authorize=async()=>false;},setAuthorization:fn=>{authorize=fn;}};
 }
 function remote(h,action,input={},owner="client-a",mode=access){
   return h.store.remote(owner,action,input,mode);
@@ -134,6 +134,53 @@ test("startup discards stale Full Access grant and never replays pending work",a
   await restarted.setRemote("client-a",access);
   await sleep(350);
   await assert.rejects(fs.stat(path.join(root,"replay.txt")));
-  assert.equal((await restarted.store.get(old.id)).phase,"queued");
+  assert.equal((await restarted.store.get(old.id)).phase,"blocked");
+  assert.match((await restarted.store.get(old.id)).error,/will not be replayed/);
+  await restarted.close();
 });
 
+
+test("hung OAuth check pauses queued work, times out and resumes once without re-grant or replay",async t=>{
+  const {h,root,setAuthorization}=await fixture(t,{authorizationTimeoutMs:120});
+  await h.setRemote("client-a",access);
+  setAuthorization(()=>new Promise(()=>{}));
+  const j=await queueDc(h,"write_file",{path:"once.txt",content:"one\n",mode:"append"});
+  const evidence=await until(async()=>{
+    const state=await h.status();
+    return state.scheduler.state==="authorization-unavailable"&&state;
+  });
+  assert.equal(evidence.scheduler.pendingCount,1);
+  assert.ok(evidence.scheduler.lastTickAt);
+  assert.equal((await h.store.get(j.id)).phase,"queued");
+  assert.equal((await h.store.config()).remoteSession,"client-a");
+  await assert.rejects(fs.stat(path.join(root,"once.txt")));
+  setAuthorization(async id=>id==="client-a");
+  const finished=await wait(h,j);
+  assert.equal(finished.phase,"completed",finished.error);
+  await sleep(450);
+  assert.equal(await fs.readFile(path.join(root,"once.txt"),"utf8"),"one\n");
+  assert.equal((await h.store.get(j.id)).events.filter(e=>e.phase==="running_dc").length,1);
+  assert.equal((await h.status()).scheduler.pendingCount,0);
+});
+test("authorization transport errors are not approvals and confirmed revocation retires the queued job",async t=>{
+  const {h,root,setAuthorization}=await fixture(t,{authorizationTimeoutMs:120});
+  await h.setRemote("client-a",access);
+  setAuthorization(async()=>{throw Error("temporary backend error");});
+  const j=await queueDc(h,"write_file",{path:"denied.txt",content:"never"});
+  await until(async()=> (await h.status()).scheduler.state==="authorization-unavailable");
+  await assert.rejects(fs.stat(path.join(root,"denied.txt")));
+  setAuthorization(async()=>false);
+  await until(async()=> (await h.store.get(j.id)).phase==="blocked");
+  assert.equal((await h.store.config()).remoteSession,null);
+  setAuthorization(async id=>id==="client-a");
+  await h.setRemote("client-a",access);
+  await sleep(450);
+  assert.equal((await h.store.get(j.id)).phase,"blocked");
+  await assert.rejects(fs.stat(path.join(root,"denied.txt")));
+});
+test("a hanging OAuth provider cannot grant Full Access",async t=>{
+  const {h,setAuthorization}=await fixture(t,{authorizationTimeoutMs:100});
+  setAuthorization(()=>new Promise(()=>{}));
+  await assert.rejects(h.setRemote("client-a",access),/temporarily unavailable/);
+  assert.equal((await h.store.config()).remoteSession,null);
+});

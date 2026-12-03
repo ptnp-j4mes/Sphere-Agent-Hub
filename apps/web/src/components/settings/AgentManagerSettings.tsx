@@ -145,7 +145,20 @@ type Job = {
   postPending?: boolean;
   [key: string]: unknown;
 };
-type Runtime = { config: RuntimeConfig | null; active: string | null; jobs: Job[] };
+type Runtime = {
+  config: RuntimeConfig | null;
+  active: string | null;
+  jobs: Job[];
+  scheduler?: {
+    state: string;
+    lastTickAt: string | null;
+    lastSuccessAt: string | null;
+    error: string | null;
+    pendingCount: number;
+    oldestQueuedAt: string | null;
+    staleQueuedCount: number;
+  };
+};
 type Client = { id: string; label: string; fullAccess: boolean; expiresAt: string };
 type ContextProps = {
   overview: Overview;
@@ -2156,6 +2169,32 @@ function RuntimePanel(p: ContextProps) {
           </Text>
         </Box>
       </SettingsSection>
+      {state?.scheduler && (
+        <SettingsSection title="Automatic execution">
+          <SettingsRow
+            title="Scheduler"
+            description={state.scheduler.error ?? (state.scheduler.state === "stalled"
+              ? "No recent scheduler heartbeat. Check the local runtime before resubmitting."
+              : state.scheduler.lastTickAt
+                ? "Last heartbeat: " + new Date(state.scheduler.lastTickAt).toLocaleTimeString()
+                : "Waiting for the first heartbeat.")}
+            control={<Badge variant={["authorization-unavailable", "dispatch-error", "stalled"].includes(state.scheduler.state)
+              ? "secondary" : state.scheduler.state === "idle" || state.scheduler.state === "running" ? "success" : "secondary"}>
+              {state.scheduler.state.replaceAll("-", " ")}
+            </Badge>}
+          />
+          <SettingsRow
+            title="Pending automatic stages"
+            description={state.scheduler.oldestQueuedAt
+              ? "Oldest queued: " + new Date(state.scheduler.oldestQueuedAt).toLocaleString()
+              : "No queued automatic request."}
+            control={<Badge variant="secondary">{state.scheduler.pendingCount}</Badge>}
+          />
+          {state.scheduler.staleQueuedCount > 0 && (
+            <Box><Text>{state.scheduler.staleQueuedCount} queued request(s) belong to an old grant and cannot be replayed.</Text></Box>
+          )}
+        </SettingsSection>
+      )}
       <SettingsSection title="Queue task">
         <Box>
           <Field label="Task type">

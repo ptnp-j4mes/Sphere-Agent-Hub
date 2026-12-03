@@ -288,12 +288,12 @@ const bootstrap = Effect.gen(function* () {
               return Option.isNone(config) || !snapshot.ready
                 ? null
                 : config.value.httpBaseUrl.href;
-            }),
+            }).pipe(Effect.timeout("3 seconds")),
           );
           if (url === null) throw new Error("The primary T3 backend is not ready.");
           return url;
         },
-        bearer: () => runRemotePromise(localAuth.getBearerToken),
+        bearer: () => runRemotePromise(localAuth.getBearerToken.pipe(Effect.timeout("3 seconds"))),
       });
       yield* Effect.addFinalizer(() =>
         Effect.promise(() => closeNativeRemotePanel().catch(() => {})),

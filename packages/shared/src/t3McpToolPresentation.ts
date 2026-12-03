@@ -446,6 +446,7 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
     ["Cancel", "Cancelling", "Requested cancellation of", "a project command"],
     "desktop-action",
   ),
+  t3_commander_edit_files: tool(["Queue", "Queuing", "Queued", "a multi-file edit"], "desktop-action"),
   t3_harness_request_batch: tool(["Queue", "Queuing", "Queued", "a batch edit"], "desktop-action"),
   t3_harness_batch_snapshot: tool(
     ["Read", "Reading", "Read", "approved batch sources"],

@@ -20,6 +20,22 @@ import {saveCheckpoint} from "./agent-state.mjs";
 const exec=promisify(execFile);
 const RUNNING=new Set(["planning","generating","validating","applying","running_command","running_dc","running_external","running_agent"]);
 const TERMINAL=new Set(["completed","failed","rejected","blocked","cancelled"]);
+const AUTH_UNAVAILABLE="AUTH_UNAVAILABLE";
+// Bound the entire async operation, not only its final HTTP request.
+// The abort signal prevents a late authorization result from starting a request.
+export async function withDeadline(operation,ms){
+  const abort=new AbortController();
+  let timer;
+  try{
+    return await Promise.race([
+      Promise.resolve().then(()=>operation(abort.signal)),
+      new Promise((_,reject)=>{timer=setTimeout(()=>{
+        const error=Object.assign(Error("Operation timed out"),{code:"DEADLINE_EXCEEDED"});
+        reject(error);abort.abort(error);
+      },ms);})
+    ]);
+  }finally{clearTimeout(timer);}
+}
 export function validConfig(input){
   if(input.provider!==MCP_MODE&&(!PROVIDERS.includes(input.provider)||typeof input.model!=="string"||!input.model.trim()||input.model.length>160||/[\r\n\0]/.test(input.model)))throw Error("Select a provider and exact model ID");
   if(!path.isAbsolute(input.root)||input.root==="/"||input.root===os.homedir())throw Error("Choose a dedicated workspace directory");
@@ -52,10 +68,32 @@ export async function qualityGate(file,content){
   }catch{return {name:"Node syntax check",passed:false};}
   finally{await fs.rm(dir,{recursive:true,force:true});}
 }
-export async function createHarness({folder,runtimeDir,model=generate,unseal=()=>"",seal=()=>{throw Error("No secure key storage");},gate=qualityGate,dcRuntimeDir,dcArchive,authorizeFullAccess=async()=>false,skillHome}){
+export async function createHarness({folder,runtimeDir,model=generate,unseal=()=>"",seal=()=>{throw Error("No secure key storage");},gate=qualityGate,dcRuntimeDir,dcArchive,authorizeFullAccess=async()=>false,authorizationTimeoutMs=10000,skillHome}){
   const store=await createStore(folder);
   await store.recoverDeadLocks();
-  let active=null,changing=false,closed=false,autoTick=null;
+  let active=null,changing=false,closed=false,autoTick=null,retryAt=0,lastWarningAt=0,lastWarningCode=null,closePromise=null;
+  const scheduler={state:"starting",lastTickAt:null,lastSuccessAt:null,error:null};
+  const timestamp=()=>new Date().toISOString();
+  function schedulerState(state,error=null){
+    scheduler.state=state;scheduler.error=error;
+    if(error){
+      const now=Date.now();
+      if(lastWarningCode!==state||now-lastWarningAt>=30000){
+        // Fixed local diagnostics only: never log OAuth credentials, paths or request contents.
+        console.warn("[T3 Harness Scheduler]",state,error);
+        lastWarningAt=now;lastWarningCode=state;
+      }
+    }
+  }
+  async function verifyFullAccess(id){
+    try{
+      const allowed=await withDeadline(signal=>authorizeFullAccess(id,signal),authorizationTimeoutMs);
+      if(typeof allowed!=="boolean")throw Error("Invalid authorization response");
+      return allowed;
+    }catch{
+      throw Object.assign(Error("Full Access authorization temporarily unavailable; retry after connection recovers."),{code:AUTH_UNAVAILABLE});
+    }
+  }
   const dc=createDcGateway({runtimeDir:dcRuntimeDir,archive:dcArchive,guard});
   const external=createExternalGateway({runtimeDir:dcRuntimeDir,archive:dcArchive,folder,guard:async job=>{await guard(job);if(await store.cancelRequested(job.id))throw Error("External MCP request cancelled");}});
   const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -65,6 +103,22 @@ export async function createHarness({folder,runtimeDir,model=generate,unseal=()=
   if(accessMode(previous)==="full-access"){await saveConfig({...previous,remoteSession:null,accessMode:"approval-required",fullAccessGrant:null,profile:randomUUID()});await recordSessionEvent(folder,previous,"SessionEnd").catch(()=>{});}else if(previous?.remoteSession)await recordSessionEvent(folder,previous,"SessionStart").catch(()=>{});
   // Never replay interrupted execution. Only recover records whose existing lock can be acquired.
   for(const j of await store.list())if(RUNNING.has(j.phase)||j.postPending)await store.lock(j.id,async()=>{const fresh=await store.get(j.id);if(RUNNING.has(fresh.phase)||fresh.postPending)await store.update(fresh,"blocked",{postPending:false,error:"Interrupted runtime stage; inspect evidence before submitting a new request."});}).catch(()=>{});
+  // A revoked or replaced grant may leave queued records in the journal.
+  // Retire them without replay; keep supervised and running jobs untouched.
+  async function retireStaleAutomaticJobs(){
+    const c=await store.config();
+    for(const job of await store.list()){
+      if(!job.automationId||autoJob(job,c)||TERMINAL.has(job.phase)||RUNNING.has(job.phase)||job.id===active?.id)continue;
+      try{
+        await store.lock(job.id,async()=>{
+          const fresh=await store.get(job.id),cfg=await store.config();
+          if(fresh.automationId&&!autoJob(fresh,cfg)&&!TERMINAL.has(fresh.phase)&&!RUNNING.has(fresh.phase)&&fresh.id!==active?.id)
+            await store.update(fresh,"blocked",{postPending:false,error:"Full Access grant is no longer current. Submit a new request after granting access; this job will not be replayed."});
+        });
+      }catch(e){if(e?.code!=="EEXIST"&&e?.code!=="ENOENT")throw e;}
+    }
+  }
+  await retireStaleAutomaticJobs();
   async function saveConfig(value){
     for(let attempt=0;;attempt++){
       try{return await store.saveConfig(value);}
@@ -90,6 +144,7 @@ export async function createHarness({folder,runtimeDir,model=generate,unseal=()=
     await saveConfig({root,provider,model,sealedKey,profile:unchanged?old.profile:randomUUID(),
       remoteSession:unchanged?old.remoteSession??null:null,accessMode:unchanged?accessMode(old):"approval-required",
       fullAccessGrant:unchanged?old.fullAccessGrant??null:null});
+    if(!unchanged)await retireStaleAutomaticJobs();
     }finally{changing=false;}
   }
   async function setRemote(session,mode="approval-required"){
@@ -100,7 +155,7 @@ export async function createHarness({folder,runtimeDir,model=generate,unseal=()=
     try{
       const c=await store.config();if(!c)throw Error("Configure harness first");
       const nextMode=session?mode:"approval-required";
-      if(nextMode==="full-access"&&(c.provider!==MCP_MODE||!await authorizeFullAccess(session)))throw Error("An active Full Access OAuth session is required");
+      if(nextMode==="full-access"&&(c.provider!==MCP_MODE||!await verifyFullAccess(session)))throw Error("An active Full Access OAuth session is required");
       if(closed)throw Error("Harness is closing");
       // Revoke is allowed while a task is running. Stop the task immediately,
       // invalidate its grant before closing the persistent DC worker.
@@ -112,6 +167,7 @@ export async function createHarness({folder,runtimeDir,model=generate,unseal=()=
           profile:accessMode(c)==="full-access"||nextMode==="full-access"?randomUUID():c.profile};
         await saveConfig(next);
         await dc.close();await external.close();
+        await retireStaleAutomaticJobs();
         await recordSessionEvent(folder,c,"SessionEnd").catch(()=>{});
         await recordSessionEvent(folder,next,"SessionStart").catch(()=>{});
       }
@@ -124,7 +180,7 @@ export async function createHarness({folder,runtimeDir,model=generate,unseal=()=
   async function guard(job){
     let c=await store.config();assertGrant(job,c);
     if(job.automationId){
-      if(!await authorizeFullAccess(job.owner))throw Error("Full Access OAuth session expired or revoked");
+      if(!await verifyFullAccess(job.owner))throw Error("Full Access OAuth session expired or revoked");
       c=await store.config();assertGrant(job,c);
     }
     return c;
@@ -376,26 +432,36 @@ export async function createHarness({folder,runtimeDir,model=generate,unseal=()=
   // Only new jobs stamped by the server with this local grant epoch enter
   // the automatic workflow. Old supervised jobs and interrupted stages are
   // never replayed. One local stage at a time, no model or CLI involved.
-  const automaticAction=job=>job.phase==="queued"?(job.kind==="dc"?"run_dc":job.kind==="external"?"run_external":job.kind==="agent"?"run_agent":job.kind==="command"?"run":"plan"):
+  const automaticAction=job=>job.postPending?undefined:job.phase==="queued"?(job.kind==="dc"?"run_dc":job.kind==="external"?"run_external":job.kind==="agent"?"run_agent":job.kind==="command"?"run":"plan"):
     ({awaiting_snapshot_approval:"release",awaiting_plan:"generate",awaiting_review:"validate",awaiting_apply:"apply"}[job.phase]);
   async function advanceAutomatic(){
     if(active||changing||closed)return;
     const c=await store.config();
-    if(accessMode(c)!=="full-access")return;
-    // Check the actual active OAuth session, even when no job is queued.
-    if(!await authorizeFullAccess(c.remoteSession)){
+    if(accessMode(c)!=="full-access"){schedulerState("not-granted");return;}
+    // Transport failure is not proof of revocation. Fail closed, report it,
+    // and retry the check; a confirmed revoked/expired session is still revoked.
+    if(scheduler.state!=="authorization-unavailable")schedulerState("checking-authorization");
+    if(!await verifyFullAccess(c.remoteSession)){
       if(!active&&!changing&&!closed&&autoJob({automationId:c.fullAccessGrant,owner:c.remoteSession,profile:c.profile,root:c.root,mode:MCP_MODE},await store.config()))await setRemote(null);
-      return;
+      schedulerState("not-granted");return;
     }
+    schedulerState("scanning");
     const candidates=(await store.list()).filter(j=>autoJob(j,c)&&automaticAction(j)).sort((a,b)=>a.updatedAt.localeCompare(b.updatedAt)||a.id.localeCompare(b.id));
-    const job=candidates[0];if(!job)return;
+    const job=candidates[0];if(!job){schedulerState("idle");return;}
     const action=automaticAction(job);
+    let enteredStep=false;
     try{
       await guard(job);
       const expectedHash=action==="run_dc"?(await previewDc(job.id)).hash:action==="run_external"?(await previewExternal(job.id)).hash:action==="run_agent"?(await previewAgent(job.id)).hash:action==="run"?(await previewCommand(job.id)).hash:undefined;
       if(active||changing||closed)return;
+      schedulerState("dispatching");
+      enteredStep=true;
       await step(job.id,action,expectedHash);
+      schedulerState("idle");
     }catch(e){
+      // Before entering a stage, a transient OAuth failure is safe to retry.
+      // Never replay a stage that might have run a hook or started a process.
+      if(e.code===AUTH_UNAVAILABLE&&!enteredStep)throw e;
       // Lock contention means another caller is briefly updating the
       // journal; retry only when the job remains in its pre-stage state.
       if(e.code==="EEXIST"||active||changing||closed)return;
@@ -403,12 +469,21 @@ export async function createHarness({folder,runtimeDir,model=generate,unseal=()=
         const fresh=await store.get(job.id),cfg=await store.config();
         if(autoJob(fresh,cfg)&&fresh.phase===job.phase&&!active&&!changing&&!closed)
           await store.update(fresh,"blocked",{error:"Full Access stage refused. Check source path, command, grant and local audit journal."});
-      }).catch(()=>{});
+      });
+      if(e?.code===AUTH_UNAVAILABLE)throw e;
+      schedulerState("idle");
     }
   }
   const timer=setInterval(()=>{
-    if(autoTick||active||changing||closed)return;
-    autoTick=advanceAutomatic().catch(()=>{}).finally(()=>{autoTick=null;});
+    if(autoTick||active||changing||closed||Date.now()<retryAt)return;
+    scheduler.lastTickAt=timestamp();
+    autoTick=advanceAutomatic().then(()=>{
+      scheduler.lastSuccessAt=timestamp();retryAt=0;
+    }).catch(e=>{
+      retryAt=Date.now()+1000;
+      if(e?.code===AUTH_UNAVAILABLE)schedulerState("authorization-unavailable","OAuth check failed or timed out. Execution is paused; retrying authorization.");
+      else schedulerState("dispatch-error","Automatic dispatch failed. Check the local runtime and job journal.");
+    }).finally(()=>{autoTick=null;});
   },200);
   timer.unref?.();
   // Host-only configuration changes cannot race an executing controller stage.
@@ -463,9 +538,19 @@ export async function createHarness({folder,runtimeDir,model=generate,unseal=()=
     const c=await store.config();
     return store.create(input,c?.provider===MCP_MODE?c.remoteSession??null:null,accessMode(c));
   },
-    cancel:()=>active?.abort.abort(),status:async()=>({active:active?.id??null,
-      config:await store.config().then(c=>c?{root:c.root,provider:c.provider,model:c.model,hasKey:!!c.sealedKey,remoteSession:c.remoteSession,accessMode:accessMode(c)}:null),
-      jobs:(await store.list()).map(j=>({id:j.id,goal:j.goal,file:j.file,kind:j.kind,phase:j.phase,owner:j.owner,accessMode:j.automationId?"full-access":"approval-required",updatedAt:j.updatedAt}))}),
+    cancel:()=>active?.abort.abort(),status:async()=>{
+      const [c,jobs]=await Promise.all([store.config(),store.list()]);
+      const pending=jobs.filter(j=>autoJob(j,c)&&automaticAction(j));
+      const queued=pending.filter(j=>j.phase==="queued");
+      const oldestQueuedAt=queued.map(j=>j.createdAt).sort()[0]??null;
+      const stalled=!active&&!changing&&oldestQueuedAt&&Date.now()-Date.parse(oldestQueuedAt)>15000&&
+        (!scheduler.lastTickAt||Date.now()-Date.parse(scheduler.lastTickAt)>15000);
+      return {active:active?.id??null,
+        config:c?{root:c.root,provider:c.provider,model:c.model,hasKey:!!c.sealedKey,remoteSession:c.remoteSession,accessMode:accessMode(c)}:null,
+        scheduler:{...scheduler,state:closed?"closed":active?"running":changing?"changing":stalled?"stalled":scheduler.state,
+          pendingCount:pending.length,oldestQueuedAt,staleQueuedCount:jobs.filter(j=>j.automationId&&j.phase==="queued"&&!autoJob(j,c)).length},
+        jobs:jobs.map(j=>({id:j.id,goal:j.goal,file:j.file,kind:j.kind,phase:j.phase,owner:j.owner,accessMode:j.automationId?"full-access":"approval-required",updatedAt:j.updatedAt}))};
+    },
     share:async id=>{if(active)throw Error("A stage is running");return store.lock(id,async()=>{
       const j=await store.get(id);await guard(j);
       if(j.kind==="agent"){
@@ -487,7 +572,7 @@ export async function createHarness({folder,runtimeDir,model=generate,unseal=()=
       if(!j.owner||j.phase!=="completed"||typeof j.summary!=="string")throw Error("No completed remote result to share");
       return store.update(j,j.phase,{sharedSummary:j.summary});
     });},
-    close:async()=>{
+    close:()=>closePromise??=(async()=>{
       closed=true;clearInterval(timer);active?.abort.abort();
       while(changing)await sleep(20);
       const c=await store.config();
@@ -497,6 +582,7 @@ export async function createHarness({folder,runtimeDir,model=generate,unseal=()=
       if(autoTick)await autoTick;
       while(active)await sleep(50);
       await dc.close();await external.close();
-    }};
+      await retireStaleAutomaticJobs();
+    })()};
 
 }

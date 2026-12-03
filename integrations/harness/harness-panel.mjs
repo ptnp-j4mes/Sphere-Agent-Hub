@@ -1,7 +1,7 @@
 import { BrowserWindow,ipcMain,dialog,safeStorage } from "electron";
 import path from "node:path";
 import { fileURLToPath,pathToFileURL } from "node:url";
-import { createHarness } from "./controller.mjs";
+import { createHarness,withDeadline } from "./controller.mjs";
 import {historyList,historyGet,historySearch,historyArchive,historyHandoffPreview,historyHandoff,historyDelete} from "./conversation-history.mjs";
 import {managerAction,isManagerWrite} from "./agent-manager.mjs";
 import { claudeRuntime } from "./models.mjs";
@@ -37,17 +37,21 @@ export function createHarnessPanel(options){
   let bridgeChanging=false;
   let cachedClients=null,clientCheck=null;
   async function clients(){
-    const port=loopbackPort(await options.backend());
-    const bearer=await options.bearer();
-    const res=await fetch("http://127.0.0.1:"+port+"/api/auth/clients",{headers:{authorization:"Bearer "+bearer},redirect:"error",signal:AbortSignal.timeout(3000)});
-    if(!res.ok)throw Error("Cannot load MCP sessions");
-    const rows=await res.json();
-    if(!Array.isArray(rows))throw Error("Unexpected session response");
-    return rows.filter(s=>s.subject==="mcp-client"&&Date.parse(s.expiresAt)>Date.now()).map(s=>{
-      const scopes=s.permissions??s.scopes??[];
-      return {id:s.sessionId,label:s.client?.label??"MCP client",expiresAt:s.expiresAt,
-        fullAccess:["orchestration:operate","settings:write","source-control:write"].every(scope=>scopes.includes(scope))};
-    });
+    return withDeadline(async signal=>{
+      const port=loopbackPort(await options.backend());
+      signal.throwIfAborted();
+      const bearer=await options.bearer();
+      signal.throwIfAborted();
+      const res=await fetch("http://127.0.0.1:"+port+"/api/auth/clients",{headers:{authorization:"Bearer "+bearer},redirect:"error",signal:AbortSignal.any([signal,AbortSignal.timeout(3000)])});
+      if(!res.ok)throw Error("Cannot load MCP sessions");
+      const rows=await res.json();
+      if(!Array.isArray(rows))throw Error("Unexpected session response");
+      return rows.filter(s=>s.subject==="mcp-client"&&Date.parse(s.expiresAt)>Date.now()).map(s=>{
+        const scopes=s.permissions??s.scopes??[];
+        return {id:s.sessionId,label:s.client?.label??"MCP client",expiresAt:s.expiresAt,
+          fullAccess:["orchestration:operate","settings:write","source-control:write"].every(scope=>scopes.includes(scope))};
+      });
+    },8000);
   }
   async function localHealth(){
     const port=loopbackPort(await options.backend());
@@ -65,7 +69,10 @@ export function createHarnessPanel(options){
   }
   async function hasLiveFullAccess(id){
     if(!cachedClients||Date.now()-cachedClients.at>=1000){
-      if(!clientCheck)clientCheck=clients().then(rows=>(cachedClients={at:Date.now(),rows})).catch(()=>({at:0,rows:[]})).finally(()=>{clientCheck=null;});
+      if(!clientCheck)clientCheck=clients().then(rows=>(cachedClients={at:Date.now(),rows})).catch(error=>{
+        // Do not treat an unavailable backend as a confirmed revoked session.
+        cachedClients=null;throw error;
+      }).finally(()=>{clientCheck=null;});
       const snapshot=await clientCheck;
       return snapshot.rows.some(s=>s.id===id&&s.fullAccess&&Date.parse(s.expiresAt)>Date.now());
     }
