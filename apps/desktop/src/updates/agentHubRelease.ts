@@ -1,17 +1,7 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Native Keychain and bounded synchronous journal checks at the updater boundary.
-import { execFile } from "node:child_process";
-import {
-  constants,
-  closeSync,
-  fstatSync,
-  lstatSync,
-  openSync,
-  readSync,
-  readdirSync,
-} from "node:fs";
-import { join } from "node:path";
+// @effect-diagnostics nodeBuiltinImport:off -- Bounded synchronous journal checks at the updater boundary.
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
 
-export const AGENT_HUB_KEYCHAIN_SERVICE = "T3 Agent Hub Update Token";
 export const isAgentHubBuild = (version: string) => version.includes("-agenthub.");
 export const isAgentHubReleaseVersion = (version: string) =>
   /^\d+\.\d+\.\d+-agenthub\.\d{8}\.\d+$/.test(version);
@@ -21,12 +11,14 @@ export function matchesAgentHubBrand(current: string, candidate: string): boolea
     : !isAgentHubBuild(candidate);
 }
 
-export function agentHubPrivateFeed(config: Record<string, string>) {
+/** Accept only public GitHub feeds supplied by an explicitly signed build.
+ * Reconstruct the options so neither embedded nor ambient GitHub tokens are used.
+ */
+export function agentHubPublicFeed(config: Record<string, string>) {
   const { owner, repo } = config;
-  // A signed feed must be explicitly private and GitHub-hosted; never use an embedded token.
   if (
     config.provider !== "github" ||
-    config.private !== "true" ||
+    (config.private !== undefined && config.private !== "false") ||
     config.channel !== "latest" ||
     config.token !== undefined ||
     !owner ||
@@ -37,24 +29,7 @@ export function agentHubPrivateFeed(config: Record<string, string>) {
     config.protocol !== undefined
   )
     return null;
-  return { provider: "github" as const, owner, repo, private: true, channel: "latest" };
-}
-
-/** Read an explicitly provisioned, repository-scoped credential into main-process memory only.
- * Do not use process.env, a shell, logs, renderer IPC or the user's general gh login.
- */
-export function readAgentHubUpdateToken(owner: string, repo: string): Promise<string | null> {
-  return new Promise((resolve) => {
-    execFile(
-      "/usr/bin/security",
-      ["find-generic-password", "-s", AGENT_HUB_KEYCHAIN_SERVICE, "-a", owner + "/" + repo, "-w"],
-      { encoding: "utf8", timeout: 10_000, maxBuffer: 4096 },
-      (error, stdout) => {
-        const token = error ? "" : stdout.trim();
-        resolve(/^github_pat_[A-Za-z0-9_]{20,250}$/.test(token) ? token : null);
-      },
-    );
-  });
+  return { provider: "github" as const, owner, repo, private: false, channel: "latest" };
 }
 
 const TERMINAL = new Set(["completed", "failed", "blocked", "rejected", "cancelled"]);
@@ -65,7 +40,7 @@ export type AgentHubUpdateGuard = { allowed: true } | { allowed: false; message:
  * Stop submitting MCP work before updating. This is not a cross-process admission lock.
  */
 export function checkAgentHubJobsBeforeInstall(baseDir: string): AgentHubUpdateGuard {
-  const directory = join(baseDir, "agent-hub", "harness", "jobs");
+  const directory = NodePath.join(baseDir, "agent-hub", "harness", "jobs");
   const unavailable = {
     allowed: false as const,
     message: "Cannot verify the local MCP job journal. Update not installed.",
@@ -73,8 +48,8 @@ export function checkAgentHubJobsBeforeInstall(baseDir: string): AgentHubUpdateG
   try {
     let entries: string[];
     try {
-      if (!lstatSync(directory).isDirectory()) return unavailable;
-      entries = readdirSync(directory).filter((name) => JOB_FILE.test(name));
+      if (!NodeFS.lstatSync(directory).isDirectory()) return unavailable;
+      entries = NodeFS.readdirSync(directory).filter((name) => JOB_FILE.test(name));
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return { allowed: true };
       return unavailable;
@@ -82,12 +57,12 @@ export function checkAgentHubJobsBeforeInstall(baseDir: string): AgentHubUpdateG
     if (entries.length > 1024) return unavailable;
     let pending = 0;
     for (const name of entries) {
-      const fd = openSync(
-        join(directory, name),
-        constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+      const fd = NodeFS.openSync(
+        NodePath.join(directory, name),
+        NodeFS.constants.O_RDONLY | NodeFS.constants.O_NOFOLLOW | NodeFS.constants.O_NONBLOCK,
       );
       try {
-        const stat = fstatSync(fd);
+        const stat = NodeFS.fstatSync(fd);
         if (
           !stat.isFile() ||
           stat.nlink !== 1 ||
@@ -99,11 +74,11 @@ export function checkAgentHubJobsBeforeInstall(baseDir: string): AgentHubUpdateG
         const bytes = Buffer.alloc(stat.size + 1);
         let offset = 0;
         while (offset < bytes.length) {
-          const n = readSync(fd, bytes, offset, bytes.length - offset, offset);
+          const n = NodeFS.readSync(fd, bytes, offset, bytes.length - offset, offset);
           if (!n) break;
           offset += n;
         }
-        const after = fstatSync(fd);
+        const after = NodeFS.fstatSync(fd);
         if (offset !== stat.size || after.size !== stat.size || after.nlink !== 1)
           return unavailable;
         const job: unknown = JSON.parse(bytes.subarray(0, offset).toString("utf8"));
@@ -111,7 +86,7 @@ export function checkAgentHubJobsBeforeInstall(baseDir: string): AgentHubUpdateG
           return unavailable;
         if (!TERMINAL.has(job.phase) || ("postPending" in job && job.postPending)) pending++;
       } finally {
-        closeSync(fd);
+        NodeFS.closeSync(fd);
       }
     }
     return pending

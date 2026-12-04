@@ -6,3 +6,5 @@
 !registry.mjs
 !protocol.mjs
 !admin.mjs
+
+!registry-sqlite.mjs

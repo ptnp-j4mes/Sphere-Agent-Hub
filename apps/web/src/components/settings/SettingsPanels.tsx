@@ -458,7 +458,7 @@ function AboutVersionSection() {
       {hasDesktopBridge && APP_BASE_NAME === "T3 Agent Hub" ? (
         <SettingsRow
           {...searchableSetting("update-track")}
-          description="Private Agent Hub releases only. Preview builds do not receive automatic updates."
+          description="Public signed Agent Hub releases only. Preview builds do not receive automatic updates."
           control={<span className="text-sm font-medium">Agent Hub</span>}
         />
       ) : hasDesktopBridge ? (

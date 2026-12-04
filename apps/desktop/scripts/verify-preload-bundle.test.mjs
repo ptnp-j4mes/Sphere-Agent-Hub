@@ -15,6 +15,52 @@ const validPreload = `
 `;
 
 describe("desktop preload bundle verifier", () => {
+  it("executes macOS window-inset initialization and resize callbacks on any CI host", () => {
+    const lifecycle = `
+      if (process.platform === "darwin") {
+        const syncWindowControlInset = () => {
+          document.documentElement.style.setProperty(
+            "--desktop-window-controls-inset",
+            (90 / electron.webFrame.getZoomFactor()) + "px",
+          );
+        };
+        window.addEventListener("DOMContentLoaded", syncWindowControlInset, { once: true });
+        window.addEventListener("resize", syncWindowControlInset);
+        window.addEventListener("DOMContentLoaded", () => {
+          if (document.documentElement.style.getPropertyValue("--desktop-window-controls-inset") !== "72px")
+            throw new Error("incorrect macOS inset");
+          document.documentElement.style.setProperty("--desktop-window-controls-inset", "");
+        });
+        window.addEventListener("resize", () => {
+          if (document.documentElement.style.getPropertyValue("--desktop-window-controls-inset") !== "72px")
+            throw new Error("incorrect resize inset");
+        });
+      }
+    `;
+    assert.doesNotThrow(() => verifyPreloadBundle(validPreload + lifecycle));
+    assert.throws(
+      () => verifyPreloadBundle(validPreload + lifecycle.replaceAll('"72px"', '"wrong"')),
+      /incorrect macOS inset/,
+    );
+  });
+
+  it("does not swallow errors in preload lifecycle callbacks", () => {
+    for (const event of ["DOMContentLoaded", "resize"]) {
+      assert.throws(
+        () =>
+          verifyPreloadBundle(
+            validPreload +
+              `
+          if (process.platform === "darwin") window.addEventListener("${event}", () => {
+            throw new Error("callback failed");
+          });
+        `,
+          ),
+        /callback failed/,
+      );
+    }
+  });
+
   it("rejects required API names that only appear in strings", () => {
     assert.throws(
       () =>

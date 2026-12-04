@@ -13,7 +13,7 @@ concurrency:
 
 jobs:
   build:
-    if: github.event.repository.private == true
+    if: github.repository == 'ptnp-j4mes/T3-Agent-Hub' && github.event.repository.private == false
     runs-on: macos-15
     timeout-minutes: 45
     environment: agent-hub-release
@@ -67,8 +67,15 @@ jobs:
           npm ci --prefix integrations/relay
           npm ci --prefix integrations/harness
           rustup target add aarch64-apple-darwin
+      - name: Audit integration production dependencies
+        run: |
+          npm audit --prefix integrations/desktop-commander --omit=dev --audit-level=high
+          npm audit --prefix integrations/harness --omit=dev --audit-level=high
+          npm audit --prefix integrations/relay --omit=dev --audit-level=high
       - name: Regression tests
         run: |
+          npm test --prefix integrations/harness
+          npm test --prefix integrations/relay
           vp test run apps/desktop/src/updates/agentHubRelease.test.ts apps/desktop/src/updates/DesktopUpdates.test.ts apps/desktop/src/updates/DesktopRemoteUpdates.test.ts scripts/build-desktop-artifact.test.ts
           node --test integrations/harness/conversation-history.test.mjs
       - name: Build signed, notarized release
@@ -137,7 +144,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          [[ "$(gh repo view "$GITHUB_REPOSITORY" --json visibility --jq .visibility)" == PRIVATE ]]
+          [[ "$GITHUB_REPOSITORY" == "ptnp-j4mes/T3-Agent-Hub" ]]
+          [[ "$(gh repo view "$GITHUB_REPOSITORY" --json visibility --jq .visibility)" == PUBLIC ]]
           version="${GITHUB_REF_NAME#v}"
           test -f "release/latest-mac.yml"
           test -f "release/T3-Agent-Hub-$version-arm64.zip"
