@@ -21,6 +21,9 @@ describe("Agent Manager desktop sender policy", () => {
       expect(isTrustedManagerRenderer(event), url).toBe(false);
     }
     const history = (operation: string) => ({ action: "manager", input: { operation } });
+    frame.url = "t3code://app/";
+    expect(isTrustedManagerRenderer(event, history("conversation-list"))).toBe(true);
+    expect(isTrustedManagerRenderer(event, { action: "grant-full-access" })).toBe(false);
     frame.url = "t3code://app/#/";
     expect(isTrustedManagerRenderer(event, history("conversation-list"))).toBe(true);
     expect(isTrustedManagerRenderer(event, history("conversation-get"))).toBe(true);

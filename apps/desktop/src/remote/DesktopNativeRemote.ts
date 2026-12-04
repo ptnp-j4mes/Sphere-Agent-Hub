@@ -47,7 +47,7 @@ export function isTrustedManagerRenderer(event: IpcMainInvokeEvent, request?: un
       u.host === "app" &&
       u.pathname === "/" &&
       (/^#\/settings\/agent-manager\/?(?:[?#]|$)/.test(u.hash) ||
-        (!/^#\/(?:settings|usage|pull-requests)(?:[/?#]|$)/.test(u.hash) && /^#\//.test(u.hash) && isHistoryRequest(request))) &&
+        (!/^#\/(?:settings|usage|pull-requests)(?:[/?#]|$)/.test(u.hash) && (u.hash === "" || /^#\//.test(u.hash)) && isHistoryRequest(request))) &&
       !u.username &&
       !u.password
     );
