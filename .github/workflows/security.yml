@@ -1,0 +1,54 @@
+name: Agent Hub security audit
+on:
+  pull_request:
+  push:
+    branches: [main]
+    paths:
+      - 'integrations/**'
+      - '.github/workflows/security.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: security-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+jobs:
+  audit:
+    name: Integration dependency audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout exact workflow commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GIT_TERMINAL_PROMPT: "0"
+        run: |
+          set -euo pipefail
+          git init .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
+          git fetch --no-tags --depth=1 origin "$GITHUB_SHA"
+          unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0
+          git sparse-checkout set --no-cone '/*' '!/.repos/'
+          git checkout --detach FETCH_HEAD
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.13.1'
+      - name: Check relay and workflow secret files are not tracked
+        shell: bash
+        run: |
+          set -euo pipefail
+          git ls-files integrations .github | python3 -c 'import sys,pathlib; paths=[p.strip() for p in sys.stdin]; bad=[p for p in paths if (pathlib.PurePosixPath(p).name in {".env",".env.local",".env.production","id_rsa","id_ed25519"} or pathlib.PurePosixPath(p).suffix in {".p12",".pfx",".p8",".key"})]; print("Tracked sensitive-file candidates:", len(bad)); sys.exit(bool(bad))'
+      - name: Audit locked production dependencies
+        run: |
+          result=0
+          for dir in integrations/relay integrations/harness integrations/desktop-commander; do
+            echo "Auditing $dir"
+            npm audit --prefix "$dir" --omit=dev --audit-level=high || result=1
+          done
+          exit "$result"

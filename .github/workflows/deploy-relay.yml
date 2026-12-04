@@ -1,95 +1,70 @@
-name: Deploy T3 Connect relay
-
+name: Prepare Agent Hub self-hosted relay
 on:
-  push:
-    branches:
-      - main
-  # Redeploys main after a variable or secret change. Alchemy redeploys the
-  # Worker when a value it reads changes, so force is rarely needed, and it
-  # replaces the Postgres runtime role (alchemy-run/alchemy#1832).
   workflow_dispatch:
     inputs:
-      force:
-        description: Redeploy every resource, including ones with no detected changes. Replaces the Postgres runtime role.
-        type: boolean
-        default: false
+      ref_note:
+        description: Optional reason for preparing a production release
+        type: string
+        required: false
 
 permissions:
   contents: read
-  id-token: none
-  statuses: write
-
 concurrency:
-  group: relay-production
+  group: agent-hub-relay-preparation
   cancel-in-progress: false
 
 jobs:
-  deploy_relay:
-    name: Deploy production relay
-    # A manual run from another branch would deploy that branch to production.
+  prepare:
+    name: Test and package self-hosted relay
     if: github.ref == 'refs/heads/main'
-    runs-on: blacksmith-8vcpu-ubuntu-2404
-    timeout-minutes: 15
-    environment:
-      name: production
-    env:
-      CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-      PLANETSCALE_ORGANIZATION: ${{ vars.PLANETSCALE_ORGANIZATION }}
-      AXIOM_ORG_ID: ${{ vars.AXIOM_ORG_ID }}
-      RELAY_DOMAIN: ${{ vars.RELAY_DOMAIN }}
-      RELAY_API_ZONE_NAME: ${{ vars.RELAY_API_ZONE_NAME }}
-      RELAY_TUNNEL_ZONE_NAME: ${{ vars.RELAY_TUNNEL_ZONE_NAME }}
-      RELAY_TUNNEL_CLEANUP_MODE: ${{ vars.RELAY_TUNNEL_CLEANUP_MODE }}
-      RELAY_LEGACY_TUNNEL_CLEANUP_MODE: ${{ vars.RELAY_LEGACY_TUNNEL_CLEANUP_MODE }}
-      CLERK_PUBLISHABLE_KEY: ${{ vars.CLERK_PUBLISHABLE_KEY }}
-      CLERK_JWT_AUDIENCE: ${{ vars.CLERK_JWT_AUDIENCE }}
-      APNS_ENVIRONMENT: ${{ vars.APNS_ENVIRONMENT }}
-      APNS_TEAM_ID: ${{ vars.APNS_TEAM_ID }}
-      APNS_KEY_ID: ${{ vars.APNS_KEY_ID }}
-      APNS_BUNDLE_ID: ${{ vars.APNS_BUNDLE_ID }}
-      ALCHEMY_TELEMETRY_DISABLED: "1"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
-      - name: Checkout
-        uses: actions/checkout@v6
-        with:
-          sparse-checkout: |
-            /*
-            !/.repos/
-          sparse-checkout-cone-mode: false
-
-      - name: Setup Vite+
-        uses: voidzero-dev/setup-vp@v1
-        with:
-          node-version-file: package.json
-          cache: true
-          run-install: |
-            args:
-              - --filter=t3code-relay...
-
-      - name: Deploy production relay stage
-        run: vp run --filter t3code-relay deploy --stage prod --yes --no-input ${{ inputs.force && '--force' || '' }}
+      - name: Checkout exact workflow commit
+        shell: bash
         env:
-          # The PublishClientConfig action writes the client env here instead
-          # of the repo-root .env; nothing on the runner reads it.
-          T3CODE_RELAY_CLIENT_CONFIG_ENV: ${{ runner.temp }}/relay-client-config.env
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          PLANETSCALE_API_TOKEN_ID: ${{ secrets.PLANETSCALE_API_TOKEN_ID }}
-          PLANETSCALE_API_TOKEN: ${{ secrets.PLANETSCALE_API_TOKEN }}
-          AXIOM_TOKEN: ${{ secrets.AXIOM_TOKEN }}
-          CLERK_SECRET_KEY: ${{ secrets.CLERK_SECRET_KEY }}
-          APNS_PRIVATE_KEY: ${{ secrets.APNS_PRIVATE_KEY }}
-          FCM_SERVICE_ACCOUNT: ${{ secrets.FCM_SERVICE_ACCOUNT }}
-
-      - name: Publish relay deploy commit status
-        uses: actions/github-script@v8
+          GH_TOKEN: ${{ github.token }}
+          GIT_TERMINAL_PROMPT: "0"
+        run: |
+          set -euo pipefail
+          git init .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
+          git fetch --no-tags --depth=1 origin "$GITHUB_SHA"
+          unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0
+          git sparse-checkout set --no-cone '/*' '!/.repos/'
+          git checkout --detach FETCH_HEAD
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+      - uses: actions/setup-node@v4
         with:
-          script: |
-            await github.rest.repos.createCommitStatus({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              sha: context.sha,
-              state: "success",
-              context: "Relay deploy / production",
-              description: "Relay production deploy completed.",
-              target_url: `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`,
-            });
+          node-version: '24.13.1'
+      - name: Test relay
+        run: |
+          npm ci --prefix integrations/relay
+          npm test --prefix integrations/relay
+      - name: Build and smoke test Linux relay image
+        env:
+          RELAY_SMOKE_IMAGE: t3-agent-hub-relay:${{ github.sha }}
+        run: bash integrations/relay/deploy/smoke-image.sh
+      - name: Package verified image and exact source
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/agent-hub-relay"
+          out="$RUNNER_TEMP/agent-hub-relay"
+          docker save "t3-agent-hub-relay:$GITHUB_SHA" | gzip -c > "$out/relay-linux-amd64.tar.gz"
+          git archive --format=tar.gz --prefix=relay/ "$GITHUB_SHA:integrations/relay" > "$out/relay-source.tar.gz"
+          printf '%s\n' "$GITHUB_SHA" > "$out/COMMIT"
+          (cd "$out" && sha256sum relay-linux-amd64.tar.gz relay-source.tar.gz COMMIT > SHA256SUMS)
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: agent-hub-relay-${{ github.sha }}
+          path: ${{ runner.temp }}/agent-hub-relay/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Record deployment boundary
+        run: |
+          echo '### Relay image prepared (not deployed)' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Apply the verified artifact to the authorized self-hosted server using docs/agent-hub-ci-deployment.md. No production host or credentials are assumed.' >> "$GITHUB_STEP_SUMMARY"
