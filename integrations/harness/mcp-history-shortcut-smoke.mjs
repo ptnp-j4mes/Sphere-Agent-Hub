@@ -101,7 +101,8 @@ try {
   delete env.VITE_DEV_SERVER_URL;
   electron = await _electron.launch({
     executablePath: path.join(appPath, "Contents/MacOS/T3 Agent Hub"),
-    args: [],
+    // The synthetic HOME must not open the real macOS Keychain.
+    args: ["--use-mock-keychain", "--password-store=basic"],
     env,
     timeout: 45000,
   });
@@ -112,6 +113,7 @@ try {
     await new Promise((r) => setTimeout(r, 500));
   }
   assert.ok(page, "Missing app main window");
+  page.setDefaultTimeout(20000);
   const paths = await electron.evaluate(({ app }) => ({
     userData: app.getPath("userData"),
     home: process.env.HOME,
@@ -144,7 +146,8 @@ try {
   await dialog.getByText("git status --short", { exact: true }).waitFor();
   if (process.env.T3_HISTORY_SCREENSHOT)
     await page.screenshot({ path: process.env.T3_HISTORY_SCREENSHOT });
-  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  // A provider-update toast can cover the close icon; use the supported keyboard dismissal.
+  await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "hidden" });
   assert.equal(page.url(), url, "Shortcut must not navigate away");
   await electron.evaluate(({ BrowserWindow }) =>
