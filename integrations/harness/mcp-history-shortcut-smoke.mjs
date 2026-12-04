@@ -6,6 +6,7 @@ import path from "node:path";
 import os from "node:os";
 import net from "node:net";
 import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createRequire } from "node:module";
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -53,8 +54,15 @@ try {
     1,
   );
   history.historyNote(folder, a, "History shortcut fixture", "user");
+  const legacy = history.historyStart(folder, a, "t3_dc_read_file");
+  history.historyFinish(folder, a, legacy, "completed");
+  // Simulate a pre-activity-detail record using only this disposable fixture.
+  const fixtureDb = new DatabaseSync(path.join(folder, "conversation-history", "history.sqlite"));
+  fixtureDb.prepare("DELETE FROM event_details WHERE seq=?").run(legacy);
+  fixtureDb.close();
   const id = "11111111-2222-4333-8444-555555555555";
   const seq = history.historyStart(folder, a, "t3_commander_start_process", {
+    goal: "Review changed files",
     program: "git",
     args: ["status", "--short"],
     cwd: ".",
@@ -135,15 +143,40 @@ try {
   await dialog.getByRole("button", { name: /History shortcut fixture/ }).click();
   await dialog.getByText("git status --short", { exact: true }).waitFor();
   await dialog.getByText("Job: completed", { exact: true }).waitFor();
-  await dialog.getByText("Terminal output · exit 0", { exact: true }).click();
   await dialog.getByText("M src/example.ts", { exact: true }).waitFor();
-  await dialog.getByText("File changes · 1", { exact: true }).click();
+  await dialog.getByText("Review changed files", { exact: true }).waitFor();
+  await dialog.getByText("Newest first", { exact: false }).waitFor();
+  const timeline = dialog.getByLabel("Conversation timeline");
+  const body = await timeline.innerText();
+  assert.ok(
+    body.indexOf("git status --short") < body.indexOf("t3_dc_read_file"),
+    "Newest event must appear before legacy event",
+  );
+  await dialog.getByText("Legacy log", { exact: true }).waitFor();
+  await dialog.getByLabel("Filter activity").selectOption("detailed");
+  assert.equal(await timeline.getByText("Legacy log", { exact: true }).count(), 0);
+  await dialog.getByRole("button", { name: "Jump to latest", exact: true }).click();
+  await dialog.getByText("Legacy log", { exact: true }).waitFor();
   await dialog.getByText("src/example.ts", { exact: true }).waitFor();
   await dialog.getByText("+new", { exact: true }).waitFor();
   await dialog.getByLabel("Filter activity").selectOption("errors");
   await dialog.getByText("No matching activity on this page.", { exact: true }).waitFor();
   await dialog.getByLabel("Filter activity").selectOption("commands");
   await dialog.getByText("git status --short", { exact: true }).waitFor();
+  const next = history.historyStart(folder, a, "t3_commander_start_process", {
+    command: "echo live-history-fixture",
+  });
+  history.historyFinish(folder, a, next, "completed", {
+    structuredContent: { commandResult: { exitCode: 0, stdout: "live-history-fixture" } },
+  });
+  await timeline
+    .getByText("echo live-history-fixture", { exact: true })
+    .waitFor({ timeout: 15000 });
+  assert.ok(
+    (await timeline.innerText()).indexOf("echo live-history-fixture") <
+      (await timeline.innerText()).indexOf("git status --short"),
+    "Live event must appear first",
+  );
   if (process.env.T3_HISTORY_SCREENSHOT)
     await page.screenshot({ path: process.env.T3_HISTORY_SCREENSHOT });
   // A provider-update toast can cover the close icon; use the supported keyboard dismissal.
@@ -169,7 +202,7 @@ try {
   await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "hidden" });
   console.log(
-    "PASS: packaged desktop shortcut, isolated local history, commands, results, diff, filtering, close and narrow dialog.",
+    "PASS: packaged desktop shortcut, newest-first history, goal, visible output/diff, legacy filters, jump to latest, live refresh, close and narrow dialog.",
   );
 } finally {
   if (electron) await electron.close();

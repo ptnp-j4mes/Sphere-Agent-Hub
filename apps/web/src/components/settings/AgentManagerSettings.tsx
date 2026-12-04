@@ -28,6 +28,8 @@ import {
   CopyIcon,
   EllipsisIcon,
   FileJsonIcon,
+  FilePenLineIcon,
+  FileSearchIcon,
   InfoIcon,
   LoaderCircleIcon,
   MessagesSquareIcon,
@@ -1239,6 +1241,13 @@ const historyDate = new Intl.DateTimeFormat(undefined, {
   year: "numeric",
 });
 const historyTime = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
+const historyEventTime = new Intl.DateTimeFormat(undefined, {
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+});
+const hasHistoryDetails = (event: HistoryEvent) =>
+  Boolean(event.request || event.response || event.execution);
 const historyStatus = {
   completed: { label: "Completed", icon: CheckCircle2Icon, color: "text-success-foreground" },
   failed: { label: "Failed", icon: CircleAlertIcon, color: "text-destructive-foreground" },
@@ -1255,10 +1264,20 @@ function HistorySource({ source }: { source: HistoryRow["source"] }) {
     </span>
   );
 }
-type HistoryFilter = "all" | "commands" | "files" | "errors" | "jobs" | "notes";
+type HistoryFilter =
+  | "all"
+  | "detailed"
+  | "legacy"
+  | "commands"
+  | "files"
+  | "errors"
+  | "jobs"
+  | "notes";
 function matchesHistoryFilter(event: HistoryEvent, filter: HistoryFilter) {
   const name = event.tool ?? "";
   if (filter === "all") return true;
+  if (filter === "detailed") return event.kind === "tool" && hasHistoryDetails(event);
+  if (filter === "legacy") return event.kind === "tool" && !hasHistoryDetails(event);
   if (filter === "notes") return event.kind !== "tool";
   if (filter === "commands")
     return (
@@ -1286,6 +1305,39 @@ function HistoryEventRow({ event }: { event: HistoryEvent }) {
   if (event.kind === "tool") {
     const duration = event.finished === null ? null : Math.max(0, event.finished - event.created);
     const request = event.request;
+    const tool = event.tool ?? "";
+    const goal = typeof request?.goal === "string" ? request.goal : null;
+    const isProcess = /process|command/.test(tool) || event.execution?.kind === "command";
+    const isFile = /file|edit_block|snapshot/.test(tool);
+    const isEdit = /edit|write|delete|move|apply|create|submit_result/.test(tool);
+    const isError = matchesHistoryFilter(event, "errors");
+    const EventIcon = isError
+      ? CircleAlertIcon
+      : isProcess
+        ? TerminalIcon
+        : isFile
+          ? isEdit
+            ? FilePenLineIcon
+            : FileSearchIcon
+          : ActivityIcon;
+    const eventLabel = /read_process_output/.test(tool)
+      ? "Read process output"
+      : /interact_with_process/.test(tool)
+        ? "Process input"
+        : /start_process|run_command/.test(tool)
+          ? "Run command"
+          : /force_terminate|kill_process/.test(tool)
+            ? "Stop process"
+            : isFile
+              ? isEdit
+                ? "File change"
+                : "File access"
+              : isProcess
+                ? "Process activity"
+                : "Tool call";
+    const target = [request?.file, request?.path, request?.file_path].find(
+      (value): value is string => typeof value === "string",
+    );
     const command =
       typeof request?.command === "string"
         ? request.command
@@ -1311,14 +1363,17 @@ function HistoryEventRow({ event }: { event: HistoryEvent }) {
       (typeof event.response?.phase === "string" ? event.response.phase : undefined);
     return (
       <div className="flex min-w-0 items-start gap-2 rounded-lg border border-border/60 bg-card/60 px-3 py-2.5">
-        <span className="grid size-7 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground">
-          <TerminalIcon aria-hidden="true" className="size-3.5" />
+        <span
+          className={cn(
+            "grid size-8 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground",
+            isError && "text-destructive-foreground",
+          )}
+        >
+          <EventIcon aria-hidden="true" className="size-4" />
         </span>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <span className="break-all font-mono text-xs font-medium">
-              {event.tool ?? "Tool call"}
-            </span>
+            <span className="text-sm font-semibold">{eventLabel}</span>
             <span className={cn("inline-flex items-center gap-1 text-2xs", status.color)}>
               <StatusIcon
                 aria-hidden="true"
@@ -1329,28 +1384,56 @@ function HistoryEventRow({ event }: { event: HistoryEvent }) {
               />
               {status.label}
             </span>
+            {!hasHistoryDetails(event) && (
+              <Badge
+                variant="secondary"
+                title="Only tool metadata was recorded; detailed payloads are unavailable."
+              >
+                Legacy log
+              </Badge>
+            )}
+            <span className="ml-auto text-2xs tabular-nums text-muted-foreground">
+              {historyEventTime.format(event.created)}
+            </span>
           </div>
-          <p className="mt-0.5 text-2xs tabular-nums text-muted-foreground">
-            {historyTime.format(event.created)}
+          <p className="mt-0.5 break-all font-mono text-2xs text-muted-foreground">
+            {event.tool ?? "Unknown tool"}
             {duration === null
               ? ""
               : duration < 1000
                 ? ` · ${duration} ms`
                 : ` · ${(duration / 1000).toFixed(1)} s`}
           </p>
+          {goal && (
+            <div className="mt-2 min-w-0 rounded-md border border-border/60 bg-background/50 px-2.5 py-2">
+              <p className="mb-1 flex items-center gap-1.5 text-2xs font-medium text-muted-foreground">
+                <BotIcon className="size-3" /> Goal from MCP client
+              </p>
+              <p className="max-h-24 overflow-auto whitespace-pre-wrap break-words text-xs [overflow-wrap:anywhere]">
+                {goal}
+              </p>
+            </div>
+          )}
+          {target && !command && (
+            <div className="mt-2 break-all rounded-md bg-muted/40 px-2.5 py-2 font-mono text-xs">
+              {target}
+            </div>
+          )}
           {command && (
             <div className="mt-2 min-w-0 rounded-md bg-muted/40 px-2.5 py-2">
               <div className="mb-1 flex items-center gap-1.5 text-2xs font-medium text-muted-foreground">
                 <TerminalIcon className="size-3" /> Command
               </div>
-              <code className="block whitespace-pre-wrap break-all text-xs">{command}</code>
+              <code className="block max-h-32 overflow-auto whitespace-pre-wrap break-words text-xs [overflow-wrap:anywhere]">
+                {command}
+              </code>
               {typeof request?.cwd === "string" && (
                 <p className="mt-1 break-all text-2xs text-muted-foreground">cwd: {request.cwd}</p>
               )}
             </div>
           )}
           {(output || dcOutput?.outputPreview !== undefined) && (
-            <details className="mt-2 min-w-0 rounded-md border border-border/60">
+            <details open className="mt-2 min-w-0 rounded-md border border-border/60">
               <summary className="cursor-pointer px-2 py-1.5 text-xs font-medium">
                 Terminal output
                 {typeof (output?.exitCode ?? dcOutput?.exitCode) === "number"
@@ -1373,7 +1456,7 @@ function HistoryEventRow({ event }: { event: HistoryEvent }) {
                     typeof value === "string" && (
                       <div key={label}>
                         <p className="text-2xs text-muted-foreground">{label}</p>
-                        <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-all rounded bg-muted/40 p-2 text-xs">
+                        <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-words rounded bg-muted/40 p-2 text-xs [overflow-wrap:anywhere]">
                           {value || "(empty)"}
                         </pre>
                       </div>
@@ -1401,7 +1484,10 @@ function HistoryEventRow({ event }: { event: HistoryEvent }) {
             </div>
           )}
           {event.execution?.fileActivity && (
-            <details className="mt-2 min-w-0 rounded-md border border-border/60 bg-background/40">
+            <details
+              open={event.execution.fileActivity.changes.length > 0}
+              className="mt-2 min-w-0 rounded-md border border-border/60 bg-background/40"
+            >
               <summary className="cursor-pointer px-2 py-1.5 text-xs font-medium">
                 File changes · {event.execution.fileActivity.changes.length}
               </summary>
@@ -1536,6 +1622,8 @@ function ConversationPanel(p: HistoryContext) {
   const [mutating, setMutating] = useState(false);
   const [copyStatus, setCopyStatus] = useState("");
   const [mobileList, setMobileList] = useState(true);
+  const timelineRef = useRef<HTMLDivElement>(null);
+  const followTop = useRef(true);
   const list = useHistoryData<HistoryRow[]>(
     p,
     "conversation-list",
@@ -1564,9 +1652,25 @@ function ConversationPanel(p: HistoryContext) {
     false,
   );
   const selectedPage = page.data?.conversation.id === selectedId ? page.data : undefined;
-  const visibleEvents = (selectedPage?.events ?? []).filter((event) =>
-    matchesHistoryFilter(event, activityFilter),
-  );
+  // Keep the history API's chronological ordering and pagination contract intact.
+  const visibleEvents = (selectedPage?.events ?? [])
+    .filter((event) => matchesHistoryFilter(event, activityFilter))
+    .reverse();
+  const newestSeq = visibleEvents[0]?.seq;
+  const scrollToLatest = useCallback(() => {
+    followTop.current = true;
+    timelineRef.current?.scrollTo({ top: 0 });
+  }, []);
+  useEffect(scrollToLatest, [selectedId, pageBefore, activityFilter, scrollToLatest]);
+  useEffect(() => {
+    if (followTop.current) timelineRef.current?.scrollTo({ top: 0 });
+  }, [newestSeq]);
+  const jumpToLatest = () => {
+    setBefore(undefined);
+    setActivityFilter("all");
+    scrollToLatest();
+    p.refresh();
+  };
   const resetSelection = () => {
     setBefore(undefined);
     setDestination("");
@@ -1953,9 +2057,16 @@ function ConversationPanel(p: HistoryContext) {
                 <div className="flex items-center justify-between gap-2 px-4 pt-3 text-2xs text-muted-foreground">
                   <span className="inline-flex items-center gap-1.5">
                     <Clock3Icon className="size-3" aria-hidden="true" />
-                    {pageBefore === undefined ? "Latest activity" : "Older activity"}
+                    {pageBefore === undefined
+                      ? "Latest activity · Newest first"
+                      : "Older activity · Newest first"}
                   </span>
-                  <span role="status">{copyStatus}</span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span role="status">{copyStatus}</span>
+                    <Button size="xs" variant="outline" onClick={jumpToLatest}>
+                      <ChevronUpIcon /> Jump to latest
+                    </Button>
+                  </div>
                 </div>
                 <div className="px-4 pt-2">
                   <Choice
@@ -1964,6 +2075,8 @@ function ConversationPanel(p: HistoryContext) {
                     onChange={(value) => setActivityFilter(value as HistoryFilter)}
                     options={[
                       ["all", "All activity"],
+                      ["detailed", "Detailed logs"],
+                      ["legacy", "Legacy logs"],
                       ["commands", "Commands"],
                       ["files", "Files"],
                       ["errors", "Errors"],
@@ -1974,6 +2087,10 @@ function ConversationPanel(p: HistoryContext) {
                 </div>
                 <div
                   aria-label="Conversation timeline"
+                  ref={timelineRef}
+                  onScroll={(event) => {
+                    followTop.current = event.currentTarget.scrollTop < 24;
+                  }}
                   className="max-h-[35rem] min-h-[18rem] min-w-0 flex-1 space-y-4 overflow-y-auto px-3 py-4 @min-[700px]/history:px-5 [scrollbar-gutter:stable]"
                 >
                   {visibleEvents.length === 0 ? (
@@ -2015,7 +2132,7 @@ function ConversationPanel(p: HistoryContext) {
                       setNoteSeq("");
                     }}
                   >
-                    <ChevronUpIcon />
+                    <ChevronDownIcon />
                     Older events
                   </Button>
                   <Button
@@ -2025,9 +2142,10 @@ function ConversationPanel(p: HistoryContext) {
                     onClick={() => {
                       setBefore(undefined);
                       setNoteSeq("");
+                      scrollToLatest();
                     }}
                   >
-                    <ChevronDownIcon />
+                    <ChevronUpIcon />
                     Latest events
                   </Button>
                 </div>
