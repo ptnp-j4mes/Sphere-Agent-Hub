@@ -1,5 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { EnvironmentId } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -108,6 +109,7 @@ it.effect(
       yield* fs.writeFileString(grant, configText.replace('"enabled":true', '"enabled":false'));
       expect((yield* call("t3_desktop_list_files", {})).isError).toBe(true);
     }).pipe(
+      Effect.provideService(HostProcess.Platform, HostProcess.Platform.defaultValue()),
       Effect.provide(
         McpHttpServer.layerDesktopCommanderToolkit.pipe(
           Layer.provideMerge(McpServer.McpServer.layer),

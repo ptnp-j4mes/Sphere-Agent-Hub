@@ -5,7 +5,7 @@
 - CI: focused Agent Hub regression, macOS desktop/web/server typechecks,
   lint, MCP/IPC/updater tests, desktop bundle build and Linux relay smoke.
   The aggregate Check job requires both core and runtime jobs to pass.
-- Agent Hub signed release: macOS ARM64 private signed releases, triggered
+- Agent Hub signed release: macOS ARM64 public signed releases, triggered
   by explicit v*-agenthub.* tags. See agent-hub-auto-release.md for signing.
 - Prepare Agent Hub self-hosted relay: manual, main-only test/build/package
   workflow. It produces artifacts; it does not declare a production deployment.
@@ -70,4 +70,4 @@ Historical failed/cancelled deployment records remain on GitHub. New
 production deployment success must be based on the actual server health,
 not an artifact build. Real production host access and automation credentials
 are not configured by this change. Signed Agent Hub releases still require
-Apple signing/notarization credentials and a client read-only token.
+Apple signing/notarization credentials; public downloads do not require a client token.

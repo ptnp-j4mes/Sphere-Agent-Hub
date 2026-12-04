@@ -7,8 +7,9 @@ describe("Standalone Harness MCP public contracts", () => {
   it("keeps the complete reviewed catalog with no duplicate names", () => {
     expect(inputs.map((x) => x.name).sort()).toEqual([...EXPECTED_HARNESS_TOOLS]);
   });
-  for (const { name, schema, input } of inputs) {
-    it(name + " accepts a schema-valid input and rejects wrong root/required types", () => {
+  it.each(inputs)(
+    "$name accepts a schema-valid input and rejects wrong root/required types",
+    ({ schema, input }) => {
       const validate = new AjvJsonSchemaValidator().getValidator(schema as JsonSchemaType);
       expect(validate(input).valid).toBe(true);
       expect(validate(null).valid).toBe(false);
@@ -17,6 +18,6 @@ describe("Standalone Harness MCP public contracts", () => {
         delete missing[key];
         expect(validate(missing).valid, key + " required").toBe(false);
       }
-    });
-  }
+    },
+  );
 });

@@ -350,7 +350,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       provider: "github",
       owner: "owner",
       repo: "repo",
-      private: true,
+      private: false,
       releaseType: "release",
       channel: "latest",
     });
@@ -376,7 +376,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       ),
     ),
   );
-  it.effect("creates a signed private Agent Hub feed without inheriting upstream channels", () =>
+  it.effect("creates a signed public Agent Hub feed without inheriting upstream channels", () =>
     Effect.gen(function* () {
       const config = yield* createBuildConfig(
         "mac",
@@ -390,9 +390,9 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       assert.deepStrictEqual(config.publish, [
         {
           provider: "github",
-          owner: "owner",
-          repo: "private",
-          private: true,
+          owner: "ptnp-j4mes",
+          repo: "T3-Agent-Hub",
+          private: false,
           releaseType: "release",
           channel: "latest",
         },
@@ -404,7 +404,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         ConfigProvider.layer(
           ConfigProvider.fromEnv({
             env: {
-              T3_AGENT_HUB_UPDATE_REPOSITORY: "owner/private",
+              T3_AGENT_HUB_UPDATE_REPOSITORY: "ptnp-j4mes/T3-Agent-Hub",
               GITHUB_REPOSITORY: "owner/upstream",
             },
           }),

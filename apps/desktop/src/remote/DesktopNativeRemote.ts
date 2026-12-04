@@ -1,5 +1,5 @@
 import type { IpcMainInvokeEvent, WebContents } from "electron";
-import { pathToFileURL } from "node:url";
+import * as NodeURL from "node:url";
 
 interface NativeRemoteOptions {
   readonly modulePath: string;
@@ -23,14 +23,20 @@ export function registerNativeManagerRenderer(contents: WebContents) {
   trustedManagerRenderers.add(contents);
 }
 const historyOperations = new Set([
-  "conversation-list", "conversation-get", "conversation-archive",
-  "conversation-delete", "conversation-handoff",
+  "conversation-list",
+  "conversation-get",
+  "conversation-archive",
+  "conversation-delete",
+  "conversation-handoff",
 ]);
 function isHistoryRequest(request: unknown): boolean {
   if (!request || typeof request !== "object") return false;
   const r = request as { action?: unknown; input?: { operation?: unknown } };
-  return r.action === "manager" && typeof r.input?.operation === "string" &&
-    historyOperations.has(r.input.operation);
+  return (
+    r.action === "manager" &&
+    typeof r.input?.operation === "string" &&
+    historyOperations.has(r.input.operation)
+  );
 }
 export function isTrustedManagerRenderer(event: IpcMainInvokeEvent, request?: unknown): boolean {
   try {
@@ -47,7 +53,9 @@ export function isTrustedManagerRenderer(event: IpcMainInvokeEvent, request?: un
       u.host === "app" &&
       u.pathname === "/" &&
       (/^#\/settings\/agent-manager\/?(?:[?#]|$)/.test(u.hash) ||
-        (!/^#\/(?:settings|usage|pull-requests)(?:[/?#]|$)/.test(u.hash) && (u.hash === "" || /^#\//.test(u.hash)) && isHistoryRequest(request))) &&
+        (!/^#\/(?:settings|usage|pull-requests)(?:[/?#]|$)/.test(u.hash) &&
+          (u.hash === "" || /^#\//.test(u.hash)) &&
+          isHistoryRequest(request))) &&
       !u.username &&
       !u.password
     );
@@ -73,7 +81,7 @@ function remote(): Promise<NativeRemotePanel> {
     panel = (async () => {
       const module: {
         createNativePanel: (options: NativeRemoteOptions) => NativeRemotePanel;
-      } = await import(/* @vite-ignore */ pathToFileURL(options.modulePath).href);
+      } = await import(/* @vite-ignore */ NodeURL.pathToFileURL(options.modulePath).href);
       return module.createNativePanel(options);
     })().catch((error) => {
       panel = undefined;
@@ -90,7 +98,7 @@ function harness(): Promise<NativeRemotePanel> {
     harnessPanel = (async () => {
       const module: {
         createHarnessPanel: (options: NativeRemoteOptions) => NativeRemotePanel;
-      } = await import(/* @vite-ignore */ pathToFileURL(options.harnessModulePath).href);
+      } = await import(/* @vite-ignore */ NodeURL.pathToFileURL(options.harnessModulePath).href);
       return module.createHarnessPanel({
         ...options,
         isTrustedManagerRenderer,

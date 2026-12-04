@@ -36,7 +36,7 @@ jobs:
           [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
       - uses: actions/setup-node@v4
         with:
-          node-version: '24.13.1'
+          node-version: "24.13.1"
       - name: Install integration dependencies
         run: |
           npm ci --prefix integrations/desktop-commander
@@ -93,7 +93,7 @@ jobs:
         run: vp lint apps/desktop/src apps/server/src apps/web/src packages/contracts/src packages/shared/src scripts
       - name: MCP, IPC and updater tests
         run: |
-          vp test run apps/server/src/mcp apps/desktop/src/remote/DesktopNativeRemote.test.ts apps/desktop/src/updates scripts/build-desktop-artifact.test.ts
+          vp test run apps/server/src/mcp apps/desktop/src/remote/DesktopNativeRemote.test.ts apps/desktop/src/updates apps/desktop/scripts/verify-preload-bundle.test.mjs scripts/build-desktop-artifact.test.ts
       - name: Build desktop bundles
         run: |
           vp run build:desktop

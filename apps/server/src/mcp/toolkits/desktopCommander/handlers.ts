@@ -1,5 +1,6 @@
 import { OrchestratorMcpFailure } from "@t3tools/contracts";
 import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
 import * as FileSystem from "effect/FileSystem";
@@ -69,6 +70,7 @@ function loadLocalGrant(env: NodeJS.ProcessEnv) {
     if (!env.T3_AGENT_HUB_DC_CONFIG) return env;
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
+    const platform = yield* HostProcess.Platform;
     const file = env.T3_AGENT_HUB_DC_CONFIG;
     if (!path.isAbsolute(file)) return yield* denied();
     const canonical = yield* fs.realPath(file).pipe(Effect.mapError(denied));
@@ -77,7 +79,7 @@ function loadLocalGrant(env: NodeJS.ProcessEnv) {
       canonical !== file ||
       stat.type !== "File" ||
       Number(stat.size) > 16 * 1024 ||
-      (process.platform !== "win32" && (stat.mode & 0o077) !== 0)
+      (platform !== "win32" && (stat.mode & 0o077) !== 0)
     )
       return yield* denied();
     const grant = yield* fs

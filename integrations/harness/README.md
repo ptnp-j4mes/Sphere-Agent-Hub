@@ -96,6 +96,7 @@ It imports only the local text/line-ending/fuzzy/rename/atomic-write core.
 It does not launch the DC server, use DC cloud, or enable DC telemetry.
 
 New MCP tools (MCP Driven only):
+
 - t3_commander_edit_files: submit exact edits to 2-16 existing source files
   in one job, without separate remote plan and artifact calls. Each file
   accepts 1-16 unique oldText/newText edits and an optional sourceHash to
@@ -156,7 +157,7 @@ Choose MCP Driven, select a dedicated workspace, and grant the intended
 OAuth session. In Supervised Access, call a t3_dc_* tool; select its queued job in the local
 Harness panel and inspect its entire argument JSON before selecting Review
 and run DC tool. The first approved operation opens a persistent local
-worker from the pinned DC 0.3.4 runtime (auto-extracted from the packaged
+worker from the pinned DC 0.3.5 runtime (auto-extracted from the packaged
 archive if missing). T3 calls upstream filesystem, search, edit and
 terminal handlers through a private stdio MCP adapter; the public DC
 server and feedback routes are not started. No model call is involved.
@@ -232,7 +233,6 @@ Rebuild the vendored distribution from the local fork with the pinned
 TypeScript 6.0.3 and fastest-levenshtein 1.0.16 packages into a new directory,
 compare against the vendored distribution, and review before replacing it.
 
-
 ## Native external MCP gateway (Standalone)
 
 MCP Driven can discover and call other MCP servers directly without Codex,
@@ -255,12 +255,12 @@ Use these MCP tools from the authorized external client:
 
 Defaults:
 
-| Server | Transport | Scope |
-| --- | --- | --- |
-| firecrawl | Streamable HTTP, keyless | Public web search and scrape; no file upload |
-| context7 | Streamable HTTP | Resolve library ID and query documentation |
-| sequential-thinking | Bundled STDIO, 2.2.0 | State retained per active workspace/profile/OAuth owner |
-| memory | Bundled STDIO, 2.2.2 | Local graph isolated by workspace and OAuth owner; persists across calls |
+| Server              | Transport                | Scope                                                                    |
+| ------------------- | ------------------------ | ------------------------------------------------------------------------ |
+| firecrawl           | Streamable HTTP, keyless | Public web search and scrape; no file upload                             |
+| context7            | Streamable HTTP          | Resolve library ID and query documentation                               |
+| sequential-thinking | Bundled STDIO, 2.2.0     | State retained per active workspace/profile/OAuth owner                  |
+| memory              | Bundled STDIO, 2.2.2     | Local graph isolated by workspace and OAuth owner; persists across calls |
 
 Sequential Thinking has a five-minute idle and fifteen-minute total connection
 lifetime; reconfiguration, grant changes, failures or cancellation close its
@@ -311,9 +311,17 @@ supply SUPABASE_ACCESS_TOKEN securely to the host process):
     "memory": {
       "transport": "stdio",
       "builtin": "memory",
-      "allowTools": ["create_entities", "create_relations", "add_observations",
-                     "read_graph", "search_nodes", "open_nodes",
-                     "delete_entities", "delete_relations", "delete_observations"]
+      "allowTools": [
+        "create_entities",
+        "create_relations",
+        "add_observations",
+        "read_graph",
+        "search_nodes",
+        "open_nodes",
+        "delete_entities",
+        "delete_relations",
+        "delete_observations"
+      ]
     },
     "supabase": {
       "transport": "http",
@@ -359,14 +367,14 @@ completion. `t3_agent_cancel({id})` requests cancellation of a running job.
 A failed or cancelled operation can already have local effects: inspect
 evidence before retrying. No model is started by these tools.
 
-| Phase | MCP tools | Behavior |
-| --- | --- | --- |
-| P0 | `t3_agent_get_result`, `t3_agent_cancel` | Existing job lifecycle, interrupted-job detection, dead-process lock recovery for new-format locks |
-| P1 | `t3_mcp_list_servers`, `t3_mcp_discover`, `t3_mcp_call`, `t3_mcp_get_result`, `t3_mcp_cancel` | Native external MCP gateway |
-| P2 | `t3_context_collect`, `t3_context_search`, `t3_context_code_intelligence`, `t3_context_parallel` | Hierarchical project context, bounded text search, in-memory TS/JS definitions, references and syntax diagnostics, parallel read-only collection |
-| P3 | `t3_skills_list`, `t3_skills_search`, `t3_skills_load`, `t3_skills_read_resource`, `t3_hooks_list`, `t3_hooks_status` | Skill metadata, explicit paged loading, scoped resource reads and host-owned hook policy/evidence |
-| P4 | `t3_task_create`, `t3_task_list`, `t3_task_get`, `t3_task_update`, `t3_task_handoff`, `t3_agent_worktree_create`, `t3_agent_worktree_list` | Durable model-driven task plans, optimistic revisions, child task labels, explicit resume context and detached worktree creation |
-| P5 | `t3_checkpoint_create`, `t3_checkpoint_list`, `t3_checkpoint_restore` | Private source snapshots, hash-guarded restore and automatic pre-apply checkpoints |
+| Phase | MCP tools                                                                                                                                  | Behavior                                                                                                                                         |
+| ----- | ------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| P0    | `t3_agent_get_result`, `t3_agent_cancel`                                                                                                   | Existing job lifecycle, interrupted-job detection, dead-process lock recovery for new-format locks                                               |
+| P1    | `t3_mcp_list_servers`, `t3_mcp_discover`, `t3_mcp_call`, `t3_mcp_get_result`, `t3_mcp_cancel`                                              | Native external MCP gateway                                                                                                                      |
+| P2    | `t3_context_collect`, `t3_context_search`, `t3_context_code_intelligence`, `t3_context_parallel`                                           | Hierarchical project context, bounded text search, in-memory TS/JS definitions, references and syntax diagnostics, parallel read-only collection |
+| P3    | `t3_skills_list`, `t3_skills_search`, `t3_skills_load`, `t3_skills_read_resource`, `t3_hooks_list`, `t3_hooks_status`                      | Skill metadata, explicit paged loading, scoped resource reads and host-owned hook policy/evidence                                                |
+| P4    | `t3_task_create`, `t3_task_list`, `t3_task_get`, `t3_task_update`, `t3_task_handoff`, `t3_agent_worktree_create`, `t3_agent_worktree_list` | Durable model-driven task plans, optimistic revisions, child task labels, explicit resume context and detached worktree creation                 |
+| P5    | `t3_checkpoint_create`, `t3_checkpoint_list`, `t3_checkpoint_restore`                                                                      | Private source snapshots, hash-guarded restore and automatic pre-apply checkpoints                                                               |
 
 Context discovery collects root and ancestor AGENTS.md / CLAUDE.md,
 bounded file names and literal matches. It excludes hidden directories,
@@ -395,9 +403,7 @@ roots are refused. The host may add roots in the private Harness state's
 
 ```json
 {
-  "extraRoots": [
-    { "id": "shared", "path": "/absolute/path/to/trusted/skills" }
-  ]
+  "extraRoots": [{ "id": "shared", "path": "/absolute/path/to/trusted/skills" }]
 }
 ```
 
@@ -427,10 +433,18 @@ Example (replace the workspace with the selected canonical path):
   "hooks": [
     { "id": "session-open", "event": "SessionStart", "effect": "audit" },
     { "id": "session-close", "event": "SessionEnd", "effect": "audit" },
-    { "id": "review-pre", "event": "PreToolUse", "effect": "audit",
-      "match": { "action": "apply" } },
-    { "id": "review-post", "event": "PostToolUse", "effect": "audit",
-      "match": { "action": "apply" } }
+    {
+      "id": "review-pre",
+      "event": "PreToolUse",
+      "effect": "audit",
+      "match": { "action": "apply" }
+    },
+    {
+      "id": "review-post",
+      "event": "PostToolUse",
+      "effect": "audit",
+      "match": { "action": "apply" }
+    }
   ]
 }
 ```
@@ -552,7 +566,6 @@ same controller, folder pickers, native confirmation dialogs, access grants,
 revision checks and file restore guards are reused. Skill previews are
 plain text in a native T3 dialog. Remote access must still be revoked before
 local policy changes.
-
 
 ### MCP diagnostics and live provider checks
 
