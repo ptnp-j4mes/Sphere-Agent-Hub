@@ -36,11 +36,10 @@ import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import { normalizeDesktopUpdateReleaseNotes } from "./releaseNotes.ts";
 import { resolveDefaultDesktopUpdateChannel } from "./updateChannels.ts";
 import {
-  agentHubPrivateFeed,
+  agentHubPublicFeed,
   checkAgentHubJobsBeforeInstall,
   isAgentHubBuild,
   matchesAgentHubBrand,
-  readAgentHubUpdateToken,
 } from "./agentHubRelease.ts";
 import {
   createInitialDesktopUpdateState,
@@ -1091,18 +1090,13 @@ export const make = Effect.gen(function* () {
         environment.isPackaged &&
         Option.isSome(appUpdateYmlConfig)
       ) {
-        const feed = agentHubPrivateFeed(appUpdateYmlConfig.value);
-        const token = feed
-          ? yield* Effect.promise(() => readAgentHubUpdateToken(feed.owner, feed.repo))
-          : null;
-        if (feed && token) {
-          // electron-updater prioritizes GH_TOKEN for private:true. Explicit token alone
-          // selects its private provider without borrowing ambient CLI credentials.
-          yield* electronUpdater.setFeedURL({ ...feed, private: false, token });
+        const feed = agentHubPublicFeed(appUpdateYmlConfig.value);
+        if (feed) {
+          yield* electronUpdater.setFeedURL(feed);
         } else {
           yield* Ref.set(
             agentHubFeedError,
-            "Agent Hub private update feed is not authorized. Add the repository read token to macOS Keychain and restart.",
+            "Agent Hub update feed must point to an explicitly configured public GitHub repository without credentials.",
           );
         }
       } else if (agentHub && !config.mockUpdates && Option.isSome(appUpdateYmlConfig)) {

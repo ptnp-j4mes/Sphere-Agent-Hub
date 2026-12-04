@@ -3,7 +3,7 @@
 Experimental local host tools bundled with the T3 Agent Hub macOS preview.
 The preview uses its own T3 home (~/.t3-agent-hub) and Electron profile.
 The existing T3 orchestrator and its OAuth server remain the remote gateway.
-Desktop Commander 0.3.4 and its MCP SDK run as a local stdio sidecar, with
+Desktop Commander 0.3.5 and its MCP SDK run as a local stdio sidecar, with
 telemetry disabled; no proprietary Desktop Commander relay is included.
 
 ## Set up the macOS preview
@@ -24,6 +24,9 @@ ELECTRON_RUN_AS_NODE=1 "$APP/Contents/MacOS/T3 Agent Hub" "$ADMIN" status
 ```
 
 The packaged init command extracts the bundled runtime locally (no npm install required).
+After upgrading from DC 0.3.4, run this command again for the legacy export
+sidecar: it initializes runtime-export-v3 without replacing existing grants,
+exports or action records. The native harness extracts runtime-v3 automatically.
 It creates ~/.t3-agent-hub/agent-hub/config.json (disabled),
 export/ (only explicitly shareable files) and actions/ (private approval
 records). After approving an external OAuth client in T3, find its exact
@@ -122,7 +125,7 @@ private OpenAI tunnel, not the T3-hosted relay.
    off direct export access; revoke the T3 OAuth session to stop all access.
 5. Use http://127.0.0.1:43973 for the local Hub web interface and configure
    providers in its separate state. Ctrl+C stops both processes.
-   
+
 The launcher smoke test verifies the packaged backend and unauthorized MCP
 rejection. The live Platform tunnel, browser OAuth, provider activation,
 and actual ChatGPT plugin discovery require account-owner setup and have

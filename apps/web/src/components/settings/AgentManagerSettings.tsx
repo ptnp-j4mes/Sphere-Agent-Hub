@@ -1474,10 +1474,7 @@ function HistoryEventRow({ event }: { event: HistoryEvent }) {
                 </span>
               ) : null}
               {event.execution?.checkpointId && (
-                <span
-                  className="break-all text-muted-foreground"
-                  title={event.execution.checkpointId}
-                >
+                <span className="break-all text-muted-foreground">
                   Checkpoint: {event.execution.checkpointId}
                 </span>
               )}

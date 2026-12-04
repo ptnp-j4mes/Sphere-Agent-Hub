@@ -1,5 +1,5 @@
 import { harnessInputs } from "./contract-fixture.ts";
-import { pathToFileURL } from "node:url";
+import * as NodeURL from "node:url";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { EnvironmentId } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
@@ -176,7 +176,7 @@ it.effect("native DC MCP aliases queue owned requests without remote execution o
     expect(status.structuredContent).not.toHaveProperty("dcRequest");
     expect((yield* call("t3_dc_get_result", { id }, other)).isError).toBe(true);
     expect((yield* call("t3_dc_get_config", {})).structuredContent).toMatchObject({
-      version: "0.3.4",
+      version: "0.3.5",
       telemetryEnabled: false,
       hostProcessScope: "owned-worker",
     });
@@ -225,7 +225,7 @@ it.effect("native DC MCP aliases queue owned requests without remote execution o
             setRemote(id: string | null, mode?: string): Promise<void>;
             close(): Promise<void>;
           }>;
-        } = await import(pathToFileURL(controllerModule).href);
+        } = await import(NodeURL.pathToFileURL(controllerModule).href);
         return mod.createHarness({
           folder: state,
           runtimeDir: path.join(base, "sdk"),
@@ -267,7 +267,10 @@ it.effect("native DC MCP aliases queue owned requests without remote execution o
       goal: "Edit two related files",
       changes: [
         { file: "note.txt", edits: [{ oldText: "original", newText: "updated" }] },
-        { file: "automatic.txt", edits: [{ oldText: "no approval clicks", newText: "batch edit" }] },
+        {
+          file: "automatic.txt",
+          edits: [{ oldText: "no approval clicks", newText: "batch edit" }],
+        },
       ],
     };
     expect((yield* call("t3_commander_edit_files", changes, readOnly)).isError).toBe(true);

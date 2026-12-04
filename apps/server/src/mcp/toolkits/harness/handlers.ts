@@ -2,7 +2,7 @@ import { OrchestratorMcpFailure } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Path from "effect/Path";
-import { pathToFileURL } from "node:url";
+import * as NodeURL from "node:url";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import {
@@ -119,7 +119,7 @@ function invoke(action: HarnessAction, input: unknown) {
     return yield* Effect.tryPromise({
       try: async (signal) => {
         const loaded: { createStore: (folder: string) => Promise<HarnessStore> } = await import(
-          pathToFileURL(config.modulePath).href
+          NodeURL.pathToFileURL(config.modulePath).href
         );
         const store = await loaded.createStore(config.state);
         const result = await store.remote(config.owner, action, input, config.access);
@@ -368,7 +368,10 @@ export const layer = McpToolAccess.toLayer(HarnessToolkit, {
     invoke("cancel-command", input).pipe(Effect.flatMap(decodeJob), Effect.mapError(mapFailure)),
   ),
   t3_commander_edit_files: McpToolAccess.writes((input) =>
-    invoke("request-direct-batch", input).pipe(Effect.flatMap(decodeJob), Effect.mapError(mapFailure)),
+    invoke("request-direct-batch", input).pipe(
+      Effect.flatMap(decodeJob),
+      Effect.mapError(mapFailure),
+    ),
   ),
   t3_harness_request_batch: McpToolAccess.writes((input) =>
     invoke("request-batch", input).pipe(Effect.flatMap(decodeJob), Effect.mapError(mapFailure)),

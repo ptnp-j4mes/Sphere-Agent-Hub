@@ -2717,7 +2717,7 @@ export function resolveAgentHubPublishConfig(
     provider: "github",
     owner: match[1]!,
     repo: match[2]!,
-    private: true,
+    private: false,
     releaseType: "release",
     channel: "latest",
   };
