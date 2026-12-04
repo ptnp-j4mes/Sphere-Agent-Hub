@@ -1,0 +1,150 @@
+name: Agent Hub signed release (macOS ARM64)
+on:
+  push:
+    tags:
+      - "v*-agenthub.*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-hub-signed-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.event.repository.private == true
+    runs-on: macos-15
+    timeout-minutes: 45
+    environment: agent-hub-release
+    steps:
+      # Match the upstream sparse checkout; vendored .repos contains orphan gitlinks.
+      - name: Checkout exact release commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GIT_TERMINAL_PROMPT: "0"
+        run: |
+          set -euo pipefail
+          git init .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
+          git fetch --no-tags --depth=1 origin "$GITHUB_SHA"
+          unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0
+          git sparse-checkout set --no-cone '/*' '!/.repos/'
+          git checkout --detach FETCH_HEAD
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+      - name: Validate version, architecture and signing prerequisites
+        shell: bash
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-agenthub\.[0-9]{8}\.[0-9]+$ ]]
+          [[ "$(uname -m)" == arm64 ]]
+          for name in CSC_LINK CSC_KEY_PASSWORD APPLE_API_KEY APPLE_API_KEY_ID APPLE_API_ISSUER; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::Missing release signing secret: $name"
+              exit 1
+            fi
+          done
+      - name: Setup Vite+
+        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb
+        with:
+          node-version-file: package.json
+          cache: true
+          run-install: false
+      - name: Install locked dependencies
+        run: |
+          vp install --frozen-lockfile
+          npm ci --prefix integrations/desktop-commander
+          npm ci --prefix integrations/relay
+          npm ci --prefix integrations/harness
+          rustup target add aarch64-apple-darwin
+      - name: Regression tests
+        run: |
+          vp test run apps/desktop/src/updates/agentHubRelease.test.ts apps/desktop/src/updates/DesktopUpdates.test.ts apps/desktop/src/updates/DesktopRemoteUpdates.test.ts scripts/build-desktop-artifact.test.ts
+          node --test integrations/harness/conversation-history.test.mjs
+      - name: Build signed, notarized release
+        shell: bash
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          T3_AGENT_HUB_UPDATE_REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          umask 077
+          key_path="$RUNNER_TEMP/AuthKey_${APPLE_API_KEY_ID}.p8"
+          trap 'rm -f "$key_path"' EXIT
+          printf '%s' "$APPLE_API_KEY" > "$key_path"
+          export APPLE_API_KEY="$key_path"
+          vp run dist:desktop:artifact --platform mac --target dmg --arch arm64 --signed --build-version "${GITHUB_REF_NAME#v}" --output-dir "$RUNNER_TEMP/agent-hub-release"
+      - name: Verify signed installer, ZIP and update metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          directory="$RUNNER_TEMP/agent-hub-release"
+          zip="$directory/T3-Agent-Hub-$version-arm64.zip"
+          dmg="$directory/T3-Agent-Hub-$version-arm64.dmg"
+          node scripts/verify-agent-hub-release.mjs "$directory" "$version" "$GITHUB_REPOSITORY"
+          hdiutil verify "$dmg"
+          extracted="$(mktemp -d "$RUNNER_TEMP/agent-hub-verification.XXXXXX")"
+          trap 'rm -rf "$extracted"' EXIT
+          ditto -x -k "$zip" "$extracted"
+          app="$extracted/T3 Agent Hub.app"
+          [[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Contents/Info.plist")" == local.t3.agenthub ]]
+          [[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")" == "$version" ]]
+          codesign --verify --deep --strict "$app"
+          codesign -dv --verbose=4 "$app" 2>&1 | grep '^Authority=Developer ID Application:'
+          xcrun stapler validate "$app"
+          spctl --assess --type execute --verbose "$app"
+          node scripts/verify-agent-hub-release.mjs "$directory" "$version" "$GITHUB_REPOSITORY" "$app/Contents/Resources/app-update.yml"
+          T3_AGENT_HUB_TEST_APP="$app" node integrations/harness/mcp-history-shortcut-smoke.mjs
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: verified-agent-hub-release
+          path: |
+            ${{ runner.temp }}/agent-hub-release/T3-Agent-Hub-*-arm64.dmg
+            ${{ runner.temp }}/agent-hub-release/T3-Agent-Hub-*-arm64.zip
+            ${{ runner.temp }}/agent-hub-release/*.blockmap
+            ${{ runner.temp }}/agent-hub-release/latest-mac.yml
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: verified-agent-hub-release
+          path: release
+      - name: Publish verified release from draft
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$(gh repo view "$GITHUB_REPOSITORY" --json visibility --jq .visibility)" == PRIVATE ]]
+          version="${GITHUB_REF_NAME#v}"
+          test -f "release/latest-mac.yml"
+          test -f "release/T3-Agent-Hub-$version-arm64.zip"
+          test -f "release/T3-Agent-Hub-$version-arm64.dmg"
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::Release tag already exists; inspect it before retrying."
+            exit 1
+          fi
+          gh release create "$GITHUB_REF_NAME" release/* --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "T3 Agent Hub $version" --generate-notes
+          gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --latest

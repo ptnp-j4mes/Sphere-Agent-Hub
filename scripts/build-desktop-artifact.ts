@@ -2691,6 +2691,38 @@ export const resolveGitHubPublishConfig = Effect.fn("resolveGitHubPublishConfig"
   };
 });
 
+export class AgentHubReleaseConfigurationError extends Schema.TaggedError<AgentHubReleaseConfigurationError>()(
+  "AgentHubReleaseConfigurationError",
+  { cause: Schema.Defect() },
+) {
+  override get message(): string {
+    return "Agent Hub release feed requires a valid explicit repository and signed macOS build.";
+  }
+}
+
+/** Agent Hub is never enrolled into the upstream feed implicitly. */
+export function resolveAgentHubPublishConfig(
+  repository: string | undefined,
+  version: string,
+  signed: boolean,
+  platform: string,
+) {
+  const value = repository?.trim();
+  if (!value) return undefined;
+  if (!signed || platform !== "mac" || !/^\d+\.\d+\.\d+-agenthub\.\d{8}\.\d+$/.test(version))
+    throw Error("Agent Hub update releases require a signed macOS Agent Hub version.");
+  const match = /^([A-Za-z0-9][A-Za-z0-9-]*)\/([A-Za-z0-9_.-]+)$/.exec(value);
+  if (!match) throw Error("Invalid Agent Hub update repository.");
+  return {
+    provider: "github",
+    owner: match[1]!,
+    repo: match[2]!,
+    private: true,
+    releaseType: "release",
+    channel: "latest",
+  };
+}
+
 export function resolveDesktopUpdateChannel(version: string): "latest" | "nightly" {
   return /-nightly\.\d{8}\.\d+$/.test(version) ? "nightly" : "latest";
 }
@@ -2807,7 +2839,20 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     ],
   };
   const updateChannel = resolveDesktopUpdateChannel(version);
-  if (!isDesktopPreviewVersion(version)) {
+  if (version.includes("-agenthub.")) {
+    const repository = yield* Config.String("T3_AGENT_HUB_UPDATE_REPOSITORY").pipe(Config.option);
+    const publish = yield* Effect.try({
+      try: () =>
+        resolveAgentHubPublishConfig(Option.getOrUndefined(repository), version, signed, platform),
+      catch: (cause) => new AgentHubReleaseConfigurationError({ cause }),
+    });
+    if (publish) {
+      buildConfig.publish = [publish];
+      buildConfig.detectUpdateChannel = false;
+      buildConfig.generateUpdatesFilesForAllChannels = false;
+      buildConfig.forceCodeSigning = true;
+    }
+  } else if (!isDesktopPreviewVersion(version)) {
     const publishConfig = yield* resolveGitHubPublishConfig(updateChannel);
     if (publishConfig) {
       buildConfig.publish = [publishConfig];
@@ -3935,7 +3980,7 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
   }
 
   const configuredMacPasskeySigning =
-    options.platform === "mac" && options.signed
+    options.platform === "mac" && options.signed && !appVersion.includes("-agenthub.")
       ? yield* Effect.try({
           try: () => resolveMacPasskeySigningConfiguration(loadRepoEnv({ repoRoot })),
           catch: MacPasskeySigningConfigurationResolutionError.fromCause,

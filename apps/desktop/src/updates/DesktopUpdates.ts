@@ -36,6 +36,13 @@ import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import { normalizeDesktopUpdateReleaseNotes } from "./releaseNotes.ts";
 import { resolveDefaultDesktopUpdateChannel } from "./updateChannels.ts";
 import {
+  agentHubPrivateFeed,
+  checkAgentHubJobsBeforeInstall,
+  isAgentHubBuild,
+  matchesAgentHubBrand,
+  readAgentHubUpdateToken,
+} from "./agentHubRelease.ts";
+import {
   createInitialDesktopUpdateState,
   reduceDesktopUpdateStateOnCheckFailure,
   reduceDesktopUpdateStateOnCheckStart,
@@ -351,6 +358,8 @@ export const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const desktopSettings = yield* DesktopAppSettings.DesktopAppSettings;
 
+  const agentHub = isAgentHubBuild(environment.appVersion);
+  const agentHubFeedError = yield* Ref.make<string | null>(null);
   const appUpdateYmlConfigRef = yield* Ref.make<Option.Option<AppUpdateYmlConfig>>(Option.none());
   const activeUpdateActionRef = yield* Ref.make<Option.Option<UpdateAction>>(Option.none());
   const finishedUpdateActions = yield* PubSub.unbounded<UpdateAction>();
@@ -418,6 +427,8 @@ export const make = Effect.gen(function* () {
   );
 
   const resolveDisabledReason = Effect.gen(function* () {
+    const feedError = yield* Ref.get(agentHubFeedError);
+    if (feedError) return Option.some(feedError);
     const hasFeedConfig = yield* hasUpdateFeedConfig;
     return Option.fromNullishOr(
       getAutoUpdateDisabledReason({
@@ -645,9 +656,10 @@ export const make = Effect.gen(function* () {
   );
 
   const baseUpdateState = (channel: DesktopUpdateChannel, enabled: boolean) =>
-    Ref.get(notAppliedVersionRef).pipe(
-      Effect.map((notAppliedVersion) => ({
+    Effect.all([Ref.get(notAppliedVersionRef), Ref.get(agentHubFeedError)]).pipe(
+      Effect.map(([notAppliedVersion, feedError]) => ({
         ...createBaseUpdateState(channel, enabled, environment),
+        ...(feedError ? { message: feedError } : {}),
         ...Option.match(notAppliedVersion, {
           onNone: () => ({}),
           onSome: (version) => ({ notAppliedVersion: version }),
@@ -744,6 +756,18 @@ export const make = Effect.gen(function* () {
           return { accepted: false, completed: false, failed: false };
         }
 
+        if (agentHub) {
+          const guard = yield* Effect.sync(() =>
+            checkAgentHubJobsBeforeInstall(environment.baseDir),
+          );
+          if (!guard.allowed) {
+            yield* finishUpdateAction("install");
+            yield* updateState((state) =>
+              reduceDesktopUpdateStateOnInstallFailure(state, guard.message),
+            );
+            return { accepted: false, completed: false, failed: true };
+          }
+        }
         yield* Ref.set(desktopState.quitting, true);
 
         return yield* Effect.gen(function* () {
@@ -865,7 +889,10 @@ export const make = Effect.gen(function* () {
       Effect.flatMap(
         Effect.fn("desktop.updates.applyUpdateAvailable")(function* (info) {
           const state = yield* Ref.get(updateStateRef);
-          if (resolveDefaultDesktopUpdateChannel(info.version) !== state.channel) {
+          if (
+            !matchesAgentHubBrand(environment.appVersion, info.version) ||
+            resolveDefaultDesktopUpdateChannel(info.version) !== state.channel
+          ) {
             yield* logUpdaterInfo("ignoring update that does not match selected channel", {
               version: info.version,
               channel: state.channel,
@@ -1002,6 +1029,10 @@ export const make = Effect.gen(function* () {
       Effect.flatMap(
         Effect.fn("desktop.updates.applyUpdateDownloaded")(function* (info) {
           const state = yield* Ref.get(updateStateRef);
+          if (!matchesAgentHubBrand(environment.appVersion, info.version)) {
+            yield* setState(reduceDesktopUpdateStateOnNoUpdate(state, yield* currentIsoTimestamp));
+            return;
+          }
           yield* setState(reduceDesktopUpdateStateOnDownloadComplete(state, info.version));
           yield* logUpdaterInfo("update downloaded", { version: info.version });
         }),
@@ -1053,6 +1084,33 @@ export const make = Effect.gen(function* () {
         });
       }
 
+      if (
+        agentHub &&
+        !config.mockUpdates &&
+        environment.platform === "darwin" &&
+        environment.isPackaged &&
+        Option.isSome(appUpdateYmlConfig)
+      ) {
+        const feed = agentHubPrivateFeed(appUpdateYmlConfig.value);
+        const token = feed
+          ? yield* Effect.promise(() => readAgentHubUpdateToken(feed.owner, feed.repo))
+          : null;
+        if (feed && token) {
+          // electron-updater prioritizes GH_TOKEN for private:true. Explicit token alone
+          // selects its private provider without borrowing ambient CLI credentials.
+          yield* electronUpdater.setFeedURL({ ...feed, private: false, token });
+        } else {
+          yield* Ref.set(
+            agentHubFeedError,
+            "Agent Hub private update feed is not authorized. Add the repository read token to macOS Keychain and restart.",
+          );
+        }
+      } else if (agentHub && !config.mockUpdates && Option.isSome(appUpdateYmlConfig)) {
+        yield* Ref.set(
+          agentHubFeedError,
+          "Agent Hub automatic updates require a packaged macOS build.",
+        );
+      }
       if (config.mockUpdates) {
         yield* electronUpdater.setFeedURL({
           provider: "generic",
@@ -1062,7 +1120,8 @@ export const make = Effect.gen(function* () {
 
       const settings = yield* desktopSettings.get;
       const enabled = yield* shouldEnableAutoUpdates;
-      yield* setState(yield* baseUpdateState(settings.updateChannel, enabled));
+      const channel = agentHub ? "latest" : settings.updateChannel;
+      yield* setState(yield* baseUpdateState(channel, enabled));
       if (!enabled) {
         return;
       }
@@ -1070,7 +1129,7 @@ export const make = Effect.gen(function* () {
 
       yield* electronUpdater.setAutoDownload(false);
       yield* electronUpdater.setAutoInstallOnAppQuit(false);
-      yield* applyAutoUpdaterChannel(settings.updateChannel);
+      yield* applyAutoUpdaterChannel(channel);
       yield* electronUpdater.setDisableDifferentialDownload(
         isArm64HostRunningIntelBuild(environment.runtimeInfo),
       );
@@ -1110,6 +1169,7 @@ export const make = Effect.gen(function* () {
       nextChannel: DesktopUpdateChannel,
     ) {
       yield* Effect.annotateCurrentSpan({ channel: nextChannel });
+      if (agentHub) return yield* Ref.get(updateStateRef);
       const activeAction = yield* tryStartChannelChange;
       if (Option.isSome(activeAction)) {
         return yield* new DesktopUpdateActionInProgressError({
