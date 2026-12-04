@@ -3,9 +3,6 @@ on:
   pull_request:
   push:
     branches: [main]
-    paths:
-      - 'integrations/**'
-      - '.github/workflows/security.yml'
   workflow_dispatch:
 
 permissions:
@@ -38,7 +35,7 @@ jobs:
           [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
       - uses: actions/setup-node@v4
         with:
-          node-version: '24.13.1'
+          node-version: "24.13.1"
       - name: Check relay and workflow secret files are not tracked
         shell: bash
         run: |
