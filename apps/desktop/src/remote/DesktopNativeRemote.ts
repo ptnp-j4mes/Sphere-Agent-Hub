@@ -8,7 +8,7 @@ interface NativeRemoteOptions {
   readonly backend: () => Promise<string>;
   readonly bearer: () => Promise<string>;
   readonly relayStatus?: () => Promise<unknown>;
-  readonly isTrustedManagerRenderer?: (event: IpcMainInvokeEvent) => boolean;
+  readonly isTrustedManagerRenderer?: (event: IpcMainInvokeEvent, request?: unknown) => boolean;
 }
 interface NativeRemotePanel {
   readonly open: (section?: string) => Promise<void>;
@@ -22,7 +22,17 @@ const trustedManagerRenderers = new WeakSet<WebContents>();
 export function registerNativeManagerRenderer(contents: WebContents) {
   trustedManagerRenderers.add(contents);
 }
-export function isTrustedManagerRenderer(event: IpcMainInvokeEvent): boolean {
+const historyOperations = new Set([
+  "conversation-list", "conversation-get", "conversation-archive",
+  "conversation-delete", "conversation-handoff",
+]);
+function isHistoryRequest(request: unknown): boolean {
+  if (!request || typeof request !== "object") return false;
+  const r = request as { action?: unknown; input?: { operation?: unknown } };
+  return r.action === "manager" && typeof r.input?.operation === "string" &&
+    historyOperations.has(r.input.operation);
+}
+export function isTrustedManagerRenderer(event: IpcMainInvokeEvent, request?: unknown): boolean {
   try {
     if (
       !trustedManagerRenderers.has(event.sender) ||
@@ -36,7 +46,8 @@ export function isTrustedManagerRenderer(event: IpcMainInvokeEvent): boolean {
       u.protocol === "t3code:" &&
       u.host === "app" &&
       u.pathname === "/" &&
-      /^#\/settings\/agent-manager\/?(?:[?#]|$)/.test(u.hash) &&
+      (/^#\/settings\/agent-manager\/?(?:[?#]|$)/.test(u.hash) ||
+        (!/^#\/(?:settings|usage|pull-requests)(?:[/?#]|$)/.test(u.hash) && /^#\//.test(u.hash) && isHistoryRequest(request))) &&
       !u.username &&
       !u.password
     );

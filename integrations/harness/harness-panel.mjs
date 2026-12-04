@@ -269,7 +269,7 @@ export function createHarnessPanel(options){
     await get();
     if(!integratedRegistered&&typeof options.isTrustedManagerRenderer==="function"){
       ipcMain.handle(integratedChannel,async(e,request)=>{
-        const authorized=()=>!disposed&&options.isTrustedManagerRenderer(e);
+        const authorized=()=>!disposed&&options.isTrustedManagerRenderer(e,request);
         if(!authorized())throw Error("Unauthorized Agent Manager renderer");
         if(!request||typeof request!=="object"||typeof request.action!=="string"||
           !["manager","status","pick","configure","sdk-status","clients","grant","grant-full-access","revoke","close-dc","create","get","cancel","share","step"].includes(request.action)||
