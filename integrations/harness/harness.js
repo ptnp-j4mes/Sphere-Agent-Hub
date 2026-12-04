@@ -36,6 +36,14 @@ function render(s){
   runtimeFields();
   el("grant-status").textContent=s.config?.remoteSession?(s.config.accessMode==="full-access"?"Full Access active · automatic execution and output":"Supervised access · one MCP client granted"):"Not granted";
   el("grant-status").classList.toggle("full-access",s.config?.accessMode==="full-access");
+  const scheduler=s.scheduler;
+  el("scheduler-status").textContent=scheduler?[
+    "Scheduler: "+scheduler.state.replaceAll("-"," "),
+    "Pending: "+scheduler.pendingCount,
+    scheduler.lastTickAt?"Heartbeat: "+new Date(scheduler.lastTickAt).toLocaleTimeString():"",
+    scheduler.error??"",
+    scheduler.staleQueuedCount?"Old grant: "+scheduler.staleQueuedCount+" queued request(s) will not replay.":""
+  ].filter(Boolean).join(" · "):"";
   const selected=el("jobs").value;el("jobs").replaceChildren(new Option("Choose a task",""));
   for(const j of s.jobs)el("jobs").append(new Option(j.phase+" · "+(j.kind==="agent"?"Agent tool":j.kind==="external"?"External MCP":j.kind==="dc"?"Desktop Commander":j.kind==="command"?"Project command":j.kind==="batch"?"Batch edit":j.file)+(j.owner?" · Remote":""),j.id));
   el("jobs").value=selected||job?.id||"";

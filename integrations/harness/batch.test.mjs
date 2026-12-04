@@ -111,3 +111,57 @@ test("batch aggregate, symlink and profile boundaries are enforced",async t=>{
   await assert.rejects(h.store.remote("client-a","get",{id:k.id}));
 });
 
+
+const directInput=(files,oldText="1",newText="2")=>({goal:"Update exact values",changes:files.map(file=>({file,edits:[{oldText,newText}]}))});
+test("direct multi-file edits require local review, validate all files and apply one checkpoint",async t=>{
+  const {h,root}=await fixture(t);
+  const files=Array.from({length:16},(_,i)=>"file"+i+".json");
+  for(const file of files)await fs.writeFile(path.join(root,file),'{"value":1,"other":3}\n');
+  const input=directInput(files);
+  input.changes[0].edits.push({oldText:'"other":3',newText:'"other":4'});
+  input.changes[0].sourceHash=(await existingFile(root,files[0])).hash;
+  for(const [owner,access] of [["client-b","approval-required"],["client-a","read-only"]])
+    await assert.rejects(h.store.remote(owner,"request-direct-batch",input,access));
+  for(const bad of [directInput([files[0],files[0]]),directInput([...files,"extra.json"]),directInput(["../outside.json",files[0]])])
+    await assert.rejects(h.store.remote("client-a","request-direct-batch",bad));
+  const j=await h.store.remote("client-a","request-direct-batch",input);
+  assert.equal(j.phase,"queued");
+  assert.equal(j.files.length,16);
+  const review=await h.step(j.id,"plan");
+  assert.equal(review.phase,"awaiting_review");
+  assert.equal(review.proposals.length,16);
+  assert.equal(review.directChanges,undefined);
+  await assert.rejects(h.store.remote("client-a","batch-snapshot",{id:j.id}));
+  await assert.rejects(h.step(j.id,"apply"));
+  assert.equal((await h.step(j.id,"validate")).phase,"awaiting_apply");
+  for(const file of files)assert.equal(JSON.parse(await fs.readFile(path.join(root,file),"utf8")).value,1);
+  const done=await h.step(j.id,"apply");
+  assert.equal(done.phase,"completed",done.error);
+  assert.deepEqual(done.batchOutcome.applied,files);
+  assert.ok(done.checkpointId);
+  for(const file of files)assert.equal(JSON.parse(await fs.readFile(path.join(root,file),"utf8")).value,2);
+  assert.equal(JSON.parse(await fs.readFile(path.join(root,files[0]),"utf8")).other,4);
+});
+test("direct edits refuse stale hashes, ambiguous context, invalid syntax and concurrent changes without partial writes",async t=>{
+  const {h,root}=await fixture(t);
+  const files=["a.json","b.json"];
+  const original='{"value":1}\n';
+  const request=input=>h.store.remote("client-a","request-direct-batch",input);
+  const stale=directInput(files);stale.changes[1].sourceHash="0".repeat(64);
+  const staleJob=await request(stale);
+  assert.equal((await h.step(staleJob.id,"plan")).phase,"blocked");
+  await fs.writeFile(path.join(root,"b.json"),'{"value":1,"other":1}\n');
+  const ambiguous=await request(directInput(files));
+  assert.equal((await h.step(ambiguous.id,"plan")).phase,"blocked");
+  await fs.writeFile(path.join(root,"b.json"),original);
+  const bad=directInput(files);bad.changes[1].edits[0].newText="{";
+  const invalid=await request(bad);
+  assert.equal((await h.step(invalid.id,"plan")).phase,"awaiting_review");
+  assert.equal((await h.step(invalid.id,"validate")).phase,"blocked");
+  const concurrent=await request(directInput(files));
+  await h.step(concurrent.id,"plan");await h.step(concurrent.id,"validate");
+  await fs.writeFile(path.join(root,"b.json"),'{"value":9}\n');
+  assert.equal((await h.step(concurrent.id,"apply")).phase,"blocked");
+  assert.equal(await fs.readFile(path.join(root,"a.json"),"utf8"),original);
+  assert.equal(JSON.parse(await fs.readFile(path.join(root,"b.json"),"utf8")).value,9);
+});

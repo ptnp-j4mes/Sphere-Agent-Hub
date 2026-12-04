@@ -82,7 +82,12 @@ try {
     console.error(
       "Packaged renderer startup:",
       page.url(),
-      (await page.locator("body").innerText({ timeout: 3000 }).catch(() => "unavailable")).slice(0, 1500),
+      (
+        await page
+          .locator("body")
+          .innerText({ timeout: 3000 })
+          .catch(() => "unavailable")
+      ).slice(0, 1500),
       errors,
     );
     throw error;
@@ -173,6 +178,14 @@ try {
   await tabs.getByRole("button", { name: "Runtime & Access", exact: true }).click();
   await page.getByRole("heading", { name: "Runtime & workspace", exact: true }).waitFor();
   await page.getByText(root, { exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Access Gateway", exact: true }).waitFor();
+  await page.getByRole("button", { name: "Enable bridge", exact: true }).click();
+  await page.getByText(/dc-bridge.* login/).waitFor();
+  const bridgeConfig = path.join(base, "agent-hub", "dc-bridge", "config.json");
+  assert.equal(JSON.parse(await fs.readFile(bridgeConfig, "utf8")).enabled, true);
+  await page.getByRole("button", { name: "Disable bridge", exact: true }).click();
+  await page.getByRole("button", { name: "Enable bridge", exact: true }).waitFor();
+  assert.equal(JSON.parse(await fs.readFile(bridgeConfig, "utf8")).enabled, false);
   for (const name of ["Tasks", "Checkpoints", "Worktrees", "Audit Log", "Overview"]) {
     await tabs.getByRole("button", { name, exact: true }).click();
     await page.waitForFunction(

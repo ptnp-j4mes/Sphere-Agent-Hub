@@ -1,7 +1,7 @@
 import {hashText,planHash,applyExactEdits} from "./mcp-driven.mjs";
 import {validSource,commitReviewedText} from "./commander/engine.mjs";
 
-const MAX_FILES=8;
+export const MAX_BATCH_FILES=16;
 const MAX_AGGREGATE=48*1024;
 const MAX_SERIALIZED=80*1024;
 const bounded=(s,n)=>typeof s==="string"&&s.trim()&&s.length<=n&&!s.includes("\0");
@@ -11,10 +11,41 @@ function sizeBound(items,key){
      Buffer.byteLength(JSON.stringify(items),"utf8")>MAX_SERIALIZED)throw Error("Batch exceeds aggregate journal limits");
 }
 export function normalizeFiles(files,validateFile){
-  if(!Array.isArray(files)||files.length<2||files.length>MAX_FILES)throw Error("Select 2-8 existing source files");
+  if(!Array.isArray(files)||files.length<2||files.length>MAX_BATCH_FILES)throw Error("Select 2-16 existing source files");
   const normalized=files.map(validateFile);
   if(!distinct(normalized))throw Error("Duplicate file in batch");
   return normalized;
+}
+/** A direct request carries exact edits, not shell commands or fuzzy matches.
+ * No source data is returned to the caller by this path. */
+export function normalizeDirectChanges(changes,validateFile){
+  if(!Array.isArray(changes)||changes.length<2||changes.length>MAX_BATCH_FILES)throw Error("Select 2-16 existing source files");
+  const files=normalizeFiles(changes.map(c=>c?.file),validateFile);
+  const normalized=changes.map((c,i)=>{
+    if(!c||typeof c!=="object"||Object.keys(c).some(k=>!["file","sourceHash","edits"].includes(k))||
+      c.sourceHash!==undefined&&(typeof c.sourceHash!=="string"||!/^[a-f0-9]{64}$/.test(c.sourceHash))||
+      !Array.isArray(c.edits)||c.edits.length<1||c.edits.length>16)throw Error("Invalid direct file edit");
+    const edits=c.edits.map(e=>{
+      if(!e||typeof e!=="object"||Object.keys(e).some(k=>!["oldText","newText"].includes(k))||
+        !validSource(e.oldText)||!e.oldText.length||!validSource(e.newText))throw Error("Invalid exact edit");
+      return {oldText:e.oldText,newText:e.newText};
+    });
+    return {file:files[i],...(c.sourceHash===undefined?{}:{sourceHash:c.sourceHash}),edits};
+  });
+  if(Buffer.byteLength(JSON.stringify(normalized),"utf8")>64*1024)throw Error("Direct edit request exceeds journal limits");
+  return normalized;
+}
+export function directBatchArtifact(job,snapshot){
+  const plan={summary:"Apply exact multi-file edits",steps:["Check all target files and exact replacements","Validate every proposed file","Checkpoint and apply the reviewed batch"],risks:["Concurrent changes cause refusal or guarded rollback"]};
+  const approvedPlanHash=planHash(plan);
+  const changes=job.directChanges.map(change=>{
+    const original=snapshot.originals.find(o=>o.file===change.file);
+    if(!original||change.sourceHash!==undefined&&change.sourceHash!==original.sourceHash)throw Error("Direct edit source changed");
+    return {file:change.file,sourceHash:original.sourceHash,edits:change.edits};
+  });
+  return {...snapshot,plan,planHash:approvedPlanHash,approvedPlanHash,
+    ...batchArtifact({...job,...snapshot,plan,approvedPlanHash},{sourceHash:snapshot.originalHash,planHash:approvedPlanHash,summary:job.goal,changes}),
+    directChanges:undefined};
 }
 export function snapshotHash(originals){
   return hashText(JSON.stringify(originals.map(({file,sourceHash,mode})=>({file,sourceHash,mode}))));

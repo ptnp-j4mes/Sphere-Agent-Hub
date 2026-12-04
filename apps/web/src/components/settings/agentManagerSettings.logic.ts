@@ -4,6 +4,7 @@ export const AGENT_TABS = [
   "skills",
   "hooks",
   "mcp",
+  "conversations",
   "context",
   "tasks",
   "checkpoints",

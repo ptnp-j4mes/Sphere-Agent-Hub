@@ -15,11 +15,40 @@ import {
   PlusIcon,
   SearchIcon,
   ActivityIcon,
+  MessageSquareIcon,
+  ArchiveIcon,
+  ArchiveRestoreIcon,
+  ArrowUpRightIcon,
+  BotIcon,
+  CheckCircle2Icon,
+  ChevronDownIcon,
+  ChevronUpIcon,
+  CircleAlertIcon,
+  Clock3Icon,
+  CopyIcon,
+  EllipsisIcon,
+  FileJsonIcon,
+  FilePenLineIcon,
+  FileSearchIcon,
+  InfoIcon,
+  LoaderCircleIcon,
+  MessagesSquareIcon,
+  PanelLeftIcon,
+  PlugIcon,
+  StickyNoteIcon,
+  TerminalIcon,
+  Trash2Icon,
+  UserRoundIcon,
+  XIcon,
 } from "lucide-react";
 import type { DesktopAgentManagerResponse } from "@t3tools/contracts";
 import { Badge } from "../ui/badge";
+import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
+import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
+import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { Textarea } from "../ui/textarea";
 import { Switch } from "../ui/switch";
 import {
@@ -39,6 +68,7 @@ const TABS = [
   { id: "skills", label: "Skills", icon: BookOpenIcon },
   { id: "hooks", label: "Hooks", icon: WorkflowIcon },
   { id: "mcp", label: "MCP Servers", icon: BlocksIcon },
+  { id: "conversations", label: "MCP History", icon: MessageSquareIcon },
   { id: "context", label: "Context", icon: CodeXmlIcon },
   { id: "tasks", label: "Tasks", icon: ListTodoIcon },
   { id: "checkpoints", label: "Checkpoints", icon: HistoryIcon },
@@ -143,7 +173,20 @@ type Job = {
   postPending?: boolean;
   [key: string]: unknown;
 };
-type Runtime = { config: RuntimeConfig | null; active: string | null; jobs: Job[] };
+type Runtime = {
+  config: RuntimeConfig | null;
+  active: string | null;
+  jobs: Job[];
+  scheduler?: {
+    state: string;
+    lastTickAt: string | null;
+    lastSuccessAt: string | null;
+    error: string | null;
+    pendingCount: number;
+    oldestQueuedAt: string | null;
+    staleQueuedCount: number;
+  };
+};
 type Client = { id: string; label: string; fullAccess: boolean; expiresAt: string };
 type ContextProps = {
   overview: Overview;
@@ -211,7 +254,7 @@ function Choice({
       value={value}
       onChange={(e) => onChange(e.target.value)}
       disabled={disabled}
-      className="min-h-8 w-full min-w-0 rounded-lg border border-input bg-background px-2 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 dark:bg-input/32"
+      className="min-h-8 w-full min-w-0 rounded-lg border border-input bg-background px-2 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-50 dark:bg-input/32"
     >
       {options.map((o) => {
         const [key, name] = typeof o === "string" ? [o, o] : o;
@@ -1102,6 +1145,1105 @@ function McpPanel(p: ContextProps) {
     </>
   );
 }
+type HistoryRow = {
+  id: string;
+  source: "chatgpt" | "dc-bridge" | "mcp";
+  created: number;
+  updated: number;
+  archived: number;
+  title: string | null;
+  eventCount: number;
+};
+type HistoryContext = Pick<ContextProps, "read" | "run" | "refresh" | "report">;
+type HistoryEvent = {
+  seq: number;
+  kind: "tool" | "note" | "user" | "assistant";
+  tool: string | null;
+  status: "running" | "completed" | "failed" | "interrupted";
+  text: string | null;
+  created: number;
+  finished: number | null;
+  request?: Record<string, unknown>;
+  response?: Record<string, unknown>;
+  execution?: Record<string, unknown> & {
+    phase?: string;
+    checkpointId?: string;
+    fileActivity?: {
+      scope: string;
+      limited: boolean;
+      changes: {
+        file: string;
+        status: string;
+        added?: number;
+        removed?: number;
+        diff?: string;
+        diffOmitted?: boolean;
+        truncated?: boolean;
+      }[];
+    };
+  };
+};
+type HistoryPage = {
+  conversation: Omit<HistoryRow, "eventCount">;
+  events: HistoryEvent[];
+  nextBefore: number | null;
+};
+function useHistoryData<T>(
+  p: HistoryContext,
+  operation: string,
+  params: Record<string, unknown>,
+  enabled: boolean,
+  liveRefresh: boolean,
+) {
+  const [result, setResult] = useState<{ key: string; data?: T | undefined; failed: boolean }>();
+  const key = JSON.stringify(params);
+  const { read, report } = p;
+  useEffect(() => {
+    if (!enabled) return;
+    let active = true;
+    let pending = false;
+    const load = async () => {
+      if (pending) return;
+      pending = true;
+      try {
+        const value = await read<T>(operation, JSON.parse(key));
+        if (active) {
+          setResult({ key, data: value, failed: false });
+        }
+      } catch (error) {
+        if (active) {
+          setResult((previous) => ({
+            key,
+            data: previous?.key === key ? previous.data : undefined,
+            failed: true,
+          }));
+          report(error);
+        }
+      } finally {
+        pending = false;
+      }
+    };
+    void load();
+    const timer = liveRefresh ? window.setInterval(() => void load(), 5000) : undefined;
+    return () => {
+      active = false;
+      if (timer !== undefined) window.clearInterval(timer);
+    };
+  }, [read, report, operation, key, enabled, liveRefresh]);
+  return enabled && result?.key === key ? result : { data: undefined, failed: false };
+}
+const historySourceLabel = (source: HistoryRow["source"]) =>
+  source === "chatgpt" ? "ChatGPT" : source === "dc-bridge" ? "DC Bridge" : "MCP client";
+
+const historyDate = new Intl.DateTimeFormat(undefined, {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+});
+const historyTime = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
+const historyEventTime = new Intl.DateTimeFormat(undefined, {
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+});
+const hasHistoryDetails = (event: HistoryEvent) =>
+  Boolean(event.request || event.response || event.execution);
+const historyStatus = {
+  completed: { label: "Completed", icon: CheckCircle2Icon, color: "text-success-foreground" },
+  failed: { label: "Failed", icon: CircleAlertIcon, color: "text-destructive-foreground" },
+  interrupted: { label: "Interrupted", icon: CircleAlertIcon, color: "text-warning-foreground" },
+  running: { label: "Running", icon: LoaderCircleIcon, color: "text-info-foreground" },
+} as const;
+
+function HistorySource({ source }: { source: HistoryRow["source"] }) {
+  const Icon = source === "chatgpt" ? BotIcon : source === "dc-bridge" ? TerminalIcon : PlugIcon;
+  return (
+    <span className="inline-flex min-w-0 items-center gap-1 text-2xs text-muted-foreground">
+      <Icon aria-hidden="true" className="size-3 shrink-0" />
+      {historySourceLabel(source)}
+    </span>
+  );
+}
+type HistoryFilter =
+  | "all"
+  | "detailed"
+  | "legacy"
+  | "commands"
+  | "files"
+  | "errors"
+  | "jobs"
+  | "notes";
+function matchesHistoryFilter(event: HistoryEvent, filter: HistoryFilter) {
+  const name = event.tool ?? "";
+  if (filter === "all") return true;
+  if (filter === "detailed") return event.kind === "tool" && hasHistoryDetails(event);
+  if (filter === "legacy") return event.kind === "tool" && !hasHistoryDetails(event);
+  if (filter === "notes") return event.kind !== "tool";
+  if (filter === "commands")
+    return (
+      /process|command/.test(name) ||
+      event.execution?.kind === "command" ||
+      Boolean(event.response?.commandResult || event.execution?.commandResult)
+    );
+  if (filter === "files")
+    return (
+      /file|edit_block|snapshot|submit_result|checkpoint/.test(name) ||
+      Boolean(event.execution?.fileActivity?.changes.length || event.response?.batchOutcome)
+    );
+  if (filter === "errors")
+    return (
+      ["failed", "interrupted"].includes(event.status) ||
+      ["failed", "blocked", "rejected", "cancelled"].includes(
+        String(event.execution?.phase ?? event.response?.phase),
+      )
+    );
+  return typeof event.response?.id === "string" && typeof event.response?.phase === "string";
+}
+function HistoryEventRow({ event }: { event: HistoryEvent }) {
+  const status = historyStatus[event.status];
+  const StatusIcon = status.icon;
+  if (event.kind === "tool") {
+    const duration = event.finished === null ? null : Math.max(0, event.finished - event.created);
+    const request = event.request;
+    const tool = event.tool ?? "";
+    const goal = typeof request?.goal === "string" ? request.goal : null;
+    const isProcess = /process|command/.test(tool) || event.execution?.kind === "command";
+    const isFile = /file|edit_block|snapshot/.test(tool);
+    const isEdit = /edit|write|delete|move|apply|create|submit_result/.test(tool);
+    const isError = matchesHistoryFilter(event, "errors");
+    const EventIcon = isError
+      ? CircleAlertIcon
+      : isProcess
+        ? TerminalIcon
+        : isFile
+          ? isEdit
+            ? FilePenLineIcon
+            : FileSearchIcon
+          : ActivityIcon;
+    const eventLabel = /read_process_output/.test(tool)
+      ? "Read process output"
+      : /interact_with_process/.test(tool)
+        ? "Process input"
+        : /start_process|run_command/.test(tool)
+          ? "Run command"
+          : /force_terminate|kill_process/.test(tool)
+            ? "Stop process"
+            : isFile
+              ? isEdit
+                ? "File change"
+                : "File access"
+              : isProcess
+                ? "Process activity"
+                : "Tool call";
+    const target = [request?.file, request?.path, request?.file_path].find(
+      (value): value is string => typeof value === "string",
+    );
+    const command =
+      typeof request?.command === "string"
+        ? request.command
+        : typeof request?.program === "string"
+          ? [request.program, ...(Array.isArray(request.args) ? request.args : [])]
+              .map(String)
+              .join(" ")
+          : null;
+    const runtime = event.execution ?? event.response;
+    const output = runtime?.commandResult as
+      | {
+          stdoutPreview?: string;
+          stderrPreview?: string;
+          exitCode?: number | null;
+          status?: string;
+        }
+      | undefined;
+    const dcOutput = runtime?.dcResult as
+      | { outputPreview?: string; pid?: number; exitCode?: number | null; status?: string }
+      | undefined;
+    const jobPhase =
+      event.execution?.phase ??
+      (typeof event.response?.phase === "string" ? event.response.phase : undefined);
+    return (
+      <div className="flex min-w-0 items-start gap-2 rounded-lg border border-border/60 bg-card/60 px-3 py-2.5">
+        <span
+          className={cn(
+            "grid size-8 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground",
+            isError && "text-destructive-foreground",
+          )}
+        >
+          <EventIcon aria-hidden="true" className="size-4" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span className="text-sm font-semibold">{eventLabel}</span>
+            <span className={cn("inline-flex items-center gap-1 text-2xs", status.color)}>
+              <StatusIcon
+                aria-hidden="true"
+                className={cn(
+                  "size-3 shrink-0",
+                  event.status === "running" && "motion-safe:animate-spin",
+                )}
+              />
+              {status.label}
+            </span>
+            {!hasHistoryDetails(event) && (
+              <Badge
+                variant="secondary"
+                title="Only tool metadata was recorded; detailed payloads are unavailable."
+              >
+                Legacy log
+              </Badge>
+            )}
+            <span className="ml-auto text-2xs tabular-nums text-muted-foreground">
+              {historyEventTime.format(event.created)}
+            </span>
+          </div>
+          <p className="mt-0.5 break-all font-mono text-2xs text-muted-foreground">
+            {event.tool ?? "Unknown tool"}
+            {duration === null
+              ? ""
+              : duration < 1000
+                ? ` · ${duration} ms`
+                : ` · ${(duration / 1000).toFixed(1)} s`}
+          </p>
+          {goal && (
+            <div className="mt-2 min-w-0 rounded-md border border-border/60 bg-background/50 px-2.5 py-2">
+              <p className="mb-1 flex items-center gap-1.5 text-2xs font-medium text-muted-foreground">
+                <BotIcon className="size-3" /> Goal from MCP client
+              </p>
+              <p className="max-h-24 overflow-auto whitespace-pre-wrap break-words text-xs [overflow-wrap:anywhere]">
+                {goal}
+              </p>
+            </div>
+          )}
+          {target && !command && (
+            <div className="mt-2 break-all rounded-md bg-muted/40 px-2.5 py-2 font-mono text-xs">
+              {target}
+            </div>
+          )}
+          {command && (
+            <div className="mt-2 min-w-0 rounded-md bg-muted/40 px-2.5 py-2">
+              <div className="mb-1 flex items-center gap-1.5 text-2xs font-medium text-muted-foreground">
+                <TerminalIcon className="size-3" /> Command
+              </div>
+              <code className="block max-h-32 overflow-auto whitespace-pre-wrap break-words text-xs [overflow-wrap:anywhere]">
+                {command}
+              </code>
+              {typeof request?.cwd === "string" && (
+                <p className="mt-1 break-all text-2xs text-muted-foreground">cwd: {request.cwd}</p>
+              )}
+            </div>
+          )}
+          {(output || dcOutput?.outputPreview !== undefined) && (
+            <details open className="mt-2 min-w-0 rounded-md border border-border/60">
+              <summary className="cursor-pointer px-2 py-1.5 text-xs font-medium">
+                Terminal output
+                {typeof (output?.exitCode ?? dcOutput?.exitCode) === "number"
+                  ? " · exit " + (output?.exitCode ?? dcOutput?.exitCode)
+                  : ""}
+                {dcOutput?.status ? " · " + dcOutput.status : ""}
+              </summary>
+              <div className="space-y-2 px-2 pb-2">
+                {dcOutput?.pid !== undefined && (
+                  <p className="text-2xs text-muted-foreground">PID: {dcOutput.pid}</p>
+                )}
+                {(
+                  [
+                    ["stdout", output?.stdoutPreview],
+                    ["stderr", output?.stderrPreview],
+                    ["DC output", dcOutput?.outputPreview],
+                  ] as const
+                ).map(
+                  ([label, value]) =>
+                    typeof value === "string" && (
+                      <div key={label}>
+                        <p className="text-2xs text-muted-foreground">{label}</p>
+                        <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-words rounded bg-muted/40 p-2 text-xs [overflow-wrap:anywhere]">
+                          {value || "(empty)"}
+                        </pre>
+                      </div>
+                    ),
+                )}
+              </div>
+            </details>
+          )}
+          {jobPhase && (
+            <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+              <Badge variant="secondary">Job: {jobPhase}</Badge>
+              {event.execution?.fileActivity?.changes.length ? (
+                <span className="text-muted-foreground">
+                  {event.execution?.fileActivity?.changes.length} observed file changes
+                </span>
+              ) : null}
+              {event.execution?.checkpointId && (
+                <span
+                  className="break-all text-muted-foreground"
+                  title={event.execution.checkpointId}
+                >
+                  Checkpoint: {event.execution.checkpointId}
+                </span>
+              )}
+            </div>
+          )}
+          {event.execution?.fileActivity && (
+            <details
+              open={event.execution.fileActivity.changes.length > 0}
+              className="mt-2 min-w-0 rounded-md border border-border/60 bg-background/40"
+            >
+              <summary className="cursor-pointer px-2 py-1.5 text-xs font-medium">
+                File changes · {event.execution.fileActivity.changes.length}
+              </summary>
+              <div className="space-y-2 px-2 pb-2">
+                <p className="text-2xs text-muted-foreground">
+                  Observed during execution · {event.execution.fileActivity.scope}
+                  {event.execution.fileActivity.limited ? " · Partial coverage" : ""}
+                </p>
+                {event.execution.fileActivity.changes.map((change) => (
+                  <div className="min-w-0 rounded-md border border-border/60 p-2" key={change.file}>
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <span className="min-w-0 flex-1 break-all font-mono">{change.file}</span>
+                      <Badge variant="secondary">{change.status}</Badge>
+                      {change.added !== undefined && (
+                        <span className="text-success-foreground">+{change.added}</span>
+                      )}
+                      {change.removed !== undefined && (
+                        <span className="text-destructive-foreground">−{change.removed}</span>
+                      )}
+                    </div>
+                    {change.diff && (
+                      <pre className="mt-2 max-h-56 overflow-auto whitespace-pre-wrap break-all rounded bg-muted/40 p-2 font-mono text-xs">
+                        {change.diff.split("\n").map((line, index) => (
+                          <span
+                            key={index}
+                            className={cn(
+                              "block",
+                              line.startsWith("+") && "text-success-foreground",
+                              line.startsWith("-") && "text-destructive-foreground",
+                            )}
+                          >
+                            {line}
+                          </span>
+                        ))}
+                      </pre>
+                    )}
+                    {change.diffOmitted && (
+                      <p className="mt-1 text-2xs text-muted-foreground">
+                        Diff omitted (sensitive, binary or size limit).
+                      </p>
+                    )}
+                    {change.truncated && (
+                      <p className="mt-1 text-2xs text-muted-foreground">Bounded diff preview.</p>
+                    )}
+                  </div>
+                ))}
+                {!event.execution.fileActivity.changes.length && (
+                  <p className="text-xs text-muted-foreground">No eligible changes observed.</p>
+                )}
+              </div>
+            </details>
+          )}
+          {(event.request || event.response || event.execution) && (
+            <details className="mt-2 min-w-0 rounded-md border border-border/60 bg-background/40">
+              <summary className="cursor-pointer px-2 py-1.5 text-xs font-medium text-muted-foreground">
+                Request / response details
+              </summary>
+              <div className="space-y-2 px-2 pb-2">
+                {(
+                  [
+                    ["Received from MCP client", event.request],
+                    ["Returned to MCP client", event.response],
+                    ["Actual runtime result (local)", event.execution],
+                  ] as const
+                ).map(
+                  ([label, detail]) =>
+                    detail && (
+                      <div key={label} className="min-w-0 space-y-1">
+                        <p className="text-xs font-medium">{label}</p>
+                        <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-all rounded bg-muted/50 p-2 text-xs [overflow-wrap:anywhere]">
+                          {JSON.stringify(detail, null, 2)}
+                        </pre>
+                      </div>
+                    ),
+                )}
+              </div>
+            </details>
+          )}
+        </div>
+      </div>
+    );
+  }
+  const user = event.kind === "user";
+  const Icon = user ? UserRoundIcon : event.kind === "assistant" ? BotIcon : StickyNoteIcon;
+  const label = user ? "User" : event.kind === "assistant" ? "Assistant" : "Saved note";
+  return (
+    <div className={cn("flex min-w-0 items-start gap-2.5", user && "flex-row-reverse")}>
+      <span
+        className={cn(
+          "grid size-8 shrink-0 place-items-center rounded-full",
+          user ? "bg-primary/10 text-primary" : "bg-muted text-muted-foreground",
+        )}
+      >
+        <Icon aria-hidden="true" className="size-4" />
+      </span>
+      <div className={cn("min-w-0 max-w-[calc(100%-2.625rem)]", user && "text-right")}>
+        <div
+          className={cn("mb-1 flex flex-wrap items-center gap-2 text-xs", user && "justify-end")}
+        >
+          <span className="font-medium">{label}</span>
+          <span className="text-2xs text-muted-foreground">· Saved</span>
+          <span className="text-2xs text-muted-foreground">
+            {historyTime.format(event.created)}
+          </span>
+        </div>
+        <p
+          className={cn(
+            "whitespace-pre-wrap break-words rounded-2xl px-3.5 py-2.5 text-left text-sm leading-relaxed [overflow-wrap:anywhere]",
+            user
+              ? "rounded-tr-sm bg-primary/8 text-foreground dark:bg-primary/12"
+              : "rounded-tl-sm bg-muted/55 text-foreground",
+          )}
+        >
+          {event.text}
+        </p>
+      </div>
+    </div>
+  );
+}
+function ConversationPanel(p: HistoryContext) {
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState("");
+  const [includeArchived, setIncludeArchived] = useState(false);
+  const [sourceFilter, setSourceFilter] = useState<HistoryRow["source"] | "all">("all");
+  const [selected, setSelected] = useState<string | null>(null);
+  const [before, setBefore] = useState<number | undefined>();
+  const [autoRefresh, setAutoRefresh] = useState(true);
+  const [activityFilter, setActivityFilter] = useState<HistoryFilter>("all");
+  const [destination, setDestination] = useState("");
+  const [noteSeq, setNoteSeq] = useState("");
+  const [handoffOpen, setHandoffOpen] = useState(false);
+  const [mutating, setMutating] = useState(false);
+  const [copyStatus, setCopyStatus] = useState("");
+  const [mobileList, setMobileList] = useState(true);
+  const timelineRef = useRef<HTMLDivElement>(null);
+  const followTop = useRef(true);
+  const list = useHistoryData<HistoryRow[]>(
+    p,
+    "conversation-list",
+    { query: filter, includeArchived },
+    true,
+    autoRefresh,
+  );
+  const rows = (list.data ?? []).filter(
+    (row) => sourceFilter === "all" || row.source === sourceFilter,
+  );
+  const selectedId = rows.some((row) => row.id === selected) ? selected : (rows[0]?.id ?? null);
+  const selectedRow = rows.find((row) => row.id === selectedId);
+  const pageBefore = selectedId === selected ? before : undefined;
+  const page = useHistoryData<HistoryPage | null>(
+    p,
+    "conversation-get",
+    { id: selectedId, before: pageBefore },
+    selectedId !== null,
+    autoRefresh && pageBefore === undefined,
+  );
+  const destinations = useHistoryData<HistoryRow[]>(
+    p,
+    "conversation-list",
+    { includeArchived: true },
+    handoffOpen,
+    false,
+  );
+  const selectedPage = page.data?.conversation.id === selectedId ? page.data : undefined;
+  // Keep the history API's chronological ordering and pagination contract intact.
+  const visibleEvents = (selectedPage?.events ?? [])
+    .filter((event) => matchesHistoryFilter(event, activityFilter))
+    .reverse();
+  const newestSeq = visibleEvents[0]?.seq;
+  const scrollToLatest = useCallback(() => {
+    followTop.current = true;
+    timelineRef.current?.scrollTo({ top: 0 });
+  }, []);
+  useEffect(scrollToLatest, [selectedId, pageBefore, activityFilter, scrollToLatest]);
+  useEffect(() => {
+    if (followTop.current) timelineRef.current?.scrollTo({ top: 0 });
+  }, [newestSeq]);
+  const jumpToLatest = () => {
+    setBefore(undefined);
+    setActivityFilter("all");
+    scrollToLatest();
+    p.refresh();
+  };
+  const resetSelection = () => {
+    setBefore(undefined);
+    setDestination("");
+    setNoteSeq("");
+    setCopyStatus("");
+    setHandoffOpen(false);
+  };
+  const select = (id: string) => {
+    setSelected(id);
+    resetSelection();
+    setMobileList(false);
+  };
+  const search = (value: string) => {
+    setFilter(value.trim());
+    resetSelection();
+    setMobileList(true);
+  };
+  const localAction = async (operation: string, params: Record<string, unknown>, clear = false) => {
+    if (mutating) return;
+    setMutating(true);
+    try {
+      const response = await p.run("manager", { operation, params });
+      if (!response.cancelled) {
+        if (clear) {
+          setSelected(null);
+          setMobileList(true);
+        }
+        resetSelection();
+        p.refresh();
+      }
+    } catch (error) {
+      p.report(error);
+    } finally {
+      setMutating(false);
+    }
+  };
+  const copy = async (value: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopyStatus(label + " copied");
+    } catch (error) {
+      p.report(error);
+    }
+  };
+  return (
+    <section className="@container/history min-w-0 space-y-3" aria-labelledby="mcp-history-heading">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
+        <div className="min-w-0">
+          <h2 id="mcp-history-heading" className="text-base font-semibold tracking-tight">
+            MCP conversations
+          </h2>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Browse local conversation history and tool activity.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <span
+              className={cn(
+                "size-1.5 rounded-full",
+                autoRefresh ? "bg-success" : "bg-muted-foreground/50",
+              )}
+              aria-hidden="true"
+            />
+            <Switch
+              aria-label="Live refresh (5s)"
+              checked={autoRefresh}
+              onCheckedChange={setAutoRefresh}
+            />
+            Live
+          </label>
+          <Popover>
+            <PopoverTrigger
+              render={
+                <Button size="icon-sm" variant="ghost-muted" aria-label="About MCP history" />
+              }
+            >
+              <InfoIcon />
+            </PopoverTrigger>
+            <PopoverPopup align="end" width="md" padding="compact">
+              <div className="space-y-2 px-2 py-2 text-xs leading-relaxed text-muted-foreground">
+                <p>
+                  History is stored locally for up to 30 days. Live refresh checks for new events
+                  every five seconds.
+                </p>
+                <p>
+                  Tool names, outcomes, notes, bounded local request/result previews and observed
+                  file changes are saved. Diff previews omit sensitive or oversized text. Commands
+                  use bounded Git or directory snapshots; explicit file targets are tracked
+                  directly. Secret filtering is best effort. Avoid credentials in commands or
+                  output.
+                </p>
+                <p>OAuth histories remain isolated unless a local note handoff is approved.</p>
+              </div>
+            </PopoverPopup>
+          </Popover>
+        </div>
+      </div>
+      <div className="grid min-w-0 overflow-hidden rounded-xl border border-border/70 bg-card/50 @min-[700px]/history:grid-cols-[minmax(14rem,0.78fr)_minmax(0,2fr)]">
+        <aside
+          className={cn(
+            "min-w-0 border-border/60 bg-muted/20 @min-[700px]/history:block @min-[700px]/history:border-r",
+            !mobileList && selectedId ? "hidden" : "block",
+          )}
+        >
+          <div className="space-y-3 border-b border-border/60 p-3">
+            <form
+              className="flex min-w-0 items-center gap-1.5"
+              onSubmit={(event) => {
+                event.preventDefault();
+                search(query);
+              }}
+            >
+              <InputGroup className="min-w-0 flex-1">
+                <InputGroupAddon>
+                  <SearchIcon aria-hidden="true" className="text-muted-foreground" />
+                </InputGroupAddon>
+                <InputGroupInput
+                  aria-label="Search conversations"
+                  placeholder="Search history…"
+                  maxLength={200}
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                />
+                {(query || filter) && (
+                  <InputGroupAddon align="inline-end">
+                    <Button
+                      aria-label="Clear"
+                      size="icon-xs"
+                      variant="ghost-muted"
+                      onClick={() => {
+                        setQuery("");
+                        search("");
+                      }}
+                    >
+                      <XIcon />
+                    </Button>
+                  </InputGroupAddon>
+                )}
+              </InputGroup>
+              <Button type="submit" size="icon-sm" variant="outline" aria-label="Search">
+                <SearchIcon />
+              </Button>
+            </form>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-medium text-muted-foreground">
+                {list.data === undefined ? "Conversations" : rows.length + " conversations"}
+              </span>
+              <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                <Switch
+                  aria-label="Archived"
+                  checked={includeArchived}
+                  onCheckedChange={(value) => {
+                    setIncludeArchived(value);
+                    resetSelection();
+                  }}
+                />
+                Archived
+              </label>
+            </div>
+            <Choice
+              label="Filter by source"
+              value={sourceFilter}
+              onChange={(value) => {
+                setSourceFilter(value as typeof sourceFilter);
+                resetSelection();
+              }}
+              options={[
+                ["all", "All sources"],
+                ["chatgpt", "ChatGPT"],
+                ["dc-bridge", "DC Bridge"],
+                ["mcp", "MCP client"],
+              ]}
+            />
+          </div>
+          <nav
+            aria-label="Conversation list"
+            className="max-h-[22rem] min-w-0 overflow-y-auto p-2 @min-[700px]/history:max-h-[37rem] [scrollbar-gutter:stable]"
+          >
+            {list.data === undefined ? (
+              <Empty>
+                {list.failed ? "History unavailable. Refresh to retry." : "Loading history…"}
+              </Empty>
+            ) : rows.length === 0 ? (
+              <div className="px-3 py-10 text-center text-xs text-muted-foreground">
+                <MessagesSquareIcon aria-hidden="true" className="mx-auto mb-2 size-6 opacity-60" />
+                {filter || sourceFilter !== "all"
+                  ? "No matching conversations."
+                  : "No conversations yet."}
+              </div>
+            ) : (
+              rows.map((row, i) => (
+                <div key={row.id}>
+                  {(i === 0 ||
+                    historyDate.format(rows[i - 1]!.updated) !==
+                      historyDate.format(row.updated)) && (
+                    <div className="px-2 pt-3 pb-1.5 text-2xs font-medium text-muted-foreground">
+                      {historyDate.format(row.updated)}
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    aria-pressed={selectedId === row.id}
+
+                    className={cn(
+                      "mb-0.5 flex w-full min-w-0 items-start gap-2 rounded-lg border border-transparent px-2.5 py-2.5 text-left outline-none transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                      selectedId === row.id && "border-primary/20 bg-primary/8 dark:bg-primary/12",
+                    )}
+                    onClick={() => select(row.id)}
+                  >
+                    <span className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-md bg-background/80 text-muted-foreground">
+                      <MessageSquareIcon
+                        aria-hidden="true"
+                        className={cn("size-3.5", selectedId === row.id && "text-primary")}
+                      />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm font-medium">
+                        {row.title ?? "MCP conversation"}
+                      </span>
+                      <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                        <HistorySource source={row.source} />
+                        {row.archived !== 0 && (
+                          <ArchiveIcon
+                            aria-label="Archived"
+                            className="size-3 text-muted-foreground"
+                          />
+                        )}
+                      </span>
+                      <span className="mt-1 flex items-center justify-between gap-1 text-2xs tabular-nums text-muted-foreground">
+                        <span>
+                          {row.eventCount} {row.eventCount === 1 ? "event" : "events"}
+                        </span>
+                        <span>{historyTime.format(row.updated)}</span>
+                      </span>
+                    </span>
+                  </button>
+                </div>
+              ))
+            )}
+          </nav>
+          <div className="flex items-center justify-between gap-2 border-t border-border/60 px-3 py-2 text-2xs text-muted-foreground">
+            <span>Local history · 30 days</span>
+            <span>Up to 100 results</span>
+          </div>
+        </aside>
+        <div
+          className={cn(
+            "min-w-0 flex-col @min-[700px]/history:flex",
+            mobileList && rows.length > 0 ? "hidden" : "flex",
+          )}
+        >
+          {!selectedId ? (
+            <div className="grid min-h-[20rem] place-items-center p-6 text-center text-sm text-muted-foreground">
+              <div>
+                <MessagesSquareIcon aria-hidden="true" className="mx-auto mb-3 size-9 opacity-50" />
+                <p className="font-medium text-foreground">No conversation selected</p>
+                <p className="mt-1 text-xs">Select a conversation to view its timeline.</p>
+              </div>
+            </div>
+          ) : !selectedPage ? (
+            <Empty>
+              {page.failed
+                ? "Unable to read conversation."
+                : page.data === null
+                  ? "Conversation not found."
+                  : "Loading conversation…"}
+            </Empty>
+          ) : (
+            <>
+              <header className="flex min-w-0 items-start gap-2 border-b border-border/60 px-4 py-3">
+                <Button
+                  size="icon-sm"
+                  variant="ghost-muted"
+                  className="@min-[700px]/history:hidden"
+                  aria-label="Back to conversations"
+                  onClick={() => setMobileList(true)}
+                >
+                  <PanelLeftIcon />
+                </Button>
+                <div className="min-w-0 flex-1">
+                  <h3 className="break-words text-sm font-semibold tracking-tight [overflow-wrap:anywhere]">
+                    {selectedPage.conversation.title ?? "MCP conversation"}
+                  </h3>
+                  <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                    <HistorySource source={selectedPage.conversation.source} />
+                    <span className="text-2xs text-muted-foreground">
+                      · {selectedRow?.eventCount ?? selectedPage.events.length} events
+                    </span>
+                    {selectedPage.conversation.archived !== 0 && (
+                      <Badge variant="secondary">Archived</Badge>
+                    )}
+                  </div>
+                </div>
+                <Button
+                  size="icon-sm"
+                  variant="ghost-muted"
+                  aria-label="Copy ID"
+
+                  onClick={() => void copy(selectedPage.conversation.id, "Conversation ID")}
+                >
+                  <CopyIcon />
+                </Button>
+                <Menu>
+                  <MenuTrigger
+                    render={
+                      <Button
+                        size="icon-sm"
+                        variant="ghost-muted"
+                        aria-label="Conversation actions"
+                        disabled={mutating}
+                      />
+                    }
+                  >
+                    <EllipsisIcon />
+                  </MenuTrigger>
+                  <MenuPopup align="end">
+                    <MenuItem
+                      onClick={() => void copy(JSON.stringify(selectedPage, null, 2), "Page JSON")}
+                    >
+                      <FileJsonIcon />
+                      Copy page JSON
+                    </MenuItem>
+                    <MenuItem
+                      onClick={() => {
+                        const url = URL.createObjectURL(
+                          new Blob([JSON.stringify(selectedPage, null, 2)], {
+                            type: "application/json",
+                          }),
+                        );
+                        const link = document.createElement("a");
+                        link.href = url;
+                        link.download =
+                          "mcp-history-" + selectedPage.conversation.id.slice(0, 12) + ".json";
+                        link.click();
+                        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+                      }}
+                    >
+                      <FileJsonIcon />
+                      Export page JSON
+                    </MenuItem>
+                    <MenuItem
+                      onClick={() => {
+                        setSelected(selectedId);
+                        setNoteSeq("");
+                        setDestination("");
+                        setHandoffOpen(true);
+                      }}
+                      disabled={!selectedPage.events.some((event) => event.text !== null)}
+                    >
+                      <ArrowUpRightIcon />
+                      Handoff note…
+                    </MenuItem>
+                    <MenuItem
+                      onClick={() =>
+                        void localAction(
+                          "conversation-archive",
+                          { id: selectedId, archived: !selectedPage.conversation.archived },
+                          true,
+                        )
+                      }
+                    >
+                      {selectedPage.conversation.archived ? (
+                        <ArchiveRestoreIcon />
+                      ) : (
+                        <ArchiveIcon />
+                      )}
+                      {selectedPage.conversation.archived ? "Unarchive" : "Archive"}
+                    </MenuItem>
+                    <MenuSeparator />
+                    <MenuItem
+                      variant="destructive"
+                      onClick={() =>
+                        void localAction("conversation-delete", { id: selectedId }, true)
+                      }
+                    >
+                      <Trash2Icon />
+                      Delete history…
+                    </MenuItem>
+                  </MenuPopup>
+                </Menu>
+              </header>
+              <div className="flex min-w-0 flex-1 flex-col">
+                <div className="flex items-center justify-between gap-2 px-4 pt-3 text-2xs text-muted-foreground">
+                  <span className="inline-flex items-center gap-1.5">
+                    <Clock3Icon className="size-3" aria-hidden="true" />
+                    {pageBefore === undefined
+                      ? "Latest activity · Newest first"
+                      : "Older activity · Newest first"}
+                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span role="status">{copyStatus}</span>
+                    <Button size="xs" variant="outline" onClick={jumpToLatest}>
+                      <ChevronUpIcon /> Jump to latest
+                    </Button>
+                  </div>
+                </div>
+                <div className="px-4 pt-2">
+                  <Choice
+                    label="Filter activity"
+                    value={activityFilter}
+                    onChange={(value) => setActivityFilter(value as HistoryFilter)}
+                    options={[
+                      ["all", "All activity"],
+                      ["detailed", "Detailed logs"],
+                      ["legacy", "Legacy logs"],
+                      ["commands", "Commands"],
+                      ["files", "Files"],
+                      ["errors", "Errors"],
+                      ["jobs", "Jobs"],
+                      ["notes", "Notes"],
+                    ]}
+                  />
+                </div>
+                <div
+                  aria-label="Conversation timeline"
+                  ref={timelineRef}
+                  onScroll={(event) => {
+                    followTop.current = event.currentTarget.scrollTop < 24;
+                  }}
+                  className="max-h-[35rem] min-h-[18rem] min-w-0 flex-1 space-y-4 overflow-y-auto px-3 py-4 @min-[700px]/history:px-5 [scrollbar-gutter:stable]"
+                >
+                  {visibleEvents.length === 0 ? (
+                    <Empty>
+                      {activityFilter === "all"
+                        ? "No recorded events."
+                        : "No matching activity on this page."}
+                    </Empty>
+                  ) : (
+                    visibleEvents.map((event, i) => (
+                      <div key={event.seq} className="min-w-0">
+                        {(i === 0 ||
+                          historyDate.format(visibleEvents[i - 1]!.created) !==
+                            historyDate.format(event.created)) && (
+                          <div className="mb-4 flex items-center gap-3 text-2xs text-muted-foreground">
+                            <span className="h-px flex-1 bg-border/70" />
+                            <span>{historyDate.format(event.created)}</span>
+                            <span className="h-px flex-1 bg-border/70" />
+                          </div>
+                        )}
+                        <HistoryEventRow event={event} />
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+              <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 px-4 py-2.5">
+                <span className="text-2xs text-muted-foreground">
+                  Read-only timeline · {visibleEvents.length} / {selectedPage.events.length} shown
+                </span>
+                <div className="flex items-center gap-1">
+                  <Button
+                    size="xs"
+                    variant="ghost-muted"
+                    disabled={selectedPage.nextBefore === null}
+                    onClick={() => {
+                      setSelected(selectedId);
+                      setBefore(selectedPage.nextBefore ?? undefined);
+                      setNoteSeq("");
+                    }}
+                  >
+                    <ChevronDownIcon />
+                    Older events
+                  </Button>
+                  <Button
+                    size="xs"
+                    variant="ghost-muted"
+                    disabled={pageBefore === undefined}
+                    onClick={() => {
+                      setBefore(undefined);
+                      setNoteSeq("");
+                      scrollToLatest();
+                    }}
+                  >
+                    <ChevronUpIcon />
+                    Latest events
+                  </Button>
+                </div>
+              </footer>
+              <Dialog
+                open={handoffOpen}
+                onOpenChange={(open) => {
+                  if (!mutating) setHandoffOpen(open);
+                }}
+              >
+                <DialogPopup>
+                  <DialogHeader>
+                    <DialogTitle>Handoff note</DialogTitle>
+                    <DialogDescription>
+                      Copy one saved note to another conversation. This requires local approval and
+                      never transfers permissions or tool output.
+                    </DialogDescription>
+                  </DialogHeader>
+                  <DialogPanel>
+                    <div className="space-y-3">
+                      <Field label="Source note">
+                        <Choice
+                          label="Source note"
+                          value={noteSeq}
+                          onChange={setNoteSeq}
+                          options={[
+                            ["", "Select a note"],
+                            ...selectedPage.events.flatMap((event) =>
+                              event.text === null
+                                ? []
+                                : [[String(event.seq), event.text.slice(0, 80)] as const],
+                            ),
+                          ]}
+                        />
+                      </Field>
+                      <Field label="Destination conversation">
+                        <Choice
+                          label="Destination conversation"
+                          value={destination}
+                          onChange={setDestination}
+                          options={[
+                            ["", "Select destination"],
+                            ...(destinations.data ?? [])
+                              .filter((row) => row.id !== selectedId)
+                              .map(
+                                (row) =>
+                                  [
+                                    row.id,
+                                    historySourceLabel(row.source) +
+                                      " · " +
+                                      row.id.slice(0, 12) +
+                                      " · " +
+                                      (row.title ?? "Conversation"),
+                                  ] as const,
+                              ),
+                          ]}
+                        />
+                      </Field>
+                      <div className="flex justify-end gap-2 pt-2">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={mutating}
+                          onClick={() => setHandoffOpen(false)}
+                        >
+                          Cancel
+                        </Button>
+                        <Button
+                          size="sm"
+                          disabled={!noteSeq || !destination || mutating}
+                          onClick={() =>
+                            void localAction("conversation-handoff", {
+                              sourceId: selectedId,
+                              destinationId: destination,
+                              seq: Number(noteSeq),
+                            })
+                          }
+                        >
+                          Approve note handoff
+                        </Button>
+                      </div>
+                    </div>
+                  </DialogPanel>
+                </DialogPopup>
+              </Dialog>
+            </>
+          )}
+        </div>
+      </div>
+      {list.failed && list.data !== undefined && (
+        <p className="text-xs text-warning-foreground">
+          Live refresh failed. Showing the last saved list.
+        </p>
+      )}
+    </section>
+  );
+}
+
 function ContextPanel(p: ContextProps) {
   const [path, setPath] = useState(".");
   const [query, setQuery] = useState("");
@@ -1483,6 +2625,84 @@ function nextJobAction(j: Job): [string, string] | undefined {
   };
   return stages[j.phase];
 }
+type BridgeInfo = {
+  enabled: boolean;
+  signedIn: boolean;
+  expiresAt: number | null;
+  endpoint: string | null;
+  endpointMatches: boolean;
+  command: string;
+};
+function AccessGatewayPanel(p: ContextProps) {
+  const { data } = useData<BridgeInfo>(p, "dc-bridge-status");
+  return (
+    <SettingsSection title="Access Gateway">
+      <SettingsRow
+        title="T3 Native MCP"
+        description={
+          data?.endpoint ?? "Direct OAuth connection through the existing T3 MCP server."
+        }
+        control={<Badge variant="secondary">Native</Badge>}
+      />
+      <SettingsRow
+        title="Desktop Commander Bridge"
+        description="Use the existing DC connection to invoke the same local T3 MCP tools."
+        control={
+          <Badge variant={data?.enabled && data.endpointMatches ? "success" : "secondary"}>
+            {!data?.enabled
+              ? "Disabled"
+              : !data.endpointMatches
+                ? "Endpoint changed"
+                : data.signedIn
+                  ? "Credential saved"
+                  : "Sign-in required"}
+          </Badge>
+        }
+      />
+      <Box>
+        <Buttons>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!data || p.busy || !data.endpoint || (data.enabled && data.endpointMatches)}
+            onClick={() => void p.change("dc-bridge-enable", {})}
+          >
+            {data?.enabled ? "Reconfigure bridge" : "Enable bridge"}
+          </Button>
+          <Button
+            size="sm"
+            variant="destructive-outline"
+            disabled={!data?.enabled || p.busy}
+            onClick={() => void p.change("dc-bridge-disable", {})}
+          >
+            Disable bridge
+          </Button>
+        </Buttons>
+        {data?.enabled && data.endpointMatches && (
+          <>
+            <Text>
+              Run this command in a local terminal, then approve the separate OAuth client in your
+              browser.
+            </Text>
+            <Details value={data.command + " login"} />
+            <Text>
+              After signing in, select the T3 Desktop Commander Bridge session under Remote access
+              and grant the desired Harness access. DC can then run:
+            </Text>
+            <Details value={data.command + " tools list"} />
+            <Details value={data.command + " call t3_harness_list '{}'"} />
+          </>
+        )}
+        <Text>
+          Both routes use the same T3 runtime. The current workspace allows one active Harness grant
+          at a time. Switch the grant when changing clients. A saved credential is not proof of a
+          live OAuth session. Disabling the bridge removes its local credential; revoke its OAuth
+          session in Connections separately.
+        </Text>
+      </Box>
+    </SettingsSection>
+  );
+}
 function RuntimePanel(p: ContextProps) {
   const [state, setState] = useState<Runtime | null>(null);
   const [job, setJob] = useState<Job | null>(null);
@@ -1642,6 +2862,7 @@ function RuntimePanel(p: ContextProps) {
           </Button>
         </Box>
       </SettingsSection>
+      <AccessGatewayPanel {...p} />
       <SettingsSection title="Remote access">
         <SettingsRow
           title="Current grant"
@@ -1714,6 +2935,53 @@ function RuntimePanel(p: ContextProps) {
           </Text>
         </Box>
       </SettingsSection>
+      {state?.scheduler && (
+        <SettingsSection title="Automatic execution">
+          <SettingsRow
+            title="Scheduler"
+            description={
+              state.scheduler.error ??
+              (state.scheduler.state === "stalled"
+                ? "No recent scheduler heartbeat. Check the local runtime before resubmitting."
+                : state.scheduler.lastTickAt
+                  ? "Last heartbeat: " + new Date(state.scheduler.lastTickAt).toLocaleTimeString()
+                  : "Waiting for the first heartbeat.")
+            }
+            control={
+              <Badge
+                variant={
+                  ["authorization-unavailable", "dispatch-error", "stalled"].includes(
+                    state.scheduler.state,
+                  )
+                    ? "secondary"
+                    : state.scheduler.state === "idle" || state.scheduler.state === "running"
+                      ? "success"
+                      : "secondary"
+                }
+              >
+                {state.scheduler.state.replaceAll("-", " ")}
+              </Badge>
+            }
+          />
+          <SettingsRow
+            title="Pending automatic stages"
+            description={
+              state.scheduler.oldestQueuedAt
+                ? "Oldest queued: " + new Date(state.scheduler.oldestQueuedAt).toLocaleString()
+                : "No queued automatic request."
+            }
+            control={<Badge variant="secondary">{state.scheduler.pendingCount}</Badge>}
+          />
+          {state.scheduler.staleQueuedCount > 0 && (
+            <Box>
+              <Text>
+                {state.scheduler.staleQueuedCount} queued request(s) belong to an old grant and
+                cannot be replayed.
+              </Text>
+            </Box>
+          )}
+        </SettingsSection>
+      )}
       <SettingsSection title="Queue task">
         <Box>
           <Field label="Task type">
@@ -1819,6 +3087,73 @@ function RuntimePanel(p: ContextProps) {
     </>
   );
 }
+/** Same local IPC-backed history as Settings, without navigating away from the current thread. */
+export function McpHistoryDialog({
+  open,
+  onOpenChange,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const navigate = useNavigate();
+  const [error, setError] = useState("");
+  const [revision, setRevision] = useState(0);
+  const report = useCallback(
+    (e: unknown) => setError(e instanceof Error ? e.message : "MCP history operation failed."),
+    [],
+  );
+  const run = useCallback(async (action: string, input: Record<string, unknown> = {}) => {
+    const bridge = window.desktopBridge?.agentManager;
+    if (!bridge) throw Error("MCP history is available in the local T3 Agent Hub desktop app.");
+    const result = await bridge({ action, input });
+    if (!result.ok) throw Error(result.message ?? "Local operation refused.");
+    return result;
+  }, []);
+  const read = useCallback(
+    async <T,>(operation: string, params: Record<string, unknown> = {}) => {
+      void revision;
+      return (await run("manager", { operation, params })).data as T;
+    },
+    [run, revision],
+  );
+  const refresh = useCallback(() => {
+    setError("");
+    setRevision((n) => n + 1);
+  }, []);
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogPopup className="max-h-[88dvh] max-w-[min(1100px,calc(100vw-2rem))]">
+        <DialogHeader>
+          <DialogTitle>MCP History</DialogTitle>
+          <DialogDescription>
+            Review MCP conversations, tool calls, commands and file activity.
+          </DialogDescription>
+          <div>
+            <Button
+              size="xs"
+              variant="outline"
+              onClick={() => {
+                onOpenChange(false);
+                void navigate({ to: "/settings/agent-manager", search: { tab: "checkpoints" } });
+              }}
+            >
+              <HistoryIcon /> Review checkpoints
+            </Button>
+          </div>
+        </DialogHeader>
+        <DialogPanel className="min-w-0">
+          {error && (
+            <p role="alert" className="mb-2 break-words text-sm text-destructive-foreground">
+              {error}
+            </p>
+          )}
+          {open && <ConversationPanel read={read} run={run} refresh={refresh} report={report} />}
+        </DialogPanel>
+      </DialogPopup>
+    </Dialog>
+  );
+}
+
 export function AgentManagerSettings({ tab }: { tab: AgentTab }) {
   const navigate = useNavigate();
   const supported = APP_BASE_NAME === "T3 Agent Hub" && !!window.desktopBridge?.agentManager;
@@ -1890,7 +3225,7 @@ export function AgentManagerSettings({ tab }: { tab: AgentTab }) {
     void navigate({ to: "/settings/agent-manager", search: { tab: next } });
   };
   return (
-    <SettingsPageContainer width="readable">
+    <SettingsPageContainer width={tab === "conversations" ? "expanded" : "readable"}>
       <div id="agent-manager" className="space-y-4">
         <div className="flex items-start justify-between gap-3">
           <div>
@@ -1989,6 +3324,8 @@ function AgentTabContent(p: ContextProps & { tab: AgentTab }) {
       return <HooksPanel {...p} />;
     case "mcp":
       return <McpPanel {...p} />;
+    case "conversations":
+      return <ConversationPanel {...p} />;
     case "context":
       return <ContextPanel {...p} />;
     case "tasks":

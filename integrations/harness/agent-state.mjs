@@ -5,7 +5,7 @@ import { constants } from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { hash } from "./agent-context.mjs";
-import { captureBatch, snapshotHash, proposalHash, applyReviewedBatch } from "./batch.mjs";
+import { MAX_BATCH_FILES, captureBatch, snapshotHash, proposalHash, applyReviewedBatch } from "./batch.mjs";
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const SHA = /^[a-f0-9]{64}$/;
 const TASK_STATUS = ["pending", "running", "paused", "completed", "failed", "cancelled"];
@@ -283,7 +283,7 @@ export async function saveCheckpoint(
     !job.owner ||
     !Array.isArray(files) ||
     files.length < 1 ||
-    files.length > 8 ||
+    files.length > MAX_BATCH_FILES ||
     new Set(files.map((f) => String(f).normalize("NFC").toLowerCase())).size !== files.length ||
     !bounded(label, 200)
   )

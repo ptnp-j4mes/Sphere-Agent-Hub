@@ -1,6 +1,6 @@
-import { ArrowLeftIcon, ChartNoAxesColumnIcon, SettingsIcon } from "lucide-react";
+import { ArrowLeftIcon, ChartNoAxesColumnIcon, HistoryIcon, SettingsIcon } from "lucide-react";
 import type { ReactNode } from "react";
-import { memo, useCallback } from "react";
+import { lazy, memo, Suspense, useCallback, useState } from "react";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
@@ -30,6 +30,13 @@ import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
 import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUpdatePill";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
+import { APP_BASE_NAME } from "~/branding";
+
+const McpHistoryDialog = lazy(() =>
+  import("../settings/AgentManagerSettings").then((module) => ({
+    default: module.McpHistoryDialog,
+  })),
+);
 
 export const SidebarChromeHeader = memo(function SidebarChromeHeader({
   isElectron,
@@ -186,6 +193,8 @@ export const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
     select: (location) => isSidebarUtilityPage(location.pathname),
   });
   const pullRequestsSupported = usePullRequestsSupported();
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const historySupported = APP_BASE_NAME === "T3 Agent Hub" && !!window.desktopBridge?.agentManager;
   const closeMobileSidebar = useCallback(() => {
     if (isMobile) {
       setOpenMobile(false);
@@ -243,9 +252,21 @@ export const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
             label="Usage"
             onClick={handleUsageClick}
           />
+          {historySupported && (
+            <SidebarUtilityItem
+              icon={<HistoryIcon />}
+              label="MCP History"
+              onClick={() => setHistoryOpen(true)}
+            />
+          )}
         </>
       )}
       <SidebarUpdatePill />
+      {historyOpen && (
+        <Suspense fallback={null}>
+          <McpHistoryDialog open={historyOpen} onOpenChange={setHistoryOpen} />
+        </Suspense>
+      )}
     </SidebarMenu>
   );
 });

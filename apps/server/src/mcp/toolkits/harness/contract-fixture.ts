@@ -9,6 +9,7 @@ export const EXPECTED_HARNESS_TOOLS = [
   "t3_checkpoint_create",
   "t3_checkpoint_list",
   "t3_checkpoint_restore",
+  "t3_commander_edit_files",
   "t3_commander_list_processes",
   "t3_commander_read_lines",
   "t3_commander_read_process_output",

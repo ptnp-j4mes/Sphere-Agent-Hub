@@ -15,6 +15,27 @@ const adapter=fileURLToPath(new URL("./dc-native-child.mjs",import.meta.url));
 const SDK_VERSION="1.32.1";
 const MAX_RESPONSE=16*1024;
 const IDLE=5*60*1000, LIFETIME=15*60*1000;
+const ACTIVE_LIMIT=16, RETAINED_LIMIT=64;
+const finished=raw=>raw.isComplete===true||["finished","completed","cancelled","stopped","failed","terminated","exited"].includes(raw.status)||Number.isInteger(raw.exitCode);
+function remember(handles,id,done){
+  handles.delete(id);handles.set(id,done);
+  while([...handles.values()].filter(Boolean).length>RETAINED_LIMIT){
+    const oldest=[...handles].find(([,terminal])=>terminal);handles.delete(oldest[0]);
+  }
+}
+const activeCount=handles=>[...handles.values()].filter(done=>!done).length;
+export class DcSessionError extends Error {
+  constructor(code,message){super(message);this.code=code;}
+}
+async function reconcileHandles(current,signal){
+  const result=await current.client.callTool({name:"t3_owned_handle_status",arguments:{}},undefined,{timeout:10000,signal});
+  const raw=result.structuredContent;
+  if(result.isError||!Array.isArray(raw?.activePids)||!Array.isArray(raw?.activeSearches)||
+    raw.activePids.some(pid=>!Number.isSafeInteger(pid)||pid===0)||raw.activeSearches.some(id=>typeof id!=="string"||!id))throw new DcSessionError("status_unavailable","DC could not verify active handles; retry the read-only status check.");
+  for(const [handles,active] of [[current.pids,new Set(raw.activePids)],[current.searches,new Set(raw.activeSearches)]]){
+    for(const [id,done] of [...handles])if(!done&&!active.has(id))remember(handles,id,true);
+  }
+}
 const BLOCKED=["mkfs","format","mount","umount","fdisk","dd","parted","diskpart","sudo","su","passwd","adduser","useradd","usermod","groupadd","chsh","visudo","shutdown","reboot","halt","poweroff","init","iptables","firewall","netsh","sfc","bcdedit","reg","net","sc","runas","cipher","takeown"];
 const delay=ms=>new Promise(r=>setTimeout(r,ms));
 
@@ -152,7 +173,7 @@ export function createDcGateway({runtimeDir,archive,guard=async()=>{}}){
       const catalog=await client.listTools(undefined,{timeout:10000});
       const names=new Set(catalog.tools.map(t=>t.name));
       if(DC_NAMES.filter(n=>!["list_processes","kill_process"].includes(n)).some(n=>!names.has(n)))throw Error("DC runtime tool catalog mismatch");
-      const current={client,transport,home,root:job.root,profile:job.profile,owner:job.owner,pids:new Set(),searches:new Set(),job};
+      const current={client,transport,home,root:job.root,profile:job.profile,owner:job.owner,pids:new Map(),searches:new Map(),job};
       worker=current;arm(current);
       current.lifetime=setTimeout(()=>{if(worker===current)void close().catch(()=>{});},LIFETIME);
       current.lifetime.unref?.();
@@ -180,14 +201,19 @@ export function createDcGateway({runtimeDir,archive,guard=async()=>{}}){
     await guard(job);
     if(signal?.aborted)throw Error("DC call cancelled");
     const {effectiveTool:tool,args}=prepared;
-    if(!worker&&["read_process_output","interact_with_process","force_terminate","get_more_search_results","stop_search"].includes(tool))throw Error("No active DC worker; handle expired");
+    if(!worker&&["read_process_output","interact_with_process","force_terminate","get_more_search_results","stop_search"].includes(tool))throw new DcSessionError("handle_expired","DC worker session expired; start a new process or search.");
     const current=await get(job);
     arm(current);
     // Only handles returned by this worker may be used. No machine-wide PID
     // listing or arbitrary kill_process forwarding is available.
-    if(["read_process_output","interact_with_process","force_terminate"].includes(tool)&&!current.pids.has(args.pid))throw Error("Process does not belong to this DC session");
-    if(["get_more_search_results","stop_search"].includes(tool)&&!current.searches.has(args.sessionId))throw Error("Search does not belong to this DC session");
-    if(tool==="start_process"&&current.pids.size>=16||tool==="start_search"&&current.searches.size>=16)throw Error("Session handle limit; restart the local DC worker");
+    if(["read_process_output","interact_with_process","force_terminate"].includes(tool)&&!current.pids.has(args.pid))throw new DcSessionError("handle_not_owned","Process handle is not owned by this DC session or has expired.");
+    if(["get_more_search_results","stop_search"].includes(tool)&&!current.searches.has(args.sessionId))throw new DcSessionError("handle_not_owned","Search handle is not owned by this DC session or has expired.");
+    // Ask the worker for its actual active state before enforcing capacity.
+    // Finished handles remain readable but never occupy an active slot.
+    if(tool==="start_process"&&activeCount(current.pids)>0||tool==="start_search"&&activeCount(current.searches)>0){
+      try{await reconcileHandles(current,signal);}catch(e){if(e instanceof DcSessionError)throw e;throw new DcSessionError("status_unavailable","DC could not verify active handles; retry the read-only status check.");}
+    }
+    if(tool==="start_process"&&activeCount(current.pids)>=ACTIVE_LIMIT||tool==="start_search"&&activeCount(current.searches)>=ACTIVE_LIMIT)throw new DcSessionError("active_limit","DC has 16 active handles of this type. Wait for completion or stop an owned handle before starting another.");
     await guard(job);
     const fresh=await prepareDcRequest(job.root,job.dcRequest);
     if(fresh.hash!==prepared.hash)throw Error("Approved DC target changed before dispatch");
@@ -198,12 +224,14 @@ export function createDcGateway({runtimeDir,archive,guard=async()=>{}}){
     const raw=result.structuredContent??{};
     if(!result.isError&&tool==="start_process"){
       if(!Number.isSafeInteger(raw.pid)||raw.pid===0){await close();throw Error("DC returned no owned PID");}
-      current.pids.add(raw.pid);
+      remember(current.pids,raw.pid,finished(raw));
     }
     if(!result.isError&&tool==="start_search"){
       if(typeof raw.sessionId!=="string"||!raw.sessionId){await close();throw Error("DC returned no search ID");}
-      current.searches.add(raw.sessionId);
+      remember(current.searches,raw.sessionId,finished(raw));
     }
+    if(!result.isError&&["read_process_output","interact_with_process","force_terminate"].includes(tool))remember(current.pids,args.pid,current.pids.get(args.pid)||tool==="force_terminate"||finished(raw));
+    if(!result.isError&&["get_more_search_results","stop_search"].includes(tool))remember(current.searches,args.sessionId,current.searches.get(args.sessionId)||finished(raw));
     return boundedResult(result);
   }
   return {call,close};

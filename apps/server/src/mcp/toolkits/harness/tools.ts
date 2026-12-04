@@ -328,10 +328,28 @@ const terminateProcess = Tool.make("t3_commander_terminate_process", {
 })
   .annotate(Tool.Readonly, false)
   .annotate(Tool.Destructive, false);
+const commanderEditFiles = Tool.make("t3_commander_edit_files", {
+  ...writable,
+  description:
+    "Apply exact text edits to 2-16 existing source files in one job (up to 16 edits per file, 24 KiB per file and 48 KiB aggregate source/proposed content). Use relative eligible paths and unique oldText context; optional sourceHash pins the file SHA256. All edits are prepared and validated before any write. Full Access runs automatically; supervised mode requires local review and apply. Returns the job ID, validation and batch outcome; poll t3_harness_get if not terminal. Checkpoint and guarded best-effort rollback are provided; no filesystem transaction is implied.",
+  parameters: Schema.Struct({
+    goal: Schema.String,
+    changes: Schema.Array(
+      Schema.Struct({
+        file: Schema.String,
+        sourceHash: Schema.optional(Schema.String),
+        edits: Schema.Array(Schema.Struct({ oldText: Schema.String, newText: Schema.String })),
+      }),
+    ),
+  }),
+  success: HarnessJobSummary,
+})
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, true);
 const requestBatch = Tool.make("t3_harness_request_batch", {
   ...writable,
   description:
-    "Queue a supervised project edit involving 2-8 existing source files, up to 24 KiB per file and 48 KiB total. Only relative eligible paths. Full Access automatically advances source and write approvals; supervised mode requires local approval. Each proposed file is individually syntax-validated and atomically replaced, with guarded best-effort rollback on failure.",
+    "Queue a supervised project edit involving 2-16 existing source files, up to 24 KiB per file and 48 KiB total. Only relative eligible paths. Full Access automatically advances source and write approvals; supervised mode requires local approval. Each proposed file is individually syntax-validated and atomically replaced, with guarded best-effort rollback on failure.",
   parameters: Schema.Struct({ files: Schema.Array(Schema.String), goal: Schema.String }),
   success: HarnessJobSummary,
 })
@@ -945,7 +963,7 @@ const agent_task_handoff = Tool.make("t3_task_handoff", {
 const agent_checkpoint_create = Tool.make("t3_checkpoint_create", {
   ...writable,
   description:
-    "Save a private bounded checkpoint of 1-8 existing source files. Does not modify the workspace. Supervised mode requires local approval and output sharing; Full Access runs automatically. Poll t3_agent_get_result if queued.",
+    "Save a private bounded checkpoint of 1-16 existing source files. Does not modify the workspace. Supervised mode requires local approval and output sharing; Full Access runs automatically. Poll t3_agent_get_result if queued.",
   parameters: Schema.Struct({
     files: Schema.Array(Schema.String),
     label: Schema.optional(Schema.String),
@@ -1053,6 +1071,7 @@ export const HarnessToolkit = Toolkit.make(
   listProcesses,
   readProcess,
   terminateProcess,
+  commanderEditFiles,
   requestBatch,
   batchSnapshot,
   batchSubmitPlan,

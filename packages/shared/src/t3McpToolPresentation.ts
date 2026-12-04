@@ -446,6 +446,7 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
     ["Cancel", "Cancelling", "Requested cancellation of", "a project command"],
     "desktop-action",
   ),
+  t3_commander_edit_files: tool(["Queue", "Queuing", "Queued", "a multi-file edit"], "desktop-action"),
   t3_harness_request_batch: tool(["Queue", "Queuing", "Queued", "a batch edit"], "desktop-action"),
   t3_harness_batch_snapshot: tool(
     ["Read", "Reading", "Read", "approved batch sources"],
@@ -478,6 +479,41 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
     "desktop-action",
   ),
   t3_harness_list: tool(["List", "Listing", "Listed", "harness tasks"], "desktop-action"),
+  t3_conversation_current: tool(
+    ["Identify", "Identifying", "Identified", "MCP conversation"],
+    "desktop-action",
+  ),
+  t3_conversation_create: tool(
+    ["Create", "Creating", "Created", "MCP conversation"],
+    "desktop-action",
+  ),
+  t3_conversation_list: tool(["List", "Listing", "Listed", "MCP conversations"], "desktop-action"),
+  t3_conversation_get: tool(["Read", "Reading", "Read", "conversation history"], "desktop-action"),
+  t3_conversation_search: tool(
+    ["Search", "Searching", "Searched", "conversation history"],
+    "desktop-action",
+  ),
+  t3_conversation_append: tool(["Save", "Saving", "Saved", "conversation note"], "desktop-action"),
+  t3_conversation_summary: tool(
+    ["Summarize", "Summarizing", "Summarized", "conversation history"],
+    "desktop-action",
+  ),
+  t3_conversation_resume: tool(
+    ["Recover", "Recovering", "Recovered", "conversation context"],
+    "desktop-action",
+  ),
+  t3_conversation_bind: tool(
+    ["Bind", "Binding", "Updated", "conversation binding"],
+    "desktop-action",
+  ),
+  t3_conversation_archive: tool(
+    ["Update", "Updating", "Updated", "conversation archive"],
+    "desktop-action",
+  ),
+  t3_conversation_export: tool(
+    ["Export", "Exporting", "Exported", "conversation history"],
+    "desktop-action",
+  ),
   t3_desktop_list_files: tool(["List", "Listing", "Listed", "export files"], "desktop-file-list"),
   t3_desktop_read_text: tool(["Read", "Reading", "Read", "an export file"], "desktop-file-read"),
   t3_desktop_list_recipes: tool(["List", "Listing", "Listed", "host recipes"], "desktop-action"),

@@ -113,3 +113,14 @@ test("direct engine rejects command changed since local review",async t=>{
   assert.throws(()=>normalizeCommand({program:"../node"},relativeDirectory));
 });
 
+
+test("Commander runs in a canonical nested worktree without allowing hidden or escaping cwd",async t=>{
+  const {h,root,tmp}=await fixture(t);
+  const dir=path.join(root,".worktrees","feature");await fs.mkdir(dir,{recursive:true});
+  const j=await queue(h,["-e","console.log(process.cwd())"],{cwd:".worktrees/feature"});
+  assert.equal((await execute(h,j)).commandResult.stdout.trim(),dir);
+  for(const cwd of [".worktrees/../outside",".worktrees/feature/.git",".worktrees/feature/.env"])await assert.rejects(queue(h,["--version"],{cwd}));
+  await fs.symlink(tmp,path.join(root,".worktrees","outside"));
+  const k=await queue(h,["--version"],{cwd:".worktrees/outside"});
+  await assert.rejects(h.previewCommand(k.id));
+});

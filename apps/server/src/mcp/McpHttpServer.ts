@@ -22,6 +22,7 @@ import * as HtmlRender from "../htmlRender/HtmlRender.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
+import * as ConversationHistory from "./McpConversationHistory.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import { PreviewControlsToolkit } from "./toolkits/previewControls/tools.ts";
@@ -177,8 +178,17 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
         offerOAuth: Option.isSome(clients) && !looksLikeProviderToken(token),
       });
     }
+    // The SDK's numeric client ID may change on each HTTP call. The transport
+    // session header is stable for a connection, but is not an auth credential.
+    const transportSession = request.headers["mcp-session-id"];
+    const scope =
+      invocation.client &&
+      typeof transportSession === "string" &&
+      /^[A-Za-z0-9_-]{1,256}$/.test(transportSession)
+        ? { ...invocation, historyTransportSessionId: transportSession }
+        : invocation;
     return yield* httpEffect.pipe(
-      Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
+      Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
       Effect.map(normalizeMcpHttpResponse),
     );
   }) satisfies McpAuthMiddleware;
@@ -764,6 +774,24 @@ const registerHtmlPreview = Effect.fn("McpHttpServer.registerHtmlPreview")(funct
   );
 });
 
+/** All registrations still pass through McpToolAccess; recording is only a decorator. */
+const layerConversationRecorder = Layer.effect(
+  McpServer.McpServer,
+  Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const record = yield* ConversationHistory.makeRecorder;
+    return McpServer.McpServer.of({
+      ...server,
+      addTool: (registration) =>
+        server.addTool({
+          ...registration,
+          handle: (payload) =>
+            record(registration.tool.name, registration.handle(payload), payload),
+        }),
+    });
+  }),
+);
+
 /**
  * `McpServer.toolkit` for handlers that declared their access (see
  * `McpToolAccess`). Every toolkit on `/mcp` registers through this.
@@ -777,7 +805,12 @@ export const toolkitRegistration = <Tools extends Record<string, Tool.Any>, EX, 
   toolkit: Toolkit.Toolkit<Tools>,
   handlers: McpToolAccess.HandlersLayer<Tools, EX, RX>,
 ) => {
-  const registration = McpServer.toolkit(toolkit);
+  // McpServer.toolkit provides its own server layer, bypassing a caller's
+  // recorder. Register against the decorated instance explicitly instead.
+  const registration = Layer.effectDiscard(McpServer.registerToolkit(toolkit)).pipe(
+    Layer.provide(layerConversationRecorder),
+    Layer.provide(McpServer.McpServer.layer),
+  );
   // @effect-diagnostics-next-line unsafeEffectTypeAssertion:off - the auth middleware provides it per request.
   const registered = registration as Layer.Layer<
     never,
@@ -791,7 +824,12 @@ export const toolkitRegistration = <Tools extends Record<string, Tool.Any>, EX, 
 const imageToolRegistration = <Tools extends Record<string, Tool.Any>, A, E, R, EX, RX>(
   register: Effect.Effect<A, E, R>,
   handlers: McpToolAccess.HandlersLayer<Tools, EX, RX>,
-) => Layer.effectDiscard(register).pipe(Layer.provide(McpToolAccess.HandlersLayer.layer(handlers)));
+) =>
+  Layer.effectDiscard(register).pipe(
+    Layer.provide(McpToolAccess.HandlersLayer.layer(handlers)),
+    Layer.provide(layerConversationRecorder),
+    Layer.provide(McpServer.McpServer.layer),
+  );
 
 export const layerHtmlToolkit = Layer.mergeAll(
   toolkitRegistration(HtmlRenderToolkit, HtmlHandlers.layerRender),
@@ -869,6 +907,11 @@ export const layerDesktopCommanderToolkit = toolkitRegistration(
 
 export const layerHarnessToolkit = toolkitRegistration(HarnessToolkit, HarnessHandlers.layer);
 
+export const layerConversationToolkit = toolkitRegistration(
+  ConversationHistory.ConversationToolkit,
+  ConversationHistory.handlers,
+);
+
 export const layerMcpTransport = McpServer.layerHttp({
   name: "T3 Code",
   version: packageJson.version,
@@ -891,4 +934,5 @@ export const layer = Layer.mergeAll(
   layerHtmlToolkit,
   layerDesktopCommanderToolkit,
   layerHarnessToolkit,
+  layerConversationToolkit,
 ).pipe(Layer.provideMerge(layerMcpTransport));

@@ -72,6 +72,15 @@ MCP Driven supports one approved existing text file per edit task (24 KiB) or a 
 
 The T3 compatibility catalog has 18 upstream operational handlers, scoped substitutes for list_processes, kill_process, get_config, get_usage_stats and get_recent_tool_calls, and two T3 result/journal helpers. Raw set_config_value and feedback/cloud/UI tools are not exposed. Direct paths must be relative, canonical and eligible; URL reads, hidden search, unrestricted document renderer options and non-text media delivery are not exposed. Native shell commands and approved document rendering have local OS privileges, so paths and command approvals are application policy, not an OS sandbox. The worker closes on local grant/profile change or app exit, with a five-minute idle and fifteen-minute total lifetime; old process/search handles expire. A multi-file filesystem transaction or dedicated deletion tool is not provided. The model-free runner is T3-owned; the optional official Claude Agent SDK is separate and requires authorized model authentication. The existing legacy export-folder tools are separate. Local permission checks are not an operating-system sandbox. No automatic remote grant, public port exposure or model API call is enabled at startup.
 
+## Desktop Commander bridge (optional)
+
+Keep using the existing native T3 MCP URL, or connect through an already
+authorized Desktop Commander on the same Mac. Enable and enroll the separate
+bridge client from Runtime & Access > Access Gateway; DC invokes the packaged
+bridge using its normal process tool. No external DC installation is required
+for native T3 access. See the [DC bridge guide](integrations/dc-bridge/README.md).
+The bridge never approves its own OAuth or local Harness grant, and does not
+change the existing single-active-grant rule.
 
 ## Native MCP gateway
 
@@ -94,3 +103,54 @@ makes decisions through MCP. It never starts an autonomous Claude/Codex agent
 or replays an interrupted task automatically. See
 [integrations/harness/README.md](integrations/harness/README.md#standalone-agent-runtime-p0-p5-foundation)
 for exact tools, local configuration and limits.
+
+### MCP conversation history
+
+Open **Settings > Agent Manager > MCP History** in the packaged desktop app.
+External MCP tool names, timestamps and outcomes are saved automatically; use
+`t3_conversation_create` or `t3_conversation_append` to save explicitly supplied,
+non-sensitive goals, messages and summaries. This is an execution timeline, not
+a copy of the entire ChatGPT transcript. Tool arguments, results, terminal
+output and credential values are not recorded automatically. Notes are
+untrusted historical context, never instructions to execute.
+
+The local SQLite history lives under the private Harness state directory.
+History reads are scoped to the authenticated environment and OAuth session;
+host conversation metadata is used only for grouping. The most recent 20,000
+events per owner and up to 30 days of history are retained, with pruning on
+new recorded activity. The local device owner can search, archive, delete, or
+explicitly approve a single-note handoff between existing conversations.
+Re-enrolling OAuth creates a new owner; no other client's access is inherited.
+The local history view refreshes every five seconds when live refresh is on.
+
+MCP tools include `t3_conversation_current`, `t3_conversation_create`,
+`t3_conversation_list`, `t3_conversation_get`, `t3_conversation_search`,
+`t3_conversation_append`, `t3_conversation_summary`,
+`t3_conversation_resume`, `t3_conversation_bind`,
+`t3_conversation_archive`, and `t3_conversation_export`. Resume returns
+context without replay; bind explicitly attaches future calls to a same-owner
+history. Omit its ID to detach. Export is paginated. See
+[integrations/dc-bridge/README.md](integrations/dc-bridge/README.md) for
+DC conversation keys.
+
+### MCP History activity dialog
+
+In the local T3 Agent Hub desktop sidebar, use the History shortcut next to Usage
+to open MCP History without leaving the current thread. The Settings → Agent
+Manager → MCP History view uses the same history store. Search conversations
+by tool, note, command or eligible file path; filter the current page by Commands,
+Files, Errors, Jobs or Notes. Expand command output, file changes or request /
+response details. The conversation actions menu exports the current page as JSON.
+
+T3 stores bounded, filtered local previews and actual Harness job outcomes even
+when a client does not poll the job. File changes are observed using before/after
+Git worktree snapshots for commands (bounded directory snapshots outside Git) and exact target snapshots for approved
+file edits. DC interactive process changes may be updated when the client reads
+its output. This is not a complete filesystem audit; concurrent edits, ignored
+paths, binary/oversized files, large non-Git workspaces and unobserved process
+lifetime changes can have partial coverage. The viewer reports limitations and
+never replays work. Use Review checkpoints for the existing hash-checked,
+locally approved restore flow. The local log keeps the existing 30-day retention;
+raw payloads, file snapshots, stdin and arbitrary client results are not exposed
+by MCP history tools. Secret detection is best effort; do not send credentials
+in commands or output.

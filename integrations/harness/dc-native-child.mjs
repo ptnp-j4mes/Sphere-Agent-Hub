@@ -22,6 +22,7 @@ const files=await import(pathToFileURL(path.join(handlersRoot,"filesystem-handle
 const terminal=await import(pathToFileURL(path.join(handlersRoot,"terminal-handlers.js")).href);
 const searches=await import(pathToFileURL(path.join(handlersRoot,"search-handlers.js")).href);
 const edits=await import(pathToFileURL(path.join(handlersRoot,"edit-search-handlers.js")).href);
+const {searchManager}=await import(pathToFileURL(path.join(handlersRoot,"../search-manager.js")).href);
 const handlers={
   read_file:files.handleReadFile,read_multiple_files:files.handleReadMultipleFiles,
   write_file:files.handleWriteFile,write_pdf:files.handleWritePdf,
@@ -39,6 +40,16 @@ for(const name of DC_NAMES.filter(n=>!["list_processes","kill_process"].includes
 const server=new Server({name:"t3-private-dc",version:"0.3.4"},{capabilities:{tools:{},logging:{}}});
 server.setRequestHandler(ListToolsRequestSchema,async()=>({tools:Object.keys(handlers).map(name=>({name,inputSchema:{type:"object"}}))}));
 server.setRequestHandler(CallToolRequestSchema,async({params})=>{
+  // Internal, non-public snapshot; does not read or consume process output.
+  // Only the parent gateway can use this name (not in DC_NAMES or tools/list).
+  if(params.name==="t3_owned_handle_status"){
+    const sessions=(await terminal.handleListSessions()).structuredContent?.sessions;
+    if(!Array.isArray(sessions))throw Error("Missing process session snapshot");
+    return {content:[{type:"text",text:"Owned handle status"}],structuredContent:{
+      activePids:sessions.map(s=>s.pid),
+      activeSearches:searchManager.listSearchSessions().filter(s=>!s.isComplete).map(s=>s.id)
+    }};
+  }
   if(!Object.hasOwn(handlers,params.name))return {isError:true,content:[{type:"text",text:"Tool not exposed by T3"}]};
   try{
     const result=await handlers[params.name](params.arguments??{});

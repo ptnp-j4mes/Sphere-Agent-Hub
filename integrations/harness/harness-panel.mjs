@@ -1,11 +1,13 @@
 import { BrowserWindow,ipcMain,dialog,safeStorage } from "electron";
 import path from "node:path";
 import { fileURLToPath,pathToFileURL } from "node:url";
-import { createHarness } from "./controller.mjs";
+import { createHarness,withDeadline } from "./controller.mjs";
+import {historyList,historyGet,historySearch,historyArchive,historyHandoffPreview,historyHandoff,historyDelete} from "./conversation-history.mjs";
 import {managerAction,isManagerWrite} from "./agent-manager.mjs";
 import { claudeRuntime } from "./models.mjs";
 import {readLines,replaceExact} from "./commander/engine.mjs";
 import { loopbackPort } from "../remote/native-gateway.mjs";
+import { configure as configureBridge, status as bridgeStatus } from "../dc-bridge/state.mjs";
 const here=path.dirname(fileURLToPath(import.meta.url));
 const url=pathToFileURL(path.join(here,"harness.html")).href;
 const channel="t3-standalone-harness:action";
@@ -21,19 +23,35 @@ export function createHarnessPanel(options){
     seal:key=>{if(typeof key!=="string"||key.length>4096||!safeStorage.isEncryptionAvailable())throw Error("Secure storage unavailable");return safeStorage.encryptString(key).toString("base64");},
     unseal:value=>safeStorage.decryptString(Buffer.from(value,"base64"))
   }).then(c=>(controller=c)).finally(()=>{loading=null;}));
+  const bridgeFolder=path.join(options.baseDir,"agent-hub","dc-bridge");
+  const bridgeCli=path.join(here,"..","dc-bridge","cli.mjs");
+  const shellQuote=value=>"'"+String(value).replaceAll("'","'\\''")+"'";
+  const bridgeCommand=()=>"ELECTRON_RUN_AS_NODE=1 "+shellQuote(process.execPath)+" "+shellQuote(bridgeCli)+" --state-dir "+shellQuote(bridgeFolder);
+  const bridgeEndpoint=async()=>"http://127.0.0.1:"+loopbackPort(await options.backend())+"/mcp";
+  async function bridgeInfo(){
+    const state=await bridgeStatus(bridgeFolder);
+    let endpoint=null;
+    try{endpoint=await bridgeEndpoint();}catch{}
+    return {...state,endpoint,endpointMatches:state.url===endpoint&&!!endpoint,command:bridgeCommand()};
+  }
+  let bridgeChanging=false;
   let cachedClients=null,clientCheck=null;
   async function clients(){
-    const port=loopbackPort(await options.backend());
-    const bearer=await options.bearer();
-    const res=await fetch("http://127.0.0.1:"+port+"/api/auth/clients",{headers:{authorization:"Bearer "+bearer},redirect:"error",signal:AbortSignal.timeout(3000)});
-    if(!res.ok)throw Error("Cannot load MCP sessions");
-    const rows=await res.json();
-    if(!Array.isArray(rows))throw Error("Unexpected session response");
-    return rows.filter(s=>s.subject==="mcp-client"&&Date.parse(s.expiresAt)>Date.now()).map(s=>{
-      const scopes=s.permissions??s.scopes??[];
-      return {id:s.sessionId,label:s.client?.label??"MCP client",expiresAt:s.expiresAt,
-        fullAccess:["orchestration:operate","settings:write","source-control:write"].every(scope=>scopes.includes(scope))};
-    });
+    return withDeadline(async signal=>{
+      const port=loopbackPort(await options.backend());
+      signal.throwIfAborted();
+      const bearer=await options.bearer();
+      signal.throwIfAborted();
+      const res=await fetch("http://127.0.0.1:"+port+"/api/auth/clients",{headers:{authorization:"Bearer "+bearer},redirect:"error",signal:AbortSignal.any([signal,AbortSignal.timeout(3000)])});
+      if(!res.ok)throw Error("Cannot load MCP sessions");
+      const rows=await res.json();
+      if(!Array.isArray(rows))throw Error("Unexpected session response");
+      return rows.filter(s=>s.subject==="mcp-client"&&Date.parse(s.expiresAt)>Date.now()).map(s=>{
+        const scopes=s.permissions??s.scopes??[];
+        return {id:s.sessionId,label:s.client?.label??"MCP client",expiresAt:s.expiresAt,
+          fullAccess:["orchestration:operate","settings:write","source-control:write"].every(scope=>scopes.includes(scope))};
+      });
+    },8000);
   }
   async function localHealth(){
     const port=loopbackPort(await options.backend());
@@ -51,7 +69,10 @@ export function createHarnessPanel(options){
   }
   async function hasLiveFullAccess(id){
     if(!cachedClients||Date.now()-cachedClients.at>=1000){
-      if(!clientCheck)clientCheck=clients().then(rows=>(cachedClients={at:Date.now(),rows})).catch(()=>({at:0,rows:[]})).finally(()=>{clientCheck=null;});
+      if(!clientCheck)clientCheck=clients().then(rows=>(cachedClients={at:Date.now(),rows})).catch(error=>{
+        // Do not treat an unavailable backend as a confirmed revoked session.
+        cachedClients=null;throw error;
+      }).finally(()=>{clientCheck=null;});
       const snapshot=await clientCheck;
       return snapshot.rows.some(s=>s.id===id&&s.fullAccess&&Date.parse(s.expiresAt)>Date.now());
     }
@@ -72,6 +93,52 @@ export function createHarnessPanel(options){
           if(action==="manager"){
             const {operation,params={}}=input??{};
             if(typeof operation!=="string")throw Error("Invalid management operation");
+            // Bridge enrollment is local IPC only. It issues no credential and
+            // does not change the existing Native MCP or Harness grant.
+            // Trusted desktop UI can inspect the local device's history across enrolled clients.
+            // No equivalent cross-owner MCP operation is exposed.
+            const historyFolder=path.join(options.baseDir,"agent-hub","harness");
+            if(operation==="conversation-list")return {ok:true,data:params.query?
+              historySearch(historyFolder,undefined,params.query,params.includeArchived===true):
+              historyList(historyFolder,undefined,params.includeArchived===true)};
+            if(operation==="conversation-get")return {ok:true,data:historyGet(historyFolder,undefined,params.id,params.before)};
+            if(operation==="conversation-handoff"){
+              const preview=historyHandoffPreview(historyFolder,params.sourceId,params.destinationId,params.seq);
+              if(!preview)throw Error("Note or destination unavailable");
+              if(!await confirm("Copy this note to another MCP conversation?",
+                "Destination: "+preview.destination.source+" / "+preview.destination.id+"\n\n"+preview.text+
+                "\n\nThe destination OAuth client can read this note. No tool results, credentials or permissions are transferred.","Copy note"))return {ok:true,cancelled:true};
+              return {ok:true,data:historyHandoff(historyFolder,params.sourceId,params.destinationId,params.seq)};
+            }
+            if(operation==="conversation-delete"){
+              if(typeof params.id!=="string"||!/^[a-f0-9]{64}$/.test(params.id))throw Error("Invalid conversation");
+              if(!await confirm("Delete this local conversation?",
+                "This removes its saved history and bindings. Ongoing or future MCP calls may create it again. It does not delete the ChatGPT chat or runtime tasks.","Delete history"))return {ok:true,cancelled:true};
+              return {ok:true,data:historyDelete(historyFolder,params.id)};
+            }
+            if(operation==="conversation-archive"){
+              if(typeof params.archived!=="boolean")throw Error("Invalid archive request");
+              if(!await confirm(params.archived?"Archive this conversation?":"Restore this conversation?",
+                "This only changes the local history list. It never replays commands.","Confirm"))return {ok:true,cancelled:true};
+              return {ok:true,data:historyArchive(historyFolder,undefined,params.id,params.archived)};
+            }
+            if(operation==="dc-bridge-status")return {ok:true,data:await bridgeInfo()};
+            if(operation==="dc-bridge-enable"||operation==="dc-bridge-disable"){
+              if(bridgeChanging)throw Error("Bridge access change in progress");
+              bridgeChanging=true;
+              try{
+                const enable=operation==="dc-bridge-enable";
+                const current=await bridgeInfo();
+                if(enable&&!current.endpoint)throw Error("Local T3 endpoint unavailable");
+                if(!await confirm(enable?"Enable Desktop Commander Bridge?":"Disable Desktop Commander Bridge?",
+                  enable?"Allow this OS user to enroll a separate T3 OAuth client through the packaged local bridge. Login and Harness grant still require approval. The existing Native MCP stays enabled.":"Remove the local bridge credential and block new bridge requests. Revoke the OAuth client in Connections and its Harness grant in Runtime & Access to stop other copies or previously admitted work.",
+                  enable?"Enable bridge":"Disable bridge"))return {ok:true,cancelled:true};
+                const target=enable?await bridgeEndpoint():null;
+                if(enable&&current.endpoint!==target)throw Error("Local MCP endpoint changed; retry");
+                await configureBridge(bridgeFolder,enable,target);
+                return {ok:true,data:await bridgeInfo()};
+              }finally{bridgeChanging=false;}
+            }
             let pickedRoot;
             if(isManagerWrite(operation)){
               const state=await c.status();
@@ -202,7 +269,7 @@ export function createHarnessPanel(options){
     await get();
     if(!integratedRegistered&&typeof options.isTrustedManagerRenderer==="function"){
       ipcMain.handle(integratedChannel,async(e,request)=>{
-        const authorized=()=>!disposed&&options.isTrustedManagerRenderer(e);
+        const authorized=()=>!disposed&&options.isTrustedManagerRenderer(e,request);
         if(!authorized())throw Error("Unauthorized Agent Manager renderer");
         if(!request||typeof request!=="object"||typeof request.action!=="string"||
           !["manager","status","pick","configure","sdk-status","clients","grant","grant-full-access","revoke","close-dc","create","get","cancel","share","step"].includes(request.action)||

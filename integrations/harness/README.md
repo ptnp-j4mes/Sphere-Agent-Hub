@@ -82,7 +82,7 @@ OAuth session. A supervised grant includes eligible filenames; source content
 requires separate approval. Full Access automatically releases the snapshot. Only the approved snapshot can be read. Hashes bind the
 source, plan and proposal. Revoke the grant to refuse subsequent calls;
 previously disclosed data cannot be recalled. MCP-driven tasks support a single existing UTF-8 file up to 24 KiB, a batch
-of 2-8 existing source files (48 KiB aggregate), and locally approved finite
+of 2-16 existing source files (48 KiB aggregate), and locally approved finite
 project commands, and separately approved native DC operations.
 
 ## T3 Commander Engine 0.1.0
@@ -96,6 +96,17 @@ It imports only the local text/line-ending/fuzzy/rename/atomic-write core.
 It does not launch the DC server, use DC cloud, or enable DC telemetry.
 
 New MCP tools (MCP Driven only):
+- t3_commander_edit_files: submit exact edits to 2-16 existing source files
+  in one job, without separate remote plan and artifact calls. Each file
+  accepts 1-16 unique oldText/newText edits and an optional sourceHash to
+  pin the original. Relative eligible source paths, 24 KiB per file, 48 KiB
+  aggregate original and proposed text (each), and 64 KiB serialized edits.
+  Full Access automatically prepares, validates and applies; supervised
+  access reviews the complete proposal locally before validation and apply.
+  Every file must pass validation before any write. The existing checkpoint
+  and guarded compensation mechanisms are used. Poll t3_harness_get using
+  the returned job ID when the result is not terminal. No snapshot content
+  is disclosed by this direct operation.
 - t3_commander_read_lines: zero-based offset, negative offset counts from end,
   1-200 lines, returns exact line endings and source hash.
 - t3_commander_search: case-sensitive literal matching across 1-8 currently
@@ -113,7 +124,7 @@ files, a pre-commit source hash check, and a final applied hash check.
 Interrupted or failed commits are not automatically retried. The journal
 still keeps the original and proposed contents for review. A concurrent
 local writer can still race the final check: this is not an OS sandbox or
-transactional multi-file writer. The batch path uses one approved snapshot and plan for up to eight existing
+transactional multi-file writer. The batch path uses one approved snapshot and plan for up to sixteen existing
 files. Changed files are validated separately; a failed apply compensates
 only where the applied content still matches the reviewed hash. Inspect
 conflicting files and the journal before retrying. No filesystem transaction
@@ -452,7 +463,7 @@ it does not automatically summarize a model context window. Read-only
 context batches can run concurrently; mutating controller stages remain
 serialized.
 
-Checkpoints contain 1-8 existing bounded UTF-8 source files, 24 KiB per
+Checkpoints contain 1-16 existing bounded UTF-8 source files, 24 KiB per
 file and 48 KiB aggregate. A pre-apply checkpoint is made for reviewed
 MCP-driven single-file/batch edits. Manual restore requires the exact
 current SHA256 of every file and matching saved modes. Restore makes a
