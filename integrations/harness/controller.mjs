@@ -17,6 +17,7 @@ import {createExternalGateway,prepareExternalRequest,normalizeExternalRequest} f
 import {prepareAgentRequest,runAgentOperation} from "./agent-runtime.mjs";
 import {loadHooks,hookContext,runHooks,recordSessionEvent} from "./agent-hooks.mjs";
 import {saveCheckpoint} from "./agent-state.mjs";
+import {captureHistoryStage,finishHistoryStage,historyRecordJob} from "./conversation-history.mjs";
 const exec=promisify(execFile);
 const RUNNING=new Set(["planning","generating","validating","applying","running_command","running_dc","running_external","running_agent"]);
 const TERMINAL=new Set(["completed","failed","rejected","blocked","cancelled"]);
@@ -97,6 +98,33 @@ export async function createHarness({folder,runtimeDir,model=generate,unseal=()=
   const dc=createDcGateway({runtimeDir:dcRuntimeDir,archive:dcArchive,guard});
   const external=createExternalGateway({runtimeDir:dcRuntimeDir,archive:dcArchive,folder,guard:async job=>{await guard(job);if(await store.cancelRequested(job.id))throw Error("External MCP request cancelled");}});
   const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+  // Keep a bounded original observation window for live DC process handles.
+  // This does not start a watcher, poll a process, or change DC authorization.
+  const historyProcesses=new Map();
+  const historyProcessKey=(job,pid)=>JSON.stringify([job.owner,job.profile,job.root,pid]);
+  async function recordHistoryExecution(result,snapshot){
+    const observed=await withDeadline(signal=>finishHistoryStage(snapshot,signal),2500).catch(()=>({scope:"unavailable",limited:true,changes:[]}));
+    try{historyRecordJob(folder,result,observed);}catch{}
+    if(result.kind!=="dc"||!result.dcResult||result.dcResult.isError)return;
+    let state;try{state=JSON.parse(result.dcResult.structuredJson);}catch{return;}
+    const tool=result.dcRequest?.tool,pid=state.pid??result.dcRequest?.args?.pid;
+    if(!Number.isSafeInteger(pid)||pid===0)return;
+    const key=historyProcessKey(result,pid),finished=state.isComplete===true||Number.isInteger(state.exitCode)||["finished","completed","cancelled","stopped","failed","terminated","exited"].includes(state.status)||["force_terminate","kill_process"].includes(tool);
+    for(const [k,entry] of historyProcesses)if(Date.now()-entry.at>30*60*1000)historyProcesses.delete(k);
+    if(tool==="start_process"){
+      if(!finished&&snapshot&&snapshot.scope!=="unavailable"){
+        historyProcesses.set(key,{job:result,snapshot,at:Date.now()});
+        while(historyProcesses.size>16)historyProcesses.delete(historyProcesses.keys().next().value);
+      }
+      return;
+    }
+    const entry=historyProcesses.get(key);
+    if(!entry||!["read_process_output","interact_with_process","force_terminate","kill_process"].includes(tool))return;
+    const cumulative=await withDeadline(signal=>finishHistoryStage(entry.snapshot,signal),2500).catch(()=>({scope:"unavailable",limited:true,changes:[]}));
+    if(cumulative)cumulative.scope="dc-process-lifetime:"+cumulative.scope;
+    try{historyRecordJob(folder,{...entry.job,updatedAt:result.updatedAt,dcResult:result.dcResult},cumulative);}catch{}
+    if(finished)historyProcesses.delete(key);
+  }
   // A crash/restart must not replay old queued remote shell commands.
   // Full Access is a live-app grant; enable it again for a fresh epoch.
   const previous=await store.config();
@@ -414,6 +442,7 @@ export async function createHarness({folder,runtimeDir,model=generate,unseal=()=
         throw Error("Unsupported stage");
       }catch{return store.update(job,"failed",{error:action==="apply"?"Apply interrupted or failed; inspect the file and journal before retrying.":"Stage failed or was cancelled. Check model configuration, limits and the selected file."});}
       };
+      const historySnapshot=await withDeadline(signal=>captureHistoryStage(job,action,signal),2500).catch(()=>({scope:"unavailable",limited:true}));
       let result;
       try{result=await executeStage();}
       catch(e){
@@ -425,6 +454,11 @@ export async function createHarness({folder,runtimeDir,model=generate,unseal=()=
         try{post=await runHooks(folder,result,"PostToolUse",ctx,{signal:abort.signal,guard:()=>guard(result),status:result.phase});}
         catch{post={passed:false,evidence:[]};}
         result=await store.update(result,result.phase,{postPending:false,hookEvidence:{prePassed:pre.passed,postPassed:post.passed,events:pre.evidence.length+post.evidence.length}});
+      }
+      // Record observed effects independently of client polling. Never change the
+      // outcome or grant if observation fails; no commands are replayed.
+      if(result.owner&&TERMINAL.has(result.phase)){
+        await recordHistoryExecution(result,historySnapshot).catch(()=>{});
       }
       return result;
     });}finally{active=null;}

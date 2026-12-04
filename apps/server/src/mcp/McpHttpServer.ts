@@ -785,7 +785,8 @@ const layerConversationRecorder = Layer.effect(
       addTool: (registration) =>
         server.addTool({
           ...registration,
-          handle: (payload) => record(registration.tool.name, registration.handle(payload)),
+          handle: (payload) =>
+            record(registration.tool.name, registration.handle(payload), payload),
         }),
     });
   }),

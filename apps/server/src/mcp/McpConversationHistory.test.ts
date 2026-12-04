@@ -16,11 +16,12 @@ import * as Invocation from "./McpInvocationContext.ts";
 import * as Registry from "./McpSessionRegistry.ts";
 
 const Probe = Toolkit.make(
-  Tool.make("history_probe", {
+  Tool.make("t3_history_probe", {
     description: "Exercise MCP history recording",
     parameters: Schema.Struct({
       fail: Schema.optional(Schema.Boolean),
       secret: Schema.optional(Schema.String),
+      goal: Schema.optional(Schema.String),
     }),
     success: Schema.Struct({ ok: Schema.Boolean, output: Schema.String }),
     failure: OrchestratorMcpFailure,
@@ -30,7 +31,7 @@ const Probe = Toolkit.make(
 const probe = McpHttpServer.toolkitRegistration(
   Probe,
   Access.toLayer(Probe, {
-    history_probe: Access.reads(({ fail }) =>
+    t3_history_probe: Access.reads(({ fail }) =>
       fail
         ? Effect.fail(
             new OrchestratorMcpFailure({
@@ -176,9 +177,13 @@ it.effect(
         const id = current.structuredContent?.id;
         expect(typeof id).toBe("string");
         expect(
-          (yield* a("history_probe", { secret: "fixture argument" }, chat)).structuredContent,
+          (yield* a(
+            "t3_history_probe",
+            { secret: "fixture argument", goal: "safe fixture goal" },
+            chat,
+          )).structuredContent,
         ).toEqual({ ok: true, output: "secret fixture output" });
-        expect((yield* a("history_probe", { fail: true }, chat)).isError).toBe(true);
+        expect((yield* a("t3_history_probe", { fail: true }, chat)).isError).toBe(true);
         expect(
           (yield* a(
             "t3_conversation_append",
@@ -194,16 +199,25 @@ it.effect(
         expect(page).toMatchObject({
           conversation: { id },
           events: [
-            { tool: "history_probe", status: "completed", text: null },
-            { tool: "history_probe", status: "failed", text: null },
+            { tool: "t3_history_probe", status: "completed", text: null },
+            { tool: "t3_history_probe", status: "failed", text: null },
             { kind: "assistant", text: "reviewed fixture", status: "completed" },
           ],
         });
+        expect(JSON.stringify(page)).not.toContain("safe fixture goal");
+        const historyModule = yield* Effect.promise(
+          () => import(path.join(path.dirname(module), "conversation-history.mjs")),
+        );
+        const local = yield* Effect.sync(() => historyModule.historyGet(folder, undefined, id));
+        expect(local.events[0].request).toMatchObject({ goal: "safe fixture goal" });
+        expect(local.events[0].response).toMatchObject({ ok: true });
+        expect(JSON.stringify(local)).not.toContain("fixture argument");
+        expect(JSON.stringify(local)).not.toContain("secret fixture output");
         expect(JSON.stringify(page)).not.toContain("fixture argument");
         expect(JSON.stringify(page)).not.toContain("secret fixture output");
         const bridge = { "t3/conversation": "bridge-key" };
         const bc = yield* connect("client.b");
-        yield* bc("history_probe", {}, bridge);
+        yield* bc("t3_history_probe", {}, bridge);
         expect((yield* bc("t3_conversation_current", {}, bridge)).structuredContent?.source).toBe(
           "dc-bridge",
         );
@@ -236,7 +250,7 @@ it.effect(
         const next = yield* a("t3_conversation_current", {}, nextChat);
         expect(next.structuredContent?.id).not.toBe(id);
         expect((yield* a("t3_conversation_bind", { id }, nextChat)).structuredContent?.id).toBe(id);
-        yield* a("history_probe", {}, nextChat);
+        yield* a("t3_history_probe", {}, nextChat);
         expect(
           (yield* a("t3_conversation_summary", { id }, chat)).structuredContent?.history,
         ).toMatchObject({
@@ -274,7 +288,7 @@ it.effect(
             "history.sqlite",
           );
         });
-        expect((yield* a("history_probe", {}, chat)).structuredContent).toEqual({
+        expect((yield* a("t3_history_probe", {}, chat)).structuredContent).toEqual({
           ok: true,
           output: "secret fixture output",
         });

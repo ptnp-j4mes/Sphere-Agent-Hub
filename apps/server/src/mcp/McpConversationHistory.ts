@@ -48,8 +48,8 @@ type History = {
     targetId?: string,
   ): { id: string; source: typeof Source.Type };
   historyExisting(folder: string, owner: string, id: string): Identity;
-  historyStart(folder: string, c: Identity, name: string): number;
-  historyFinish(folder: string, c: Identity, seq: number, status: string): void;
+  historyStart(folder: string, c: Identity, name: string, payload?: unknown): number;
+  historyFinish(folder: string, c: Identity, seq: number, status: string, result?: unknown): void;
   historyNote(folder: string, c: Identity, text: string, role?: string): { id: string };
   historyList(folder: string, owner: string, archived: boolean): ReadonlyArray<typeof Row.Type>;
   historySearch(
@@ -351,6 +351,7 @@ export const makeRecorder = Effect.gen(function* () {
   return <A extends McpSchema.CallToolResult | McpSchema.InputRequired, E, R>(
     name: string,
     original: Effect.Effect<A, E, R>,
+    payload?: unknown,
   ) => {
     if (!filesystemPath || name.startsWith("t3_conversation_") || !config(filesystemPath))
       return original;
@@ -361,7 +362,7 @@ export const makeRecorder = Effect.gen(function* () {
       const tracked = yield* resolveHistory(scope.value, context, config(filesystemPath)).pipe(
         Effect.flatMap((h) =>
           Effect.try({
-            try: () => ({ ...h, seq: h.store.historyStart(h.folder, h.identity, name) }),
+            try: () => ({ ...h, seq: h.store.historyStart(h.folder, h.identity, name, payload) }),
             catch: refused,
           }),
         ),
@@ -385,6 +386,7 @@ export const makeRecorder = Effect.gen(function* () {
                   : Cause.hasInterrupts(exit.cause)
                     ? "interrupted"
                     : "failed",
+                Exit.isSuccess(exit) ? exit.value : undefined,
               ),
             catch: refused,
           }).pipe(

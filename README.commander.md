@@ -72,7 +72,6 @@ MCP Driven supports one approved existing text file per edit task (24 KiB) or a 
 
 The T3 compatibility catalog has 18 upstream operational handlers, scoped substitutes for list_processes, kill_process, get_config, get_usage_stats and get_recent_tool_calls, and two T3 result/journal helpers. Raw set_config_value and feedback/cloud/UI tools are not exposed. Direct paths must be relative, canonical and eligible; URL reads, hidden search, unrestricted document renderer options and non-text media delivery are not exposed. Native shell commands and approved document rendering have local OS privileges, so paths and command approvals are application policy, not an OS sandbox. The worker closes on local grant/profile change or app exit, with a five-minute idle and fifteen-minute total lifetime; old process/search handles expire. A multi-file filesystem transaction or dedicated deletion tool is not provided. The model-free runner is T3-owned; the optional official Claude Agent SDK is separate and requires authorized model authentication. The existing legacy export-folder tools are separate. Local permission checks are not an operating-system sandbox. No automatic remote grant, public port exposure or model API call is enabled at startup.
 
-
 ## Desktop Commander bridge (optional)
 
 Keep using the existing native T3 MCP URL, or connect through an already
@@ -133,3 +132,25 @@ context without replay; bind explicitly attaches future calls to a same-owner
 history. Omit its ID to detach. Export is paginated. See
 [integrations/dc-bridge/README.md](integrations/dc-bridge/README.md) for
 DC conversation keys.
+
+### MCP History activity dialog
+
+In the local T3 Agent Hub desktop sidebar, use the History shortcut next to Usage
+to open MCP History without leaving the current thread. The Settings → Agent
+Manager → MCP History view uses the same history store. Search conversations
+by tool, note, command or eligible file path; filter the current page by Commands,
+Files, Errors, Jobs or Notes. Expand command output, file changes or request /
+response details. The conversation actions menu exports the current page as JSON.
+
+T3 stores bounded, filtered local previews and actual Harness job outcomes even
+when a client does not poll the job. File changes are observed using before/after
+Git worktree snapshots for commands (bounded directory snapshots outside Git) and exact target snapshots for approved
+file edits. DC interactive process changes may be updated when the client reads
+its output. This is not a complete filesystem audit; concurrent edits, ignored
+paths, binary/oversized files, large non-Git workspaces and unobserved process
+lifetime changes can have partial coverage. The viewer reports limitations and
+never replays work. Use Review checkpoints for the existing hash-checked,
+locally approved restore flow. The local log keeps the existing 30-day retention;
+raw payloads, file snapshots, stdin and arbitrary client results are not exposed
+by MCP history tools. Secret detection is best effort; do not send credentials
+in commands or output.

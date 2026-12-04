@@ -10,6 +10,7 @@ import {normalizeFiles,normalizeDirectChanges,assertFreshBatch,batchArtifact} fr
 import {normalizeDcRequest} from "./dc-policy.mjs";
 import {normalizeExternalRequest,externalServers} from "./external-mcp.mjs";
 import {normalizeAgentRequest} from "./agent-runtime.mjs";
+import {historyRecordJob} from "./conversation-history.mjs";
 export const MAX_FILE=24*1024;
 export const MAX_JOBS=100;
 const MAX_FULL_ACCESS_JOBS=256;
@@ -198,7 +199,11 @@ export async function createStore(folder){
       if(next.commandResult)next.sharedCommandResult=next.commandResult;
       if(phase==="completed"&&typeof next.summary==="string")next.sharedSummary=next.summary;
     }
-    await atomicJSON(jobFile(job.id),next);return next;
+    await atomicJSON(jobFile(job.id),next);
+    // Terminal outcomes also include early refusals, hook denials and cancellations.
+    // History is local-only and cannot alter an already persisted job outcome.
+    if(next.owner&&TERMINAL.has(phase)&&!next.postPending){try{historyRecordJob(folder,next);}catch{}}
+    return next;
   }
   async function grant(owner){
     const c=await config();
