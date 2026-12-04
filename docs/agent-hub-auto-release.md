@@ -61,6 +61,16 @@ cross-process admission lock. The existing updater stops backend instances
 and records attempted versions. History and settings are stored outside the
 app bundle.
 
+For legacy clients built before this public-feed change, a missing or expired
+Keychain token can prevent update checks. To recover the legacy updater, provision
+a fresh fine-grained token scoped to the repository with Contents: read-only,
+replace the password in macOS Keychain Access (service `T3 Agent Hub Update Token`,
+account matching the repository in the installed client, e.g.
+`ptnp-j4mes/T3-Commander-Hub`), and restart the app. Never share the token.
+Alternatively, download and manually install the verified public signed DMG;
+public release downloads do not require a token. New public-feed clients do
+not need the legacy Keychain token.
+
 Do not bypass signature checks. If installation fails, manually reinstall
 the last verified signed DMG and restore protected backups if needed.
 Automatic rollback is not implemented.
