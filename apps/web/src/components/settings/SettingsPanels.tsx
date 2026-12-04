@@ -53,7 +53,12 @@ import { createModelSelection } from "@t3tools/shared/model";
 import * as Duration from "effect/Duration";
 import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
-import { APP_VERSION, HOSTED_APP_CHANNEL, HOSTED_APP_CHANNEL_LABEL } from "../../branding";
+import {
+  APP_BASE_NAME,
+  APP_VERSION,
+  HOSTED_APP_CHANNEL,
+  HOSTED_APP_CHANNEL_LABEL,
+} from "../../branding";
 import { IS_NIGHTLY_BUILD, NightlyMobileBetaRow } from "../NightlyMobileBeta";
 import { CliCommandSettingsRow } from "./CliCommandSettingsRow";
 import {
@@ -421,9 +426,10 @@ function AboutVersionSection() {
   const buttonLabel =
     actionLabel[action] ?? statusLabel[updateState?.status ?? ""] ?? "Check for Updates";
   const description =
-    action === "download" || action === "install"
+    (APP_BASE_NAME === "T3 Agent Hub" ? updateState?.message : null) ??
+    (action === "download" || action === "install"
       ? "Update available."
-      : "Current version of the application.";
+      : "Current version of the application.");
 
   return (
     <>
@@ -449,7 +455,13 @@ function AboutVersionSection() {
           </Tooltip>
         }
       />
-      {hasDesktopBridge ? (
+      {hasDesktopBridge && APP_BASE_NAME === "T3 Agent Hub" ? (
+        <SettingsRow
+          {...searchableSetting("update-track")}
+          description="Private Agent Hub releases only. Preview builds do not receive automatic updates."
+          control={<span className="text-sm font-medium">Agent Hub</span>}
+        />
+      ) : hasDesktopBridge ? (
         <SettingsRow
           {...searchableSetting("update-track")}
           description="Use stable releases or nightly builds. Switch back anytime."

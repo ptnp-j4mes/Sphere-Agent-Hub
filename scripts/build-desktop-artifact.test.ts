@@ -61,6 +61,7 @@ import {
   resolveWindowsServerAsarIgnoreGlobs,
   resourceMonitorExecutableName,
   resolveGitHubPublishConfig,
+  resolveAgentHubPublishConfig,
   resolveMockUpdateServerPort,
   resolveMockUpdateServerUrl,
   resolvePackageManagerUserAgent,
@@ -337,6 +338,80 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     }),
   );
 
+  it("enrolls only explicitly configured signed Agent Hub builds", () => {
+    const version = "0.0.45-agenthub.20261204.5";
+    assert.equal(resolveAgentHubPublishConfig(undefined, version, false, "mac"), undefined);
+    assert.throws(() => resolveAgentHubPublishConfig("owner/repo", version, false, "mac"));
+    assert.throws(() => resolveAgentHubPublishConfig("owner/repo", version, true, "linux"));
+    assert.throws(() =>
+      resolveAgentHubPublishConfig("https://github.com/owner/repo", version, true, "mac"),
+    );
+    assert.deepStrictEqual(resolveAgentHubPublishConfig("owner/repo", version, true, "mac"), {
+      provider: "github",
+      owner: "owner",
+      repo: "repo",
+      private: true,
+      releaseType: "release",
+      channel: "latest",
+    });
+  });
+  it.effect("keeps Agent Hub preview feed-free even if GITHUB_REPOSITORY is set", () =>
+    Effect.gen(function* () {
+      const config = yield* createBuildConfig(
+        "mac",
+        "dmg",
+        "0.0.45-agenthub.20261204.5",
+        false,
+        false,
+        undefined,
+        undefined,
+      );
+      assert.notProperty(config, "publish");
+      assert.equal(config.appId, "local.t3.agenthub");
+    }).pipe(
+      Effect.provide(
+        ConfigProvider.layer(
+          ConfigProvider.fromEnv({ env: { GITHUB_REPOSITORY: "owner/upstream" } }),
+        ),
+      ),
+    ),
+  );
+  it.effect("creates a signed private Agent Hub feed without inheriting upstream channels", () =>
+    Effect.gen(function* () {
+      const config = yield* createBuildConfig(
+        "mac",
+        "dmg",
+        "0.0.45-agenthub.20261204.5",
+        true,
+        false,
+        undefined,
+        undefined,
+      );
+      assert.deepStrictEqual(config.publish, [
+        {
+          provider: "github",
+          owner: "owner",
+          repo: "private",
+          private: true,
+          releaseType: "release",
+          channel: "latest",
+        },
+      ]);
+      assert.equal(config.forceCodeSigning, true);
+      assert.equal(config.detectUpdateChannel, false);
+    }).pipe(
+      Effect.provide(
+        ConfigProvider.layer(
+          ConfigProvider.fromEnv({
+            env: {
+              T3_AGENT_HUB_UPDATE_REPOSITORY: "owner/private",
+              GITHUB_REPOSITORY: "owner/upstream",
+            },
+          }),
+        ),
+      ),
+    ),
+  );
   it.effect("omits update feeds for pull request preview builds", () =>
     Effect.gen(function* () {
       const preview = yield* createBuildConfig(
