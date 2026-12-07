@@ -282,10 +282,10 @@ export async function createNativeGateway({
     }
     return ++item.count <= max;
   };
-  async function upstream(method, target, data, headers = {}, timeout = 15000) {
-    if (closing) throw new Error("Gateway stopped");
+  async function upstream(method, target, data, headers = {}, timeout = 15000, signal) {
+    if (closing || signal?.aborted) throw new Error("Gateway stopped");
     const backendPort = await port();
-    if (closing) throw new Error("Gateway stopped");
+    if (closing || signal?.aborted) throw new Error("Gateway stopped");
     return await new Promise((resolve, reject) => {
       const h = {
         ...headers,
@@ -303,6 +303,7 @@ export async function createNativeGateway({
           method,
           headers: h,
           agent: false,
+          signal,
         },
         (res) => resolve(res),
       );
@@ -363,22 +364,38 @@ export async function createNativeGateway({
         ])
           headerOnce(req, key);
         const data = req.method === "POST" ? await body(req) : undefined;
-        const upstreamResponse = await upstream(
-          req.method,
-          "/mcp",
-          data,
-          filterHeaders(req.headers, "request"),
-          TIMEOUT,
-        );
-        const headers = filterHeaders(upstreamResponse.headers, "response");
-        if (scope && upstreamResponse.statusCode === 401) headers["www-authenticate"] = challenge;
-        res.writeHead(upstreamResponse.statusCode, {
-          ...headers,
-          ...safeHeaders,
-          connection: "close",
-        });
-        res.flushHeaders();
-        await pipeline(upstreamResponse, res);
+        const controller = new AbortController();
+        const cancel = () => controller.abort();
+        res.once("close", cancel);
+        try {
+          if (res.destroyed) controller.abort();
+          const upstreamResponse = await upstream(
+            req.method,
+            "/mcp",
+            data,
+            filterHeaders(req.headers, "request"),
+            TIMEOUT,
+            controller.signal,
+          );
+          const headers = filterHeaders(upstreamResponse.headers, "response");
+          if (scope && upstreamResponse.statusCode === 401) headers["www-authenticate"] = challenge;
+          res.writeHead(upstreamResponse.statusCode, {
+            ...headers,
+            ...safeHeaders,
+            connection: "close",
+          });
+          res.flushHeaders();
+          await pipeline(upstreamResponse, res);
+        } catch {
+          if (!res.destroyed && !res.headersSent)
+            send(res, 503, "Backend unavailable; poll the existing Job ID before retrying", {
+              "x-t3-request-outcome": "unknown",
+            });
+          else if (!res.destroyed) res.destroy();
+        } finally {
+          res.off("close", cancel);
+          controller.abort();
+        }
         return;
       }
       if (META.has(target)) {

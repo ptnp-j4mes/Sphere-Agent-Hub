@@ -9,7 +9,7 @@ command -v npm >/dev/null
 test -f "$desktop/t3-hub.py"
 umask 077
 mkdir -p "$runtime" "$bin"
-for name in package.json package-lock.json protocol.mjs registry.mjs relay.mjs device.mjs relay-fixture.mjs; do
+for name in package.json package-lock.json protocol.mjs registry.mjs registry-sqlite.mjs relay.mjs device.mjs relay-fixture.mjs; do
   install -m 644 "$root/$name" "$runtime/$name"
 done
 (cd "$runtime" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund)
