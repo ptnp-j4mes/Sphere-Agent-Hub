@@ -5,6 +5,8 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeHttp from "node:http";
 import * as NodeHttps from "node:https";
 import { connectDevice } from "./device.mjs";
+import { probePublicMcp } from "./ops-public-probe.mjs";
+import { publicUrls } from "./protocol.mjs";
 const host = "mcp-dev.example.com",
   origin = "https://" + host;
 const file = "/app/state/tls-fixture.json";
@@ -59,11 +61,29 @@ const untrusted = await new Promise((resolve) => {
   req.setTimeout(3000, () => req.destroy());
 });
 NodeAssert.equal(untrusted, true, "Untrusted certificate must not pass");
+const urls = publicUrls(host, credential.scope);
 let forwarded = 0;
 const backend = NodeHttp.createServer(async (req, res) => {
   forwarded++;
   if (req.headers.authorization !== "Bearer fixture-oauth") {
-    res.writeHead(401);
+    if (req.method === "GET" && req.url === "/.well-known/oauth-protected-resource/mcp") {
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify({ resource: urls.resource, authorization_servers: [urls.issuer] }));
+      return;
+    }
+    if (req.method === "GET" && req.url === "/.well-known/oauth-authorization-server") {
+      res.setHeader("content-type", "application/json");
+      res.end(
+        JSON.stringify({
+          issuer: urls.issuer,
+          authorization_endpoint: urls.issuer + "/oauth/mcp/authorize",
+          token_endpoint: urls.issuer + "/oauth/mcp/token",
+          registration_endpoint: urls.issuer + "/oauth/mcp/register",
+        }),
+      );
+      return;
+    }
+    res.writeHead(401, { "www-authenticate": 'Bearer resource_metadata="' + urls.metadata + '"' });
     res.end("fixture unauthorized");
     return;
   }
@@ -101,6 +121,7 @@ try {
     "/",
     "/healthz",
     "/readyz",
+    "/metrics",
     "/api/settings",
     "/oauth/mcp/decision",
     "/mcp",
@@ -124,6 +145,9 @@ try {
   });
   NodeAssert.equal(metadata.status, 200);
   NodeAssert.equal(JSON.parse(metadata.text).path, "/.well-known/oauth-protected-resource/mcp");
+  const probe = await probePublicMcp(host, credential.scope);
+  NodeAssert.equal(probe.status, "ok");
+  NodeAssert.equal(probe.authenticatedMcpVerified, false);
   console.info(
     "P8_TLS",
     JSON.stringify({
@@ -135,6 +159,7 @@ try {
       privateRoutesBlocked: true,
       scopedRoutes: true,
       hsts: true,
+      externalProbe: true,
     }),
   );
 } finally {

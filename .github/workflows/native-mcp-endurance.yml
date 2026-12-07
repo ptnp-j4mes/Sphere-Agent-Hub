@@ -1,0 +1,58 @@
+name: Native MCP endurance rehearsal
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: native-mcp-endurance-${{ github.sha }}
+  cancel-in-progress: false
+jobs:
+  endurance:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - name: Checkout exact reviewed commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GIT_TERMINAL_PROMPT: "0"
+        run: |
+          set -euo pipefail
+          git init .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
+          git fetch --no-tags --depth=1 origin "$GITHUB_SHA"
+          unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0
+          git sparse-checkout set --no-cone '/*' '!/.repos/'
+          git checkout --detach FETCH_HEAD
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.13.1"
+      - name: Install locked fixture dependencies
+        run: |
+          npm ci --prefix integrations/desktop-commander
+          npm ci --prefix integrations/harness
+          npm ci --prefix integrations/relay
+      - name: Real 30-minute multi-stage endurance and restart rehearsal
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/native-mcp-endurance"
+          printf '%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/native-mcp-endurance/COMMIT"
+          T3_P9_LONG_SECONDS=1800 node --test integrations/harness/p9-endurance.test.mjs | tee "$RUNNER_TEMP/native-mcp-endurance/workflow.log"
+      - name: Relay stress and short soak
+        shell: bash
+        run: |
+          set -euo pipefail
+          T3_P7_STRESS=1 node --test integrations/relay/p7-load.test.mjs | tee "$RUNNER_TEMP/native-mcp-endurance/stress.log"
+          T3_P7_SOAK_SECONDS=30 node --test --test-name-pattern='paced relay soak' integrations/relay/p7-load.test.mjs | tee "$RUNNER_TEMP/native-mcp-endurance/soak-smoke.log"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: native-mcp-endurance-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/native-mcp-endurance/
+          if-no-files-found: warn
+          retention-days: 30

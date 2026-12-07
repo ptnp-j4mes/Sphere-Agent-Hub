@@ -8,3 +8,6 @@
 !admin.mjs
 
 !registry-sqlite.mjs
+
+!ops-check.mjs
+!registry-recovery.mjs

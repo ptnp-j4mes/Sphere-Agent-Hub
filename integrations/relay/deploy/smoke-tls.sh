@@ -57,6 +57,7 @@ run_client(){
     --cap-drop ALL --security-opt no-new-privileges --memory 256m \
     -v "$client:/app/state" -v "$tmp/fullchain.pem:/fixture-cert.pem:ro" \
     -v "$root/device.mjs:/app/device.mjs:ro" \
+    -v "$root/ops-public-probe.mjs:/app/ops-public-probe.mjs:ro" \
     -v "$root/deploy/tls-fixture.mjs:/app/tls-fixture.mjs:ro" \
     -e NODE_EXTRA_CA_CERTS=/fixture-cert.pem --entrypoint node "$image" /app/tls-fixture.mjs "$1"
 }

@@ -77,6 +77,14 @@ A lost receipt must be reconciled against its existing Job ID or stable
 clientRequestId, not submitted again under a new key.
 Refer to integrations/relay/README.md for enrollment and Nginx configuration.
 
+## Continuous reliability
+
+Use [P9 monitoring and recovery](operations/native-mcp-p9-continuous-reliability.md)
+for sample/alert operation, the manual endurance workflow and external
+release gates. The relay image smoke also checks private monitoring and
+safe SQLite backup/restore. Production promotion still requires reviewed
+external evidence; do not treat local CI or a short smoke as a canary.
+
 ## Known boundaries
 
 The original Cloudflare/PlanetScale/Clerk/Axiom deployment is retired here.

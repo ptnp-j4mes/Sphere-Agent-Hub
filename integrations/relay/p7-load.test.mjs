@@ -257,16 +257,24 @@ NodeTest.test(
           agent: false,
         });
         req.on("error", () => {});
+        req.flushHeaders();
         req.write("x");
         holds.push(req);
       }
-      // Wait for two partial upload reservations, using a non-dispatched probe.
-      let denied;
-      for (let i = 0; i < 100; i++) {
-        denied = await call(f.relay.port, a.credential.scope, "x");
-        if (denied.status === 503) break;
+      // Synchronize on actual reservation, not repeated requests that can
+      // succeed before either upload has reached the server.
+      const deadline = performance.now() + 5000;
+      while (
+        f.relay.snapshot().pending.bufferedBytes !== 2 * MAX_BODY &&
+        performance.now() < deadline
+      )
         await sleep(10);
-      }
+      NodeAssert.equal(
+        f.relay.snapshot().pending.bufferedBytes,
+        2 * MAX_BODY,
+        "Both partial uploads must actually hold reservations",
+      );
+      const denied = await call(f.relay.port, a.credential.scope, "x");
       NodeAssert.equal(denied.status, 503);
       NodeAssert.equal(denied.headers["x-t3-request-outcome"], "not-dispatched");
       const other = await call(f.relay.port, b.credential.scope, payload);

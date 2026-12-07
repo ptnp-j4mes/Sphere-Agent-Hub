@@ -226,3 +226,12 @@ npm test
 # From repo root, with an installed compatible Agent Hub:
 T3_SCOPED_RELAY=1 python3 integrations/harness/mcp-smoke.py
 ```
+
+## Continuous operations
+
+See [P9 continuous reliability and recovery](../../docs/operations/native-mcp-p9-continuous-reliability.md)
+for the private loopback monitor, alert checker, external readiness probe,
+SQLite backup and fresh-state recovery, endurance rehearsal and incident
+procedure. The Compose monitoring port is inside the container only;
+never publish it through Nginx. No external alert service is configured
+automatically.

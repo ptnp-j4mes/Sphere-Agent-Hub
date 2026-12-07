@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test p7-stress.test.mjs p6-observability.test.mjs agent-autonomy.test.mjs p5-integration.test.mjs durable-jobs.test.mjs conversation-history.test.mjs harness.test.mjs batch.test.mjs process-runner.test.mjs dc-worker.test.mjs full-access.test.mjs external-mcp.test.mjs agent-runtime.test.mjs agent-manager.test.mjs ../dc-bridge/bridge.test.mjs"
+    "test": "node --test p9-endurance.test.mjs p7-stress.test.mjs p6-observability.test.mjs agent-autonomy.test.mjs p5-integration.test.mjs durable-jobs.test.mjs conversation-history.test.mjs harness.test.mjs batch.test.mjs process-runner.test.mjs dc-worker.test.mjs full-access.test.mjs external-mcp.test.mjs agent-runtime.test.mjs agent-manager.test.mjs ../dc-bridge/bridge.test.mjs"
   },
   "dependencies": {
     "typescript": "6.0.3"

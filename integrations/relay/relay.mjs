@@ -1,6 +1,6 @@
-import http from "node:http";
-import { pathToFileURL } from "node:url";
-import { randomUUID } from "node:crypto";
+import * as NodeHttp from "node:http";
+import * as NodeURL from "node:url";
+import * as NodeCrypto from "node:crypto";
 import { WebSocketServer, WebSocket } from "ws";
 import {
   MAX_BODY,
@@ -37,12 +37,14 @@ const send = (ws, message) => {
 };
 function reply(res, status, body, headers = {}) {
   if (res.destroyed) return;
-  res.writeHead(status, {
+  for (const [key, value] of Object.entries({
     "content-type": "text/plain; charset=utf-8",
     "cache-control": "no-store",
     "x-content-type-options": "nosniff",
     ...headers,
-  });
+  }))
+    res.setHeader(key, value);
+  res.writeHead(status);
   res.end(body);
 }
 async function body(req, limit = MAX_BODY) {
@@ -75,7 +77,13 @@ export async function createRelay({
   uploadTimeoutMs = UPLOAD_TIMEOUT_MS,
   maxBufferedBody = MAX_BUFFERED_BODY,
   maxBufferedBodyPerDevice = MAX_DEVICE_BODY,
+  monitorPort = null,
 }) {
+  if (
+    monitorPort !== null &&
+    (!Number.isInteger(monitorPort) || monitorPort < 0 || monitorPort > 65535)
+  )
+    throw Error("Invalid local monitoring port");
   host = domain(host);
   await privateState(state);
   if (multiUser) await initRegistry(state);
@@ -94,6 +102,84 @@ export async function createRelay({
   const maxPending = multiUser ? 96 : MAX_PENDING;
   const pending = new Map();
   const rates = new Map();
+  const startedAt = new Date().toISOString(),
+    startedMono = performance.now(),
+    instanceId = NodeCrypto.randomUUID();
+  const devices = { connected: 0, disconnected: 0, enrolled: 0 };
+  const ingress = {
+    routed: 0,
+    completed: 0,
+    aborted: 0,
+    notDispatched: 0,
+    status: { "2xx": 0, "3xx": 0, "4xx": 0, "5xx": 0 },
+  };
+  const transport = {
+    dispatched: 0,
+    completed: 0,
+    unknown: 0,
+    timeout: 0,
+    disconnected: 0,
+    deviceError: 0,
+    clientClosed: 0,
+    uploadTimeout: 0,
+    overloaded: 0,
+    shutdown: 0,
+    other: 0,
+  };
+  const admission = { capacityRefused: 0, unavailable: 0, rateLimited: 0, oversize: 0 };
+  const latencyMs = {
+    count: 0,
+    sum: 0,
+    buckets: { 50: 0, 100: 0, 250: 0, 500: 0, 1000: 0, 2000: 0, 5000: 0, 30000: 0, ">30000": 0 },
+  };
+  let heartbeatAt = null;
+  const observe = (res) => {
+    ingress.routed++;
+    const start = performance.now();
+    let recorded = false;
+    const done = (completed) => {
+      if (recorded) return;
+      recorded = true;
+      if (!completed) {
+        ingress.aborted++;
+        return;
+      }
+      ingress.completed++;
+      const status = Math.floor(res.statusCode / 100) + "xx";
+      if (Object.hasOwn(ingress.status, status)) ingress.status[status]++;
+      if (res.getHeader("x-t3-request-outcome") === "not-dispatched") ingress.notDispatched++;
+      const elapsed = performance.now() - start;
+      latencyMs.count++;
+      latencyMs.sum += elapsed;
+      const bucket =
+        Object.keys(latencyMs.buckets).find((bound) => elapsed <= Number(bound)) ?? ">30000";
+      latencyMs.buckets[bucket]++;
+    };
+    res.once("finish", () => done(true));
+    res.once("close", () => done(res.writableFinished));
+  };
+  const snapshot = () =>
+    structuredClone({
+      version: 1,
+      instanceId,
+      startedAt,
+      observedAt: new Date().toISOString(),
+      heartbeatAt,
+      uptimeSeconds: Math.max(0, (performance.now() - startedMono) / 1000),
+      devices: { active: active.size, ...devices },
+      pending: {
+        count: pending.size,
+        limit: maxPending,
+        bufferedBytes: bufferedBody,
+        bufferLimit: maxBufferedBody,
+      },
+      http: ingress,
+      transport,
+      admission,
+      latencyMs,
+      memory: { rssBytes: process.memoryUsage().rss },
+      closing,
+    });
   const wss = new WebSocketServer({
     noServer: true,
     maxPayload: MAX_FRAME,
@@ -112,6 +198,18 @@ export async function createRelay({
     const p = pending.get(id);
     if (!p) return;
     pending.delete(id);
+    const outcomeKey =
+      {
+        timeout: "timeout",
+        disconnected: "disconnected",
+        device_error: "deviceError",
+        client_closed: "clientClosed",
+        upload_timeout: "uploadTimeout",
+        overloaded: "overloaded",
+        shutdown: "shutdown",
+      }[why] ?? "other";
+    transport[outcomeKey]++;
+    if (p.dispatched) transport.unknown++;
     clearTimeout(p.uploadTimer);
     p.deadline?.close();
     releaseBody(p);
@@ -154,6 +252,7 @@ export async function createRelay({
     for (const [scope, a] of active)
       if (a.ws === ws) {
         active.delete(scope);
+        devices.disconnected++;
         logger("device_offline", { id: a.id });
       }
     for (const [id, p] of pending) if (p.ws === ws) finish(id, "disconnected", false);
@@ -177,6 +276,7 @@ export async function createRelay({
     }
     const a = { ws, id: d.id, key, scope, alive: true };
     active.set(scope, a);
+    devices.connected++;
     logger("device_online", { id: d.id });
     ws.on("pong", () => {
       if (active.get(scope) === a) a.alive = true;
@@ -201,7 +301,9 @@ export async function createRelay({
             !["unknown", "not-dispatched"].includes(headers["x-t3-request-outcome"])
           )
             delete headers["x-t3-request-outcome"];
-          p.res.writeHead(m.status, headers);
+          p.upstreamUnknown = headers["x-t3-request-outcome"] === "unknown";
+          for (const [key, value] of Object.entries(headers)) p.res.setHeader(key, value);
+          p.res.writeHead(m.status);
           p.res.flushHeaders();
           p.deadline.headers(headers);
         } else if (m.type === "data") {
@@ -222,6 +324,8 @@ export async function createRelay({
         } else if (m.type === "end") {
           if (!p.head || p.waiting) throw new Error("Invalid stream end");
           pending.delete(m.id);
+          transport.completed++;
+          if (p.upstreamUnknown) transport.unknown++;
           p.deadline.close();
           p.res.end();
           logger("request_end", { id: m.id, route: p.path.split("?")[0], outcome: "completed" });
@@ -255,11 +359,12 @@ export async function createRelay({
         }
       }
     } finally {
+      heartbeatAt = new Date().toISOString();
       heartbeating = false;
     }
   }, heartbeatMs);
   heartbeat.unref();
-  const server = http.createServer(
+  const server = NodeHttp.createServer(
     { maxHeaderSize: 32 * 1024, requestTimeout: 20_000, headersTimeout: 10_000 },
     async (req, res) => {
       try {
@@ -290,6 +395,7 @@ export async function createRelay({
               ? enrollUser(state, host, input.code)
               : enroll(state, host, input.code));
             if (!credential) return reply(res, 403, "Pairing refused");
+            devices.enrolled++;
             logger("device_enrolled", { id: credential.id });
             return reply(res, 200, JSON.stringify(credential), {
               "content-type": "application/json",
@@ -306,6 +412,7 @@ export async function createRelay({
         if (!routed) return reply(res, 404, "Not exposed");
         if (multiUser && !(await userScopeExists(state, host, routed.scope)))
           return reply(res, 404, "Not exposed");
+        observe(res);
         const key = routed.path.split("?")[0];
         // Public scoped routes translate the target URI. Until end-to-end proof
         // binding is implemented, refuse DPoP instead of stripping its header
@@ -321,16 +428,24 @@ export async function createRelay({
           pending.size >= maxPending ||
           pendingFor(a.ws) >= MAX_PENDING ||
           !(await stillAuthorized(a))
-        )
+        ) {
+          if (a && (pending.size >= maxPending || pendingFor(a.ws) >= MAX_PENDING))
+            admission.capacityRefused++;
+          else admission.unavailable++;
           return unavailable(res);
-        if (!rate(a.id + ":" + key, key === "/mcp" ? 600 : 60))
+        }
+        if (!rate(a.id + ":" + key, key === "/mcp" ? 600 : 60)) {
+          admission.rateLimited++;
           return reply(res, 429, "Try again later", { "retry-after": "60" });
+        }
         const headers = filterHeaders(req.headers, "request");
         // Reserve before the first body read. Both pending slots and total
         // buffered uploads are bounded; unknown lengths reserve the maximum.
         const rawLength = req.headers["content-length"];
-        if (rawLength !== undefined && (!/^\d+$/.test(rawLength) || Number(rawLength) > MAX_BODY))
+        if (rawLength !== undefined && (!/^\d+$/.test(rawLength) || Number(rawLength) > MAX_BODY)) {
+          admission.oversize++;
           return reply(res, 413, "Body too large", { connection: "close" });
+        }
         const reservedBytes =
           method === "POST" ? (rawLength === undefined ? MAX_BODY : Number(rawLength)) : 0;
         if (
@@ -341,9 +456,12 @@ export async function createRelay({
           pendingFor(a.ws) >= MAX_PENDING ||
           bufferedBody + reservedBytes > maxBufferedBody ||
           bodyFor(a.ws) + reservedBytes > maxBufferedBodyPerDevice
-        )
+        ) {
+          if (res.destroyed || closing || active.get(routed.scope) !== a) admission.unavailable++;
+          else admission.capacityRefused++;
           return unavailable(res);
-        const id = randomUUID();
+        }
+        const id = NodeCrypto.randomUUID();
         const p = {
           req,
           res,
@@ -391,6 +509,7 @@ export async function createRelay({
           }
           clearTimeout(p.uploadTimer);
           p.dispatched = true;
+          transport.dispatched++;
           p.deadline = requestDeadline(() => finish(id, "timeout"), requestTimeout, streamMaxMs);
           releaseBody(p);
           logger("request_start", { id, route: key, method });
@@ -448,12 +567,50 @@ export async function createRelay({
       refuse();
     }
   });
-  await new Promise((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(port, listen, resolve);
-  });
+  const monitor =
+    monitorPort === null
+      ? null
+      : NodeHttp.createServer(
+          { maxHeaderSize: 4096, requestTimeout: 5000, headersTimeout: 5000 },
+          (req, res) => {
+            if (req.headers.host !== "127.0.0.1:" + monitor.address().port)
+              return reply(res, 421, "Host not allowed");
+            if (req.headers.origin !== undefined) return reply(res, 403, "Origin not allowed");
+            if (req.method !== "GET" || req.url !== "/metrics")
+              return reply(res, 404, "Not exposed");
+            return reply(res, 200, JSON.stringify(snapshot()), {
+              "content-type": "application/json",
+            });
+          },
+        );
+  const open = (s, p, h) =>
+    new Promise((resolve, reject) => {
+      s.once("error", reject);
+      s.listen(p, h, () => {
+        s.removeListener("error", reject);
+        resolve();
+      });
+    });
+  const stop = async (s) => {
+    if (!s?.listening) return;
+    const stopped = new Promise((resolve) => s.close(resolve));
+    s.closeAllConnections();
+    await stopped;
+  };
+  try {
+    if (monitor) await open(monitor, monitorPort, "127.0.0.1");
+    await open(server, port, listen);
+  } catch (error) {
+    clearInterval(heartbeat);
+    await stop(server);
+    await stop(monitor);
+    await new Promise((resolve) => wss.close(resolve));
+    throw error;
+  }
   return {
     port: server.address().port,
+    monitorPort: monitor?.address().port ?? null,
+    snapshot,
     close: () =>
       (closePromise ??= (async () => {
         closing = true;
@@ -463,20 +620,21 @@ export async function createRelay({
           ws.terminate();
         }
         for (const id of pending.keys()) finish(id, "shutdown", false);
-        const stopped = new Promise((resolve) => server.close(resolve));
-        server.closeAllConnections();
-        await stopped;
+        await stop(server);
+        await stop(monitor);
         await new Promise((resolve) => wss.close(resolve));
       })()),
   };
 }
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === NodeURL.pathToFileURL(process.argv[1]).href) {
   const relay = await createRelay({
     host: process.env.RELAY_PUBLIC_HOST,
     state: process.env.RELAY_STATE ?? "/app/state",
     listen: process.env.RELAY_LISTEN ?? "0.0.0.0",
     port: Number(process.env.RELAY_PORT ?? 44080),
     multiUser: process.env.RELAY_MULTI_USER === "1",
+    monitorPort:
+      process.env.RELAY_MONITOR_PORT === undefined ? null : Number(process.env.RELAY_MONITOR_PORT),
   });
   log("relay_started", { port: relay.port });
   for (const signal of ["SIGTERM", "SIGINT"])
