@@ -109,7 +109,7 @@ export function McpPairingSection({ run, report }: Props) {
   };
 
   return (
-    <SettingsSection title="MCP Pairing">
+    <SettingsSection id="mcp-pairing" title="MCP Pairing">
       <SettingsRow
         title="Native Relay"
         description={

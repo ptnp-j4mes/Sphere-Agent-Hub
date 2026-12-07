@@ -92,171 +92,262 @@ try {
     );
     throw error;
   }
-  // Native menu shortcut must navigate the existing main window, not create a popup.
-  await electron.evaluate(({ Menu, BrowserWindow, dialog }) => {
-    const main = BrowserWindow.getAllWindows().find((w) =>
-      w.webContents.getURL().startsWith("t3code://app/"),
-    );
-    const item = Menu.getApplicationMenu()
-      ?.items.find((x) => x.label === "Harness")
-      ?.submenu?.items.find((x) => x.label.startsWith("Skills"));
-    if (!main || !item) throw Error("Missing native Skills menu");
-    dialog.showMessageBox = async () => ({ response: 1 });
-    item.click(item, main, undefined);
-  });
-  await page.waitForURL(/#\/settings\/agent-manager\?[^#]*tab=skills/, { timeout: 30000 });
-  await page
-    .getByRole("heading", { name: "Skill library", exact: true })
-    .waitFor({ timeout: 30000 });
-  await page.getByRole("button", { name: "Agent Manager", exact: true }).waitFor();
-  await page.getByRole("switch", { name: "Enable integrated-fixture", exact: true }).waitFor();
-  await page.getByRole("button", { name: "Preview", exact: true }).click();
-  await page
-    .getByText("Integrated preview <img src=x onerror=alert(1)>.", { exact: false })
-    .waitFor();
-  assert.equal(await page.locator('[role="dialog"] img[src="x"]').count(), 0);
-  await page.keyboard.press("Escape");
-  await page.getByRole("switch", { name: "Enable integrated-fixture", exact: true }).click();
-  await page.waitForFunction(
-    () =>
-      document
-        .querySelector('[role="switch"][aria-label="Enable integrated-fixture"]')
-        ?.getAttribute("aria-checked") === "false",
-  );
-  const registry = JSON.parse(await fs.readFile(path.join(folder, "agent-skills.json"), "utf8"));
-  assert.equal(registry.disabled.length, 1);
-  await page.getByRole("switch", { name: "Enable integrated-fixture", exact: true }).click();
-  await page.waitForFunction(
-    () =>
-      document
-        .querySelector('[role="switch"][aria-label="Enable integrated-fixture"]')
-        ?.getAttribute("aria-checked") === "true",
-  );
-  const tabs = page.getByLabel("Agent Manager sections");
-  await tabs.getByRole("button", { name: "Hooks", exact: true }).click();
-  await page.getByRole("heading", { name: "Hook policy", exact: true }).waitFor();
-  await page.getByLabel("Rule ID").fill("integrated-audit");
-  await page.getByRole("button", { name: "Add to draft", exact: true }).click();
-  await page.getByRole("button", { name: "Save rules", exact: true }).click();
-  await page.getByText("Saved locally.", { exact: true }).waitFor();
-  assert.equal(
-    JSON.parse(await fs.readFile(path.join(folder, "agent-hooks.json"), "utf8")).hooks[0].id,
-    "integrated-audit",
-  );
-  await tabs.getByRole("button", { name: "MCP Servers", exact: true }).click();
-  await page.getByRole("heading", { name: "Native MCP servers", exact: true }).waitFor();
-  await page.getByRole("switch", { name: "Enable firecrawl", exact: true }).click();
-  await page.waitForFunction(
-    () =>
-      document
-        .querySelector('[role="switch"][aria-label="Enable firecrawl"]')
-        ?.getAttribute("aria-checked") === "false",
-  );
-  assert.equal(
-    JSON.parse(await fs.readFile(path.join(folder, "external-mcp.json"), "utf8")).servers.firecrawl
-      .enabled,
-    false,
-  );
-  await tabs.getByRole("button", { name: "Diagnostics", exact: true }).click();
-  await page.getByRole("heading", { name: "Local MCP endpoint", exact: true }).waitFor();
-  await page.getByText("HTTP 401 · Expected 401", { exact: true }).waitFor();
-  await page.getByRole("heading", { name: "External MCP health", exact: true }).waitFor();
-  // The bundled Memory server runs only in a disposable diagnostic scope.
-  const memory = page.locator("#agent-manager").getByText(/^memory\s*STDIO$/i);
-  await memory.waitFor();
-  const memoryRow = memory.locator(
-    "xpath=ancestor::*[.//button[normalize-space(.)='Test connection']][1]",
-  );
-  await memoryRow.getByRole("button", { name: "Test connection", exact: true }).click();
-  await page.getByText("Connection test recorded.", { exact: true }).waitFor();
-  const health = JSON.parse(await fs.readFile(path.join(folder, "mcp-diagnostics.json"), "utf8"));
-  assert.equal(health.memory.state, "reachable");
-  assert.ok(health.memory.tools > 0);
-  await tabs.getByRole("button", { name: "Context", exact: true }).click();
-  await page.getByRole("button", { name: "Collect instructions & index" }).click();
-  await page.getByText("Synthetic integrated workspace.", { exact: false }).waitFor();
-  await tabs.getByRole("button", { name: "Runtime & Access", exact: true }).click();
-  await page.getByRole("heading", { name: "Runtime & workspace", exact: true }).waitFor();
-  await page.getByText(root, { exact: true }).waitFor();
-  await page.getByRole("heading", { name: "Access Gateway", exact: true }).waitFor();
-  // The main Settings route must expose pairing without a terminal.
-  await page.getByRole("heading", { name: "MCP Pairing", exact: true }).waitFor({ timeout: 5000 });
-  const generate = page.getByRole("button", { name: "Create pairing code", exact: true });
-  await generate.waitFor();
-  assert.equal(await generate.isDisabled(), true, "No active OAuth request may mint a code");
-  const deniedPairing = await page.evaluate(async () => {
-    const result = await window.desktopBridge.agentManager({
-      action: "manager",
-      input: { operation: "native-pairing-code", params: { access: "full-access" } },
+  const openConnections = async () => {
+    await page.getByRole("button", { name: "Connections", exact: true }).click();
+    await page.waitForURL(/#\/settings\/connections/);
+    await page.getByRole("heading", { name: "MCP Connections", exact: true }).waitFor();
+  };
+  const openManager = async () => {
+    await page.getByRole("button", { name: "Agent Manager", exact: true }).click();
+    await page.getByLabel("Agent Manager sections").waitFor();
+  };
+  if (process.env.T3_CONNECTIONS_SMOKE_ONLY === "1") {
+    // Exercise the pre-existing native MCP shortcut after its destination moved.
+    await electron.evaluate(({ Menu, BrowserWindow, dialog }) => {
+      const main = BrowserWindow.getAllWindows().find((w) =>
+        w.webContents.getURL().startsWith("t3code://app/"),
+      );
+      const item = Menu.getApplicationMenu()
+        ?.items.find((x) => x.label === "Harness")
+        ?.submenu?.items.find((x) => x.label === "MCP Servers...");
+      if (!main || !item) throw Error("Missing native MCP shortcut");
+      dialog.showMessageBox = async () => ({ response: 1 });
+      item.click(item, main, undefined);
     });
-    return !result.ok;
-  });
-  assert.equal(deniedPairing, true);
-  const [remoteWindow] = await Promise.all([
-    electron.waitForEvent("window", { timeout: 15000 }),
-    page.getByRole("button", { name: "Open Dev Relay", exact: true }).click(),
-  ]);
-  assert.ok(remoteWindow, "The real local relay window must open");
-  await remoteWindow.getByRole("heading", { name: "Dev Relay", exact: true }).waitFor();
-  await electron.evaluate(({ BrowserWindow }) => {
-    const remote = BrowserWindow.getAllWindows().find((w) =>
-      w.webContents.getURL().endsWith("/remote-panel.html"),
-    );
-    if (remote) remote.close();
-  });
-
-  await page.getByRole("button", { name: "Enable bridge", exact: true }).click();
-  await page.getByText(/dc-bridge.* login/).waitFor();
-  const bridgeConfig = path.join(base, "agent-hub", "dc-bridge", "config.json");
-  assert.equal(JSON.parse(await fs.readFile(bridgeConfig, "utf8")).enabled, true);
-  await page.getByRole("button", { name: "Disable bridge", exact: true }).click();
-  await page.getByRole("button", { name: "Enable bridge", exact: true }).waitFor();
-  assert.equal(JSON.parse(await fs.readFile(bridgeConfig, "utf8")).enabled, false);
-  for (const name of ["Tasks", "Checkpoints", "Worktrees", "Audit Log", "Overview"]) {
-    await tabs.getByRole("button", { name, exact: true }).click();
-    await page.waitForFunction(
-      () => !document.body.textContent.includes("Loading local Agent Manager"),
-    );
-    assert.equal(await page.locator('[role="alert"]').count(), 0);
-  }
-  // Check local-only route enforcement from the actual renderer.
-  await page.getByRole("button", { name: "General", exact: true }).click();
-  await page.waitForURL(/#\/settings\/general/);
-  const denied = await page.evaluate(async () => {
-    try {
-      await window.desktopBridge.agentManager({ action: "status" });
-      return false;
-    } catch {
-      return true;
+    await page.waitForURL(/#\/settings\/connections/, { timeout: 30000 });
+    const panel = page.locator("#agent-connections");
+    await panel.getByRole("heading", { name: "MCP Pairing", exact: true }).waitFor();
+    for (const title of [
+      "Access Gateway",
+      "MCP workspace access",
+      "Native MCP servers",
+      "Local MCP endpoint",
+      "External MCP health",
+    ]) {
+      await panel.getByRole("heading", { name: title, exact: true }).waitFor();
     }
-  });
-  assert.equal(denied, true);
-  await page.getByRole("button", { name: "Agent Manager", exact: true }).click();
-  await page.getByRole("heading", { name: "Agent capabilities", exact: true }).waitFor();
-  await tabs.getByRole("button", { name: "MCP Servers", exact: true }).click();
-  await page.getByRole("heading", { name: "Native MCP servers", exact: true }).waitFor();
-  // Validate no manager content overflows the readable panel at common sizes.
-  for (const width of [900, 1180]) {
-    await electron.evaluate(
-      ({ BrowserWindow }, w) =>
-        BrowserWindow.getAllWindows()
-          .find((x) => x.webContents.getURL().startsWith("t3code://app/"))
-          ?.setSize(w, 820),
-      width,
+    assert.equal(
+      await panel.getByRole("button", { name: "Create pairing code", exact: true }).isDisabled(),
+      true,
     );
-    const overflow = await page
-      .locator("#agent-manager")
-      .evaluate((el) => el.scrollWidth > el.clientWidth + 2);
-    assert.equal(overflow, false, "Manager page overflow at " + width);
+    const requestPolicy = await page.evaluate(async () => {
+      const allowed = await window.desktopBridge.agentManager({
+        action: "manager",
+        input: { operation: "native-pairing-status", params: {} },
+      });
+      const rejected = await window.desktopBridge.agentManager({
+        action: "manager",
+        input: { operation: "native-pairing-code", params: { access: "full-access" } },
+      });
+      let denied = false;
+      try {
+        await window.desktopBridge.agentManager({
+          action: "manager",
+          input: { operation: "checkpoint-restore", params: {} },
+        });
+      } catch {
+        denied = true;
+      }
+      return { allowed: allowed.ok, rejected: !rejected.ok, denied };
+    });
+    assert.deepEqual(requestPolicy, { allowed: true, rejected: true, denied: true });
+    await panel.getByRole("button", { name: "Load OAuth sessions", exact: true }).click();
+    await panel.getByRole("switch", { name: "Enable firecrawl", exact: true }).click();
+    await page.waitForFunction(
+      () =>
+        document
+          .querySelector('[role="switch"][aria-label="Enable firecrawl"]')
+          ?.getAttribute("aria-checked") === "false",
+    );
+    const config = JSON.parse(await fs.readFile(path.join(folder, "external-mcp.json"), "utf8"));
+    assert.equal(config.servers.firecrawl.enabled, false);
+    await openManager();
+    const tabs = page.getByLabel("Agent Manager sections");
+    assert.equal(await tabs.getByRole("button", { name: "MCP Servers", exact: true }).count(), 0);
+    assert.equal(await tabs.getByRole("button", { name: "Diagnostics", exact: true }).count(), 0);
+    await tabs.getByRole("button", { name: "Runtime & Workspace", exact: true }).click();
+    await page.getByRole("heading", { name: "Runtime & workspace", exact: true }).waitFor();
+    assert.equal(await page.getByRole("heading", { name: "MCP Pairing", exact: true }).count(), 0);
+    await page.getByRole("button", { name: "Manage in Connections", exact: true }).click();
+    await page.waitForURL(/#\/settings\/connections/);
+    await panel.getByRole("heading", { name: "MCP Pairing", exact: true }).waitFor();
+    assert.equal(await panel.evaluate((el) => el.scrollWidth > el.clientWidth + 2), false);
+    assert.deepEqual(errors, []);
+    console.log(
+      "PASS: packaged Connections route, legacy menu redirect, IPC allowlist, real server toggle, workspace shortcut, no duplicate manager controls.",
+    );
+  } else {
+    // Native menu shortcut must navigate the existing main window, not create a popup.
+    await electron.evaluate(({ Menu, BrowserWindow, dialog }) => {
+      const main = BrowserWindow.getAllWindows().find((w) =>
+        w.webContents.getURL().startsWith("t3code://app/"),
+      );
+      const item = Menu.getApplicationMenu()
+        ?.items.find((x) => x.label === "Harness")
+        ?.submenu?.items.find((x) => x.label.startsWith("Skills"));
+      if (!main || !item) throw Error("Missing native Skills menu");
+      dialog.showMessageBox = async () => ({ response: 1 });
+      item.click(item, main, undefined);
+    });
+    await page.waitForURL(/#\/settings\/agent-manager\?[^#]*tab=skills/, { timeout: 30000 });
+    await page
+      .getByRole("heading", { name: "Skill library", exact: true })
+      .waitFor({ timeout: 30000 });
+    await page.getByRole("button", { name: "Agent Manager", exact: true }).waitFor();
+    await page.getByRole("switch", { name: "Enable integrated-fixture", exact: true }).waitFor();
+    await page.getByRole("button", { name: "Preview", exact: true }).click();
+    await page
+      .getByText("Integrated preview <img src=x onerror=alert(1)>.", { exact: false })
+      .waitFor();
+    assert.equal(await page.locator('[role="dialog"] img[src="x"]').count(), 0);
+    await page.keyboard.press("Escape");
+    await page.getByRole("switch", { name: "Enable integrated-fixture", exact: true }).click();
+    await page.waitForFunction(
+      () =>
+        document
+          .querySelector('[role="switch"][aria-label="Enable integrated-fixture"]')
+          ?.getAttribute("aria-checked") === "false",
+    );
+    const registry = JSON.parse(await fs.readFile(path.join(folder, "agent-skills.json"), "utf8"));
+    assert.equal(registry.disabled.length, 1);
+    await page.getByRole("switch", { name: "Enable integrated-fixture", exact: true }).click();
+    await page.waitForFunction(
+      () =>
+        document
+          .querySelector('[role="switch"][aria-label="Enable integrated-fixture"]')
+          ?.getAttribute("aria-checked") === "true",
+    );
+    const tabs = page.getByLabel("Agent Manager sections");
+    await tabs.getByRole("button", { name: "Hooks", exact: true }).click();
+    await page.getByRole("heading", { name: "Hook policy", exact: true }).waitFor();
+    await page.getByLabel("Rule ID").fill("integrated-audit");
+    await page.getByRole("button", { name: "Add to draft", exact: true }).click();
+    await page.getByRole("button", { name: "Save rules", exact: true }).click();
+    await page.getByText("Saved locally.", { exact: true }).waitFor();
+    assert.equal(
+      JSON.parse(await fs.readFile(path.join(folder, "agent-hooks.json"), "utf8")).hooks[0].id,
+      "integrated-audit",
+    );
+    await openConnections();
+    await page.getByRole("heading", { name: "Native MCP servers", exact: true }).waitFor();
+    await page.getByRole("switch", { name: "Enable firecrawl", exact: true }).click();
+    await page.waitForFunction(
+      () =>
+        document
+          .querySelector('[role="switch"][aria-label="Enable firecrawl"]')
+          ?.getAttribute("aria-checked") === "false",
+    );
+    assert.equal(
+      JSON.parse(await fs.readFile(path.join(folder, "external-mcp.json"), "utf8")).servers
+        .firecrawl.enabled,
+      false,
+    );
+    // Connection diagnostics now live alongside the MCP server editor.
+    await page.getByRole("heading", { name: "Local MCP endpoint", exact: true }).waitFor();
+    await page.getByText("HTTP 401 · Expected 401", { exact: true }).waitFor();
+    await page.getByRole("heading", { name: "External MCP health", exact: true }).waitFor();
+    // The bundled Memory server runs only in a disposable diagnostic scope.
+    const memory = page.locator("#agent-connections").getByText(/^memory\s*STDIO$/i);
+    await memory.waitFor();
+    const memoryRow = memory.locator(
+      "xpath=ancestor::*[.//button[normalize-space(.)='Test connection']][1]",
+    );
+    await memoryRow.getByRole("button", { name: "Test connection", exact: true }).click();
+    await page.getByText("Connection test recorded.", { exact: true }).waitFor();
+    const health = JSON.parse(await fs.readFile(path.join(folder, "mcp-diagnostics.json"), "utf8"));
+    assert.equal(health.memory.state, "reachable");
+    assert.ok(health.memory.tools > 0);
+    await openManager();
+    await tabs.getByRole("button", { name: "Context", exact: true }).click();
+    await page.getByRole("button", { name: "Collect instructions & index" }).click();
+    await page.getByText("Synthetic integrated workspace.", { exact: false }).waitFor();
+    await tabs.getByRole("button", { name: "Runtime & Workspace", exact: true }).click();
+    await page.getByRole("heading", { name: "Runtime & workspace", exact: true }).waitFor();
+    await page.getByText(root, { exact: true }).waitFor();
+    await openConnections();
+    await page.getByRole("heading", { name: "Access Gateway", exact: true }).waitFor();
+    // The main Settings route must expose pairing without a terminal.
+    await page
+      .getByRole("heading", { name: "MCP Pairing", exact: true })
+      .waitFor({ timeout: 5000 });
+    const generate = page.getByRole("button", { name: "Create pairing code", exact: true });
+    await generate.waitFor();
+    assert.equal(await generate.isDisabled(), true, "No active OAuth request may mint a code");
+    const deniedPairing = await page.evaluate(async () => {
+      const result = await window.desktopBridge.agentManager({
+        action: "manager",
+        input: { operation: "native-pairing-code", params: { access: "full-access" } },
+      });
+      return !result.ok;
+    });
+    assert.equal(deniedPairing, true);
+    const [remoteWindow] = await Promise.all([
+      electron.waitForEvent("window", { timeout: 15000 }),
+      page.getByRole("button", { name: "Open Dev Relay", exact: true }).click(),
+    ]);
+    assert.ok(remoteWindow, "The real local relay window must open");
+    await remoteWindow.getByRole("heading", { name: "Dev Relay", exact: true }).waitFor();
+    await electron.evaluate(({ BrowserWindow }) => {
+      const remote = BrowserWindow.getAllWindows().find((w) =>
+        w.webContents.getURL().endsWith("/remote-panel.html"),
+      );
+      if (remote) remote.close();
+    });
+
+    await page.getByRole("button", { name: "Enable bridge", exact: true }).click();
+    await page.getByText(/dc-bridge.* login/).waitFor();
+    const bridgeConfig = path.join(base, "agent-hub", "dc-bridge", "config.json");
+    assert.equal(JSON.parse(await fs.readFile(bridgeConfig, "utf8")).enabled, true);
+    await page.getByRole("button", { name: "Disable bridge", exact: true }).click();
+    await page.getByRole("button", { name: "Enable bridge", exact: true }).waitFor();
+    assert.equal(JSON.parse(await fs.readFile(bridgeConfig, "utf8")).enabled, false);
+    await openManager();
+    for (const name of ["Tasks", "Checkpoints", "Worktrees", "Audit Log", "Overview"]) {
+      await tabs.getByRole("button", { name, exact: true }).click();
+      await page.waitForFunction(
+        () => !document.body.textContent.includes("Loading local Agent Manager"),
+      );
+      assert.equal(await page.locator('[role="alert"]').count(), 0);
+    }
+    // Check local-only route enforcement from the actual renderer.
+    await page.getByRole("button", { name: "General", exact: true }).click();
+    await page.waitForURL(/#\/settings\/general/);
+    const denied = await page.evaluate(async () => {
+      try {
+        await window.desktopBridge.agentManager({ action: "status" });
+        return false;
+      } catch {
+        return true;
+      }
+    });
+    assert.equal(denied, true);
+    await page.getByRole("button", { name: "Agent Manager", exact: true }).click();
+    await page.getByRole("heading", { name: "Agent capabilities", exact: true }).waitFor();
+    await openConnections();
+    await page.getByRole("heading", { name: "Native MCP servers", exact: true }).waitFor();
+    // Validate no manager content overflows the readable panel at common sizes.
+    for (const width of [900, 1180]) {
+      await electron.evaluate(
+        ({ BrowserWindow }, w) =>
+          BrowserWindow.getAllWindows()
+            .find((x) => x.webContents.getURL().startsWith("t3code://app/"))
+            ?.setSize(w, 820),
+        width,
+      );
+      const overflow = await page
+        .locator("#agent-connections")
+        .evaluate((el) => el.scrollWidth > el.clientWidth + 2);
+      assert.equal(overflow, false, "Manager page overflow at " + width);
+    }
+    const winCount = await electron.evaluate(
+      ({ BrowserWindow }) => BrowserWindow.getAllWindows().filter((w) => w.isVisible()).length,
+    );
+    assert.equal(winCount, 1, "Manager opened an extra window");
+    assert.deepEqual(errors, []);
+    console.log(
+      "PASS: actual packaged main T3 renderer; sidebar and native menu route; real IPC; skill preview/toggle; hook save; MCP toggle; context/runtime/scoped tabs; unauthorized route rejected; responsive layout; single window.",
+    );
   }
-  const winCount = await electron.evaluate(
-    ({ BrowserWindow }) => BrowserWindow.getAllWindows().filter((w) => w.isVisible()).length,
-  );
-  assert.equal(winCount, 1, "Manager opened an extra window");
-  assert.deepEqual(errors, []);
-  console.log(
-    "PASS: actual packaged main T3 renderer; sidebar and native menu route; real IPC; skill preview/toggle; hook save; MCP toggle; context/runtime/scoped tabs; unauthorized route rejected; responsive layout; single window.",
-  );
 } finally {
   await electron?.close().catch(() => {});
   await fs.rm(tmp, { recursive: true, force: true });

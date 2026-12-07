@@ -45,6 +45,41 @@ function isHistoryRequest(request: unknown): boolean {
     historyOperations.has(r.input.operation)
   );
 }
+// Connections is a new UI entrypoint, not a second unrestricted manager.
+const connectionActions = new Set([
+  "status",
+  "clients",
+  "grant",
+  "grant-full-access",
+  "revoke",
+  "close-dc",
+]);
+const connectionOperations = new Set([
+  "overview",
+  "native-pairing-status",
+  "native-pairing-open",
+  "native-pairing-code",
+  "dc-bridge-status",
+  "dc-bridge-enable",
+  "dc-bridge-disable",
+  "mcp",
+  "mcp-save",
+  "mcp-remove",
+  "mcp-reset",
+  "diagnostics",
+  "mcp-probe",
+]);
+function isConnectionRequest(request: unknown): boolean {
+  if (!request || typeof request !== "object") return false;
+  const r = request as { action?: unknown; input?: { operation?: unknown } };
+  return (
+    typeof r.action === "string" &&
+    (connectionActions.has(r.action) ||
+      (r.action === "manager" &&
+        typeof r.input?.operation === "string" &&
+        connectionOperations.has(r.input.operation)))
+  );
+}
 export function isTrustedManagerRenderer(event: IpcMainInvokeEvent, request?: unknown): boolean {
   try {
     if (
@@ -60,6 +95,7 @@ export function isTrustedManagerRenderer(event: IpcMainInvokeEvent, request?: un
       u.host === "app" &&
       u.pathname === "/" &&
       (/^#\/settings\/agent-manager\/?(?:[?#]|$)/.test(u.hash) ||
+        (/^#\/settings\/connections\/?(?:[?#]|$)/.test(u.hash) && isConnectionRequest(request)) ||
         (!/^#\/(?:settings|usage|pull-requests)(?:[/?#]|$)/.test(u.hash) &&
           (u.hash === "" || /^#\//.test(u.hash)) &&
           isHistoryRequest(request))) &&

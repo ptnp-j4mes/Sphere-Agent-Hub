@@ -238,7 +238,7 @@ automatically.
 
 ## Pair MCP clients in desktop Settings
 
-Open **Settings → Agent Manager → Runtime & Access → MCP Pairing**.
+Open **Settings → Connections → MCP Pairing**.
 Use **Open Dev Relay** to enroll/start the Native Relay and copy its URL.
 Begin OAuth sign-in in ChatGPT or Gemini. The settings panel shows a pending
 approval; select Read only or Supervised, click **Create pairing code** and
@@ -248,7 +248,7 @@ No terminal is required. The code is not saved by the Settings panel;
 Hide code only hides it, and an unused code can be revoked in Connections.
 
 After the external client finishes account linking, choose **Load OAuth
-sessions** and **Grant supervised** in Remote access for the selected
+sessions** and **Grant supervised** in MCP workspace access for the selected
 workspace. Pairing does not itself grant workspace access, approve jobs,
 or enable Full Access. Review queued jobs using the existing task UI.
 Use Revoke access to stop the workspace grant, and Connections to revoke

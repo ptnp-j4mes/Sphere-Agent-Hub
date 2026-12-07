@@ -348,7 +348,7 @@ export function createHarnessPanel(options) {
                 enable ? "Enable Desktop Commander Bridge?" : "Disable Desktop Commander Bridge?",
                 enable
                   ? "Allow this OS user to enroll a separate T3 OAuth client through the packaged local bridge. Login and Harness grant still require approval. The existing Native MCP stays enabled."
-                  : "Remove the local bridge credential and block new bridge requests. Revoke the OAuth client in Connections and its Harness grant in Runtime & Access to stop other copies or previously admitted work.",
+                  : "Remove the local bridge credential and block new bridge requests. Revoke the OAuth client in Connections and its Harness grant in Connections to stop other copies or previously admitted work.",
                 enable ? "Enable bridge" : "Disable bridge",
               ))
             )

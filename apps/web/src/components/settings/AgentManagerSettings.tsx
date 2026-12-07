@@ -3,7 +3,6 @@ import { useNavigate } from "@tanstack/react-router";
 import {
   BookOpenIcon,
   WorkflowIcon,
-  BlocksIcon,
   CodeXmlIcon,
   ListTodoIcon,
   HistoryIcon,
@@ -65,21 +64,19 @@ import { McpPairingSection } from "./McpPairingSection";
 
 const TABS = [
   { id: "overview", label: "Overview", icon: LayoutDashboardIcon },
-  { id: "runtime", label: "Runtime & Access", icon: CpuIcon },
+  { id: "runtime", label: "Runtime & Workspace", icon: CpuIcon },
   { id: "autonomy", label: "Agent & Plugins", icon: BotIcon },
   { id: "skills", label: "Skills", icon: BookOpenIcon },
   { id: "hooks", label: "Hooks", icon: WorkflowIcon },
-  { id: "mcp", label: "MCP Servers", icon: BlocksIcon },
   { id: "conversations", label: "MCP History", icon: MessageSquareIcon },
   { id: "context", label: "Context", icon: CodeXmlIcon },
   { id: "tasks", label: "Tasks", icon: ListTodoIcon },
   { id: "checkpoints", label: "Checkpoints", icon: HistoryIcon },
   { id: "worktrees", label: "Worktrees", icon: GitBranchIcon },
   { id: "audit", label: "Audit Log", icon: ShieldCheckIcon },
-  { id: "diagnostics", label: "Diagnostics", icon: ActivityIcon },
   { id: "observability", label: "Observability", icon: ActivityIcon },
 ] as const;
-import { type AgentTab } from "./agentManagerSettings.logic";
+import { isConnectionTab, type AgentTab } from "./agentManagerSettings.logic";
 type Overview = {
   root: string | null;
   provider: string | null;
@@ -338,6 +335,17 @@ function OverviewPanel(p: ContextProps) {
             ))}
           </div>
         </Box>
+      </SettingsSection>
+      <SettingsSection title="Connections">
+        <SettingsRow
+          title="MCP connections"
+          description="Pair clients, manage access, configure servers and test connections."
+          control={
+            <Button size="sm" variant="outline" onClick={() => p.go("mcp")}>
+              Open Connections
+            </Button>
+          }
+        />
       </SettingsSection>
       <SettingsSection title="Agent capabilities">
         {TABS.slice(2).map((t) => (
@@ -828,6 +836,7 @@ function DiagnosticsPanel(p: ContextProps) {
   return (
     <>
       <SettingsSection
+        id="agent-mcp-health"
         title="Local MCP endpoint"
         headerAction={
           <Badge variant={data.backend.available ? "success" : "warning"}>
@@ -1276,7 +1285,7 @@ function HooksPanel(p: ContextProps) {
           title="Workspace"
           description={
             <span className="break-all">
-              {data.config.workspace ?? "Choose a workspace in Runtime & Access"}
+              {data.config.workspace ?? "Choose a workspace in Runtime & Workspace"}
             </span>
           }
         />
@@ -1511,6 +1520,7 @@ function McpPanel(p: ContextProps) {
   return (
     <>
       <SettingsSection
+        id="agent-mcp-servers"
         title="Native MCP servers"
         headerAction={
           <Button size="sm" variant="outline" onClick={() => edit()}>
@@ -2961,7 +2971,7 @@ function RecordsPanel(p: ContextProps & { tab: "tasks" | "checkpoints" | "worktr
         <Box>
           <Text>Choose a workspace and grant an OAuth session first.</Text>
           <Button size="sm" onClick={() => p.go("runtime")}>
-            Runtime & Access
+            Runtime & Workspace
           </Button>
         </Box>
       </SettingsSection>
@@ -3206,7 +3216,7 @@ type BridgeInfo = {
 function AccessGatewayPanel(p: ContextProps) {
   const { data } = useData<BridgeInfo>(p, "dc-bridge-status");
   return (
-    <SettingsSection title="Access Gateway">
+    <SettingsSection id="mcp-access-gateway" title="Access Gateway">
       <SettingsRow
         title="T3 Native MCP"
         description={
@@ -3273,6 +3283,146 @@ function AccessGatewayPanel(p: ContextProps) {
     </SettingsSection>
   );
 }
+function RemoteAccessPanel(p: ContextProps) {
+  const [state, setState] = useState<Runtime | null>(null);
+  const [clients, setClients] = useState<Client[]>([]);
+  const [client, setClient] = useState("");
+  const [actionBusy, setActionBusy] = useState(false);
+  const actionLock = useRef(false);
+  useEffect(() => {
+    let live = true,
+      polling = false;
+    const refresh = async () => {
+      if (polling || actionLock.current) return;
+      polling = true;
+      try {
+        const r = await p.run("status");
+        if (live) setState((r.state as Runtime | undefined) ?? null);
+      } catch {
+        if (live) setState(null);
+      } finally {
+        polling = false;
+      }
+    };
+    void refresh();
+    const timer = setInterval(() => void refresh(), 1800);
+    return () => {
+      live = false;
+      clearInterval(timer);
+    };
+  }, [p.run]);
+  const action = async (a: string, input: Record<string, unknown> = {}) => {
+    const interrupt = a === "revoke";
+    if (actionLock.current && !interrupt) return;
+    if (!interrupt) {
+      actionLock.current = true;
+      setActionBusy(true);
+    }
+    try {
+      const r = await p.run(a, input);
+      if (r.state) setState(r.state as Runtime);
+      if (a === "clients") {
+        const next = (r.clients ?? []) as Client[];
+        setClients(next);
+        setClient((old) => (next.some((c) => c.id === old) ? old : ""));
+      }
+      if (a === "grant" || a === "grant-full-access" || a === "revoke") p.refresh();
+    } catch (e) {
+      p.report(e);
+    } finally {
+      if (!interrupt) {
+        actionLock.current = false;
+        setActionBusy(false);
+      }
+    }
+  };
+  return (
+    <SettingsSection id="mcp-remote-access" title="MCP workspace access">
+      <SettingsRow
+        title="Current grant"
+        description={state?.config?.accessMode ?? "Not configured"}
+        control={
+          <Badge variant={state?.config?.remoteSession ? "success" : "secondary"}>
+            {state?.config?.remoteSession ? "Active" : "Not granted"}
+          </Badge>
+        }
+      />
+      <Box>
+        <Text>
+          {state?.config?.root ?? "Choose and save a workspace in Runtime & Workspace first."}
+        </Text>
+        <Button size="sm" variant="outline" onClick={() => p.go("runtime")}>
+          Configure workspace
+        </Button>
+        <Buttons>
+          <Button size="sm" variant="outline" onClick={() => void action("clients")}>
+            <RefreshCwIcon />
+            Load OAuth sessions
+          </Button>
+          <Button
+            size="sm"
+            variant="destructive-outline"
+            disabled={!state?.config?.remoteSession}
+            onClick={() => void action("revoke")}
+          >
+            Revoke access
+          </Button>
+        </Buttons>
+        <Field label="OAuth client">
+          <Choice
+            label="OAuth client"
+            value={client}
+            onChange={setClient}
+            options={[
+              ["", "Select a session"],
+              ...clients.map((c) => [c.id, c.label + " · " + c.id.slice(0, 8)] as const),
+            ]}
+          />
+        </Field>
+        <Buttons>
+          <Button
+            size="sm"
+            disabled={
+              actionBusy ||
+              !state?.config ||
+              !client ||
+              !clients.some((c) => c.id === client) ||
+              !!state.active
+            }
+            onClick={() => void action("grant", { id: client })}
+          >
+            Grant supervised
+          </Button>
+          <Button
+            size="sm"
+            variant="warning-outline"
+            disabled={
+              actionBusy ||
+              !clients.find((c) => c.id === client)?.fullAccess ||
+              state?.config?.provider !== "mcp-driven" ||
+              !!state.active
+            }
+            onClick={() => void action("grant-full-access", { id: client })}
+          >
+            Grant Full Access
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={actionBusy || !!state?.active}
+            onClick={() => void action("close-dc")}
+          >
+            Close DC worker
+          </Button>
+        </Buttons>
+        <Text>
+          Full Access can run commands and modify files with OS permissions. Every grant requires
+          native confirmation.
+        </Text>
+      </Box>
+    </SettingsSection>
+  );
+}
 function RuntimePanel(p: ContextProps) {
   const [state, setState] = useState<Runtime | null>(null);
   const [job, setJob] = useState<Job | null>(null);
@@ -3281,8 +3431,6 @@ function RuntimePanel(p: ContextProps) {
   const [provider, setProvider] = useState("mcp-driven");
   const [model, setModel] = useState("");
   const [key, setKey] = useState("");
-  const [clients, setClients] = useState<Client[]>([]);
-  const [client, setClient] = useState("");
   const [file, setFile] = useState("");
   const [goal, setGoal] = useState("");
   const [kind, setKind] = useState("analyze");
@@ -3338,10 +3486,8 @@ function RuntimePanel(p: ContextProps) {
       const r = await p.run(a, input);
       accept(r);
       if (a === "pick" && r.root) setRoot(r.root);
-      if (a === "clients") setClients((r.clients ?? []) as Client[]);
       if (a === "configure") setKey("");
-      if (a === "grant" || a === "grant-full-access" || a === "revoke" || a === "configure")
-        p.refresh();
+      if (a === "configure") p.refresh();
     } catch (e) {
       p.report(e);
     } finally {
@@ -3432,79 +3578,16 @@ function RuntimePanel(p: ContextProps) {
           </Button>
         </Box>
       </SettingsSection>
-      <AccessGatewayPanel {...p} />
-      <McpPairingSection run={p.run} report={p.report} />
-      <SettingsSection title="Remote access">
+      <SettingsSection title="Remote execution access">
         <SettingsRow
           title="Current grant"
           description={state?.config?.accessMode ?? "Not configured"}
           control={
-            <Badge variant={state?.config?.remoteSession ? "success" : "secondary"}>
-              {state?.config?.remoteSession ? "Active" : "Not granted"}
-            </Badge>
+            <Button size="sm" variant="outline" onClick={() => p.go("mcp")}>
+              Manage in Connections
+            </Button>
           }
         />
-        <Box>
-          <Buttons>
-            <Button size="sm" variant="outline" onClick={() => void action("clients")}>
-              <RefreshCwIcon />
-              Load OAuth sessions
-            </Button>
-            <Button
-              size="sm"
-              variant="destructive-outline"
-              disabled={!state?.config?.remoteSession}
-              onClick={() => void action("revoke")}
-            >
-              Revoke access
-            </Button>
-          </Buttons>
-          <Field label="OAuth client">
-            <Choice
-              label="OAuth client"
-              value={client}
-              onChange={setClient}
-              options={[
-                ["", "Select a session"],
-                ...clients.map((c) => [c.id, c.label + " · " + c.id.slice(0, 8)] as const),
-              ]}
-            />
-          </Field>
-          <Buttons>
-            <Button
-              size="sm"
-              disabled={actionBusy || !client || !!state?.active}
-              onClick={() => void action("grant", { id: client })}
-            >
-              Grant supervised
-            </Button>
-            <Button
-              size="sm"
-              variant="warning-outline"
-              disabled={
-                actionBusy ||
-                !clients.find((c) => c.id === client)?.fullAccess ||
-                state?.config?.provider !== "mcp-driven" ||
-                !!state.active
-              }
-              onClick={() => void action("grant-full-access", { id: client })}
-            >
-              Grant Full Access
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={actionBusy || !!state?.active}
-              onClick={() => void action("close-dc")}
-            >
-              Close DC worker
-            </Button>
-          </Buttons>
-          <Text>
-            Full Access can run commands and modify files with OS permissions. Every grant requires
-            native confirmation.
-          </Text>
-        </Box>
       </SettingsSection>
       {state?.scheduler && (
         <SettingsSection title="Automatic execution">
@@ -3766,7 +3849,7 @@ export function McpHistoryDialog({
   );
 }
 
-export function AgentManagerSettings({ tab }: { tab: AgentTab }) {
+function useAgentManagerContext() {
   const navigate = useNavigate();
   const supported = APP_BASE_NAME === "T3 Agent Hub" && !!window.desktopBridge?.agentManager;
   const [overview, setOverview] = useState<Overview | null>(null);
@@ -3834,8 +3917,62 @@ export function AgentManagerSettings({ tab }: { tab: AgentTab }) {
   const go = (next: AgentTab) => {
     setError("");
     setMessage("");
-    void navigate({ to: "/settings/agent-manager", search: { tab: next } });
+    if (isConnectionTab(next)) void navigate({ to: "/settings/connections" });
+    else void navigate({ to: "/settings/agent-manager", search: { tab: next } });
   };
+  return { supported, overview, busy, error, message, read, change, run, refresh, report, go };
+}
+
+export function AgentConnectionsSettings() {
+  const context = useAgentManagerContext();
+  const { supported, overview, busy, error, message, run, report, refresh } = context;
+  if (!supported) return null;
+  const props = overview
+    ? { ...context, overview, locked: busy || overview.grantActive || overview.active }
+    : null;
+  return (
+    <div id="agent-connections" className="space-y-4">
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-semibold tracking-tight">MCP Connections</h2>
+          <Text>
+            Connect external clients to T3, manage workspace grants and configure MCP servers.
+          </Text>
+        </div>
+        <Button size="sm" variant="outline" onClick={refresh}>
+          <RefreshCwIcon /> Refresh
+        </Button>
+      </div>
+      {error && (
+        <div
+          role="alert"
+          className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive-foreground"
+        >
+          {error}
+        </div>
+      )}
+      {message && (
+        <p role="status" className="text-xs text-muted-foreground">
+          {message}
+        </p>
+      )}
+      <McpPairingSection run={run} report={report} />
+      {props ? (
+        <>
+          <AccessGatewayPanel {...props} />
+          <RemoteAccessPanel {...props} />
+          <McpPanel {...props} />
+          <DiagnosticsPanel {...props} />
+        </>
+      ) : (
+        <Empty>{error ? "Refresh to retry." : "Loading local MCP connections…"}</Empty>
+      )}
+    </div>
+  );
+}
+export function AgentManagerSettings({ tab }: { tab: AgentTab }) {
+  const { supported, overview, busy, error, message, read, change, run, refresh, report, go } =
+    useAgentManagerContext();
   return (
     <SettingsPageContainer width={tab === "conversations" ? "expanded" : "readable"}>
       <div id="agent-manager" className="space-y-4">
@@ -3896,8 +4033,12 @@ export function AgentManagerSettings({ tab }: { tab: AgentTab }) {
                         ? "Finish the running stage before changing settings."
                         : "Revoke remote access before changing policies or restoring files."}
                     </span>
-                    <Button size="sm" variant="outline" onClick={() => go("runtime")}>
-                      Runtime & Access
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => go(overview.active ? "runtime" : "mcp")}
+                    >
+                      {overview.active ? "Runtime & Workspace" : "Connections"}
                     </Button>
                   </div>
                 )}
@@ -3927,7 +4068,7 @@ function AgentTabContent(p: ContextProps & { tab: AgentTab }) {
     case "overview":
       return <OverviewPanel {...p} />;
     case "diagnostics":
-      return <DiagnosticsPanel {...p} />;
+      return null;
     case "observability":
       return <ObservabilityPanel {...p} />;
     case "runtime":
@@ -3939,7 +4080,7 @@ function AgentTabContent(p: ContextProps & { tab: AgentTab }) {
     case "hooks":
       return <HooksPanel {...p} />;
     case "mcp":
-      return <McpPanel {...p} />;
+      return null;
     case "conversations":
       return <ConversationPanel {...p} />;
     case "context":

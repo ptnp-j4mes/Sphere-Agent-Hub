@@ -1,6 +1,6 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Navigate } from "@tanstack/react-router";
 import { AgentManagerSettings } from "../components/settings/AgentManagerSettings";
-import { parseAgentTab } from "../components/settings/agentManagerSettings.logic";
+import { parseAgentTab, isConnectionTab } from "../components/settings/agentManagerSettings.logic";
 
 export const Route = createFileRoute("/settings/agent-manager")({
   validateSearch: (raw: Record<string, unknown>) => ({ tab: parseAgentTab(raw.tab) }),
@@ -8,5 +8,6 @@ export const Route = createFileRoute("/settings/agent-manager")({
 });
 function AgentManagerRoute() {
   const { tab } = Route.useSearch();
+  if (isConnectionTab(tab)) return <Navigate to="/settings/connections" replace />;
   return <AgentManagerSettings tab={tab} />;
 }

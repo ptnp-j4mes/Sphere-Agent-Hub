@@ -53,6 +53,7 @@ export interface SettingsSearchItem {
   // Its row only renders in the desktop app, so a browser result would land on
   // an anchor that isn't there.
   readonly desktopOnly?: boolean;
+  readonly agentHubOnly?: boolean;
   readonly macOnly?: boolean;
   // Its row only renders on Windows desktop, so other desktop platforms must
   // not expose a result that points to a missing anchor.
@@ -172,7 +173,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/agent-manager",
     desktopOnly: true,
     searchTerms: [
-      "harness skills hooks MCP servers context tasks checkpoints worktrees audit observability diagnostics runtime metrics relay health queue latency",
+      "harness skills hooks context tasks checkpoints worktrees audit observability runtime metrics queue latency",
     ],
   },
   {
@@ -986,6 +987,46 @@ export const SETTINGS_SEARCH_ITEMS = [
     cloudOnly: true,
   },
   {
+    id: "mcp-pairing",
+    title: "MCP Pairing",
+    to: "/settings/connections",
+    desktopOnly: true,
+    agentHubOnly: true,
+    searchTerms: ["ChatGPT Gemini OAuth pairing code Native Relay ngrok approval"],
+  },
+  {
+    id: "mcp-access-gateway",
+    title: "Access Gateway",
+    to: "/settings/connections",
+    desktopOnly: true,
+    agentHubOnly: true,
+    searchTerms: ["Desktop Commander DC Bridge native MCP enable disable"],
+  },
+  {
+    id: "mcp-remote-access",
+    title: "MCP workspace access",
+    to: "/settings/connections",
+    desktopOnly: true,
+    agentHubOnly: true,
+    searchTerms: ["OAuth sessions grant supervised full access revoke workspace"],
+  },
+  {
+    id: "agent-mcp-servers",
+    title: "MCP Servers",
+    to: "/settings/connections",
+    desktopOnly: true,
+    agentHubOnly: true,
+    searchTerms: ["external MCP HTTP STDIO tools allowlist memory firecrawl"],
+  },
+  {
+    id: "agent-mcp-health",
+    title: "MCP connection health",
+    to: "/settings/connections",
+    desktopOnly: true,
+    agentHubOnly: true,
+    searchTerms: ["diagnostics test connection relay OAuth status tools list"],
+  },
+  {
     id: "connections-environment",
     title: "This machine",
     to: "/settings/connections",
@@ -1177,7 +1218,11 @@ export function searchSettings(
   return items
     .flatMap((item, index) => {
       if (!isElectron && item.desktopOnly === true) return [];
-      if (item.to === "/settings/agent-manager" && APP_BASE_NAME !== "T3 Agent Hub") return [];
+      if (
+        (item.to === "/settings/agent-manager" || item.agentHubOnly) &&
+        APP_BASE_NAME !== "T3 Agent Hub"
+      )
+        return [];
       if (item.releaseChannelOnly && !isElectron && HOSTED_APP_CHANNEL === null) return [];
       if (item.macOnly && !isMacPlatform(platform)) return [];
       if (item.windowsOnly && !isWindowsPlatform(platform)) return [];
