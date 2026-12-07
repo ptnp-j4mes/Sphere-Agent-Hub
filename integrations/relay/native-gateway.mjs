@@ -6,6 +6,12 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeStreamPromises from "node:stream/promises";
 import {
+  profileForScope,
+  admitGeminiRequest,
+  adaptsGeminiResponse,
+  adaptGeminiResponse,
+} from "./mcp-client-profiles.mjs";
+import {
   domain,
   route,
   publicUrls,
@@ -201,6 +207,7 @@ export async function createNativeGateway({
   host = domain(host);
   const urls = publicUrls(host, scope),
     origin = urls.origin;
+  const profile = profileForScope(scope);
   // The backend issues its normal origin-bound authorization codes. On a
   // tenant device the gateway translates only its own exact public resource,
   // and publishes the scoped issuer. Other tenant resources are rejected.
@@ -381,7 +388,18 @@ export async function createNativeGateway({
           "last-event-id",
         ])
           headerOnce(req, key);
-        const data = req.method === "POST" ? await body(req) : undefined;
+        let data = req.method === "POST" ? await body(req) : undefined;
+        let profileRequest;
+        if (profile === "gemini-v1" && data !== undefined) {
+          // Keep the backend's HTTP/media checks for accepted requests, and
+          // reject hidden tools even if their names are known by the client.
+          if (!/^application\/json(?:\s*;|\s*$)/i.test(headerOnce(req, "content-type") ?? ""))
+            return send(res, 415, "Unsupported media type");
+          const admission = admitGeminiRequest(data);
+          if (admission.error) return json(res, admission.status, admission.error);
+          profileRequest = admission.request;
+          data = admission.data;
+        }
         const controller = new AbortController();
         const cancel = () => controller.abort();
         res.once("close", cancel);
@@ -397,6 +415,38 @@ export async function createNativeGateway({
           );
           const headers = filterHeaders(upstreamResponse.headers, "response");
           if (scope && upstreamResponse.statusCode === 401) headers["www-authenticate"] = challenge;
+          if (
+            profileRequest &&
+            upstreamResponse.statusCode === 200 &&
+            adaptsGeminiResponse(profileRequest.method)
+          ) {
+            // Native T3 stateful POSTs return JSON. Bound the buffered adapter
+            // response and fail closed on a format this profile cannot handle.
+            if (!/^application\/json(?:\s*;|\s*$)/i.test(headers["content-type"] ?? "")) {
+              upstreamResponse.destroy();
+              return send(res, 502, "Unsupported profile response");
+            }
+            const chunks = [];
+            let size = 0;
+            for await (const chunk of upstreamResponse) {
+              size += chunk.length;
+              if (size > MAX_BODY) {
+                upstreamResponse.destroy();
+                return send(res, 502, "Profile response too large");
+              }
+              chunks.push(chunk);
+            }
+            let adapted;
+            try {
+              adapted = Buffer.from(
+                JSON.stringify(adaptGeminiResponse(profileRequest, Buffer.concat(chunks))),
+              );
+            } catch {
+              return send(res, 502, "Invalid profile response");
+            }
+            if (adapted.length > MAX_BODY) return send(res, 502, "Profile response too large");
+            return send(res, 200, adapted, { ...headers, "content-type": "application/json" });
+          }
           res.writeHead(upstreamResponse.statusCode, {
             ...headers,
             ...safeHeaders,

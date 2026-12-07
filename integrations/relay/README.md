@@ -255,3 +255,42 @@ Use Revoke access to stop the workspace grant, and Connections to revoke
 the OAuth session. The desktop Settings panel operates on the primary
 backend owned by that desktop app; it cannot mint credentials for a
 separate headless test backend.
+
+### Gemini compatibility profile (experimental v1)
+
+The reserved relay enrollment user `gemini-v1` selects a separate,
+versioned public contract at `https://<host>/gemini-v1/<opaque-route>`.
+It is selected by the enrolled device scope, not a spoofable User-Agent,
+clientInfo or tool parameter. All other routes retain the native contract.
+Use a **dedicated backend state and enrollment** for the compatibility
+rehearsal, not a second route sharing the main backend's OAuth signing
+state. Existing native device enrollments and MCP URLs remain unchanged.
+
+The v1 catalog exposes four explicitly defined operations:
+
+- `t3_harness_browse`: eligible workspace paths
+- `t3_harness_list`: owned job metadata
+- `t3_agent_get_result`: owned job result
+- `t3_context_read`: supervised source-read request (creates a job,
+  does not modify workspace files)
+
+The adapter publishes a fixed, simple input schema and safety annotations
+without outputSchema, and returns successful structured results as JSON
+in text content. It preserves tool errors and queues source reads with a
+zero automatic wait. Unlisted methods, tools and arguments are rejected
+before dispatch. Existing OAuth, token-ledger isolation, backend session
+ownership, workspace grants, and local job approvals still apply.
+The native backend must actually register the four tools. No arbitrary
+command execution, write operations, dynamic tool dispatch or agent-to-agent
+automation is exposed by this profile.
+
+The gateway buffers only the selected JSON-RPC responses, with a 2 MiB
+limit; it does not add GET/SSE support or change the supported MCP
+protocols. This is a diagnostic/private developer profile, not evidence
+of Google production approval or of a successful real Gemini account
+connection. Do not enroll the reserved profile on older binaries that
+lack the adapter. The combined profile-management UI and broader
+capabilities are future work; do not change the v1 catalog in place for
+registered clients.
+
+Local regression: `npm test --prefix integrations/relay`.

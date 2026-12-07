@@ -3897,6 +3897,7 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
     for (const name of [
       "protocol.mjs",
       "native-gateway.mjs",
+      "mcp-client-profiles.mjs",
       "native-controller.mjs",
       "native-panel.mjs",
       "remote-preload.cjs",
