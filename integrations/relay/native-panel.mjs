@@ -100,7 +100,7 @@ export function createNativePanel(options) {
               cancelId: 0,
               message: "Revoke this device on the Dev server first.",
               detail:
-                "This removes the local enrollment only. It does not revoke the remote registry or any ChatGPT OAuth session.",
+                "This removes the local enrollment only. It does not revoke the remote registry or any external MCP OAuth session.",
             });
             if (answer.response === 1) await c.forget();
           } else if (action === "copy-url") {
@@ -134,6 +134,10 @@ export function createNativePanel(options) {
   return {
     open,
     initialize,
+    createOAuthCode: async (access) => {
+      if (disposed) throw Error("Remote panel is shutting down");
+      return (await getController()).createOAuthCode(access);
+    },
     diagnostics: async () => {
       if (disposed) return { paired: false, phase: "unavailable", autoStart: false, pending: 0 };
       const s = (await getController()).state();

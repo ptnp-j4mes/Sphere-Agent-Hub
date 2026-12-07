@@ -290,6 +290,51 @@ export function createHarnessPanel(options) {
             data: historyArchive(historyFolder, undefined, params.id, params.archived),
           };
         }
+        // Native MCP pairing is only available through the trusted local manager IPC.
+        // Reuse the native controller: no renderer-supplied endpoint, bearer or scopes.
+        if (operation === "native-pairing-status") {
+          const state = await options.relayStatus?.();
+          return {
+            ok: true,
+            data: {
+              paired: state?.paired === true,
+              phase: typeof state?.phase === "string" ? state.phase : "unavailable",
+              pending:
+                Number.isSafeInteger(state?.pending) && state.pending > 0 ? state.pending : 0,
+            },
+          };
+        }
+        if (operation === "native-pairing-open") {
+          if (!options.openNativeRelay || !authorized()) throw Error("Native relay unavailable");
+          await options.openNativeRelay();
+          return { ok: true };
+        }
+        if (operation === "native-pairing-code") {
+          const access = params.access;
+          if (
+            !["read-only", "approval-required"].includes(access) ||
+            !options.createNativeOAuthCode
+          )
+            throw Error("Unsupported native pairing access");
+          const current = await options.relayStatus?.();
+          if (current?.phase !== "connected" || !current.pending)
+            return { ok: false, message: "Start an MCP sign-in first. No pending OAuth approval." };
+          if (
+            !(await confirm(
+              "Create a one-time MCP pairing code?",
+              "Only continue if you initiated the pending sign-in. Scope: " +
+                (access === "read-only" ? "Read only" : "Supervised (requires approval)") +
+                ". The code does not grant a workspace or Full Access.",
+              "Create code",
+            ))
+          )
+            return { ok: true, cancelled: true };
+          const approval = await options.createNativeOAuthCode(access);
+          // The controller rechecks pending approvals before issuing the code.
+          if (!authorized() || parent.isDestroyed() || disposed)
+            throw Error("Agent Manager is no longer active");
+          return { ok: true, data: approval };
+        }
         if (operation === "dc-bridge-status") return { ok: true, data: await bridgeInfo() };
         if (operation === "dc-bridge-enable" || operation === "dc-bridge-disable") {
           if (bridgeChanging) throw Error("Bridge access change in progress");

@@ -54,9 +54,11 @@ async function fixture(t, multiUser = false, options = {}) {
         if (!ready) throw Error("T3 booting");
         return "http://127.0.0.1:" + backend.address().port + "/";
       },
-      bearer: async () => {
-        assert.fail("Startup must not mint OAuth tokens");
-      },
+      bearer:
+        options.bearer ??
+        (async () => {
+          assert.fail("Startup must not mint OAuth tokens");
+        }),
       connect: (opts) => {
         connections++;
         return (lastLink = connectDevice({
@@ -336,4 +338,90 @@ test("P4 native controller reconnects to a restarted relay using the existing en
   assert.ok(f.connections() >= 2);
   assert.equal(c.state().mcpUrl, url);
   await c.stop();
+});
+
+test("native Settings pairing uses the pending local consent and exact requested scopes", async (t) => {
+  const origin = "https://" + host;
+  const approvals = [];
+  const f = await fixture(t, true, {
+    bearer: async () => "fixture-admin-bearer",
+    backendHandler: async (req, res) => {
+      let raw = "";
+      for await (const chunk of req) raw += chunk;
+      const pathname = new URL(req.url, origin).pathname;
+      if (pathname === "/oauth/mcp/authorize") {
+        res.writeHead(302, { location: "/connect-agent?fixture=1" });
+        res.end();
+        return;
+      }
+      res.setHeader("content-type", "application/json");
+      if (pathname === "/.well-known/oauth-authorization-server") {
+        res.end(
+          JSON.stringify({
+            issuer: origin,
+            authorization_endpoint: origin + "/oauth/mcp/authorize",
+            token_endpoint: origin + "/oauth/mcp/token",
+            registration_endpoint: origin + "/oauth/mcp/register",
+          }),
+        );
+      } else if (pathname === "/oauth/mcp/approval") {
+        res.end(JSON.stringify({ clientName: "Gemini fixture", environmentHost: host }));
+      } else if (pathname === "/api/auth/pairing-token") {
+        assert.equal(req.headers.authorization, "Bearer fixture-admin-bearer");
+        approvals.push(JSON.parse(raw).scopes);
+        res.end(
+          JSON.stringify({
+            credential: "fixture-one-time-code",
+            expiresAt: new Date(Date.now() + 300000).toISOString(),
+          }),
+        );
+      } else {
+        res.statusCode = 404;
+        res.end("{}");
+      }
+    },
+  });
+  const c = await f.create();
+  await c.start();
+  await f.connected(c);
+  await assert.rejects(c.createOAuthCode("read-only"), /sign-in/);
+  assert.equal(approvals.length, 0);
+  const query = new URLSearchParams({
+    client_id: "fixture",
+    response_type: "code",
+    redirect_uri: "https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-fixture",
+    resource: origin + f.credential.scope,
+  });
+  const response = await new Promise((resolve, reject) => {
+    const req = http.get(
+      {
+        hostname: "127.0.0.1",
+        port: f.relay.port,
+        path: f.credential.scope + "/oauth/mcp/authorize?" + query.toString(),
+        headers: { host },
+        agent: false,
+      },
+      (res) => {
+        res.resume();
+        res.on("end", () => resolve(res.statusCode));
+      },
+    );
+    req.on("error", reject);
+    req.setTimeout(5000, () => req.destroy(Error("fixture deadline")));
+  });
+  assert.equal(response, 200);
+  assert.equal(c.state().pending, 1);
+  await assert.rejects(c.createOAuthCode("full-access"), /Unsupported/);
+  assert.equal(approvals.length, 0);
+  const read = await c.createOAuthCode("read-only");
+  assert.equal(read.code, "fixture-one-time-code");
+  assert.ok(Date.parse(read.expiresAt) > Date.now());
+  await c.createOAuthCode("approval-required");
+  assert.deepEqual(approvals, [
+    ["orchestration:read"],
+    ["orchestration:read", "orchestration:operate"],
+  ]);
+  await c.stop();
+  await assert.rejects(c.createOAuthCode("approval-required"), /sign-in/);
+  assert.equal(approvals.length, 2);
 });

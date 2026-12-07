@@ -467,7 +467,7 @@ export async function createNativeController({
     createOAuthCode: (access) =>
       exclusive(async () => {
         if (!gateway || gateway.pending() < 1)
-          throw new Error("Start an OAuth sign-in from ChatGPT first");
+          throw new Error("Start an OAuth sign-in from the MCP client first");
         if (!["read-only", "approval-required"].includes(access))
           throw new Error("Unsupported access");
         const p = loopbackPort(await backend());

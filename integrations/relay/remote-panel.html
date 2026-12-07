@@ -1,22 +1,89 @@
 <!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'none'; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-src 'none'">
-<title>Dev Relay</title><link rel="stylesheet" href="remote-panel.css"></head>
-<body><main>
-<header><span class="kicker">T3 AGENT HUB</span><h1>Dev Relay</h1><p>Connect this Mac to a trusted, self-hosted MCP relay. Your existing T3 backend stays in charge of all agent permissions.</p></header>
-<section class="status"><div><span class="label">Device connection</span><strong id="phase">Stopped</strong></div><span id="dot" aria-hidden="true"></span></section>
-<section id="enroll">
-<h2>Pair this device</h2><p>Enter the Dev hostname and one-time enrollment code created by the relay administrator.</p>
-<label>Dev hostname<input id="host" placeholder="mcp-dev.example.com" autocomplete="off" spellcheck="false"></label>
-<label>Enrollment code<input id="enrollment" type="password" autocomplete="off" spellcheck="false"></label>
-<button id="pair">Pair device</button></section>
-<section id="paired" hidden><h2>Remote connection</h2><label>MCP server URL<input id="mcp-url" readonly></label>
-<div class="actions"><button id="start">Start remote</button><button id="stop" class="secondary">Stop</button><button id="copy" class="secondary">Copy URL</button></div><label class="startup-option"><input type="checkbox" id="auto-start"> Start remote automatically with T3</label><p class="muted">Remote starts after the local backend is ready. Stop disconnects and disables auto-start; quitting T3 preserves the setting.</p><p id="startup-error" class="muted" hidden></p><button id="forget" class="quiet">Forget device</button></section>
-<section id="oauth" hidden><h2>ChatGPT OAuth</h2><p id="pending"></p><label>Approval scope<select id="access"><option value="read-only">Read only</option><option value="approval-required">Supervised</option></select></label>
-<button id="create" class="secondary">Create OAuth code</button>
-<div id="approval" hidden><label>One-time code<input id="code" readonly></label><p id="expiry" class="muted"></p><button id="hide-code" class="quiet">Hide code</button></div>
-<p class="muted">Paste the code into the local approval page in your browser. Do not send it in chat.</p></section>
-<p role="status" id="message"></p>
-<footer>Private single-device preview · No ngrok or separate CLI required</footer>
-</main><script src="remote-panel.js"></script></body></html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'none'; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-src 'none'"
+    />
+    <title>Dev Relay</title>
+    <link rel="stylesheet" href="remote-panel.css" />
+  </head>
+  <body>
+    <main>
+      <header>
+        <span class="kicker">T3 AGENT HUB</span>
+        <h1>Dev Relay</h1>
+        <p>
+          Connect this Mac to a trusted, self-hosted MCP relay. Your existing T3 backend stays in
+          charge of all agent permissions.
+        </p>
+      </header>
+      <section class="status">
+        <div><span class="label">Device connection</span><strong id="phase">Stopped</strong></div>
+        <span id="dot" aria-hidden="true"></span>
+      </section>
+      <section id="enroll">
+        <h2>Pair this device</h2>
+        <p>
+          Enter the Dev hostname and one-time enrollment code created by the relay administrator.
+        </p>
+        <label
+          >Dev hostname<input
+            id="host"
+            placeholder="mcp-dev.example.com"
+            autocomplete="off"
+            spellcheck="false"
+        /></label>
+        <label
+          >Enrollment code<input
+            id="enrollment"
+            type="password"
+            autocomplete="off"
+            spellcheck="false"
+        /></label>
+        <button id="pair">Pair device</button>
+      </section>
+      <section id="paired" hidden>
+        <h2>Remote connection</h2>
+        <label>MCP server URL<input id="mcp-url" readonly /></label>
+        <div class="actions">
+          <button id="start">Start remote</button><button id="stop" class="secondary">Stop</button
+          ><button id="copy" class="secondary">Copy URL</button>
+        </div>
+        <label class="startup-option"
+          ><input type="checkbox" id="auto-start" /> Start remote automatically with T3</label
+        >
+        <p class="muted">
+          Remote starts after the local backend is ready. Stop disconnects and disables auto-start;
+          quitting T3 preserves the setting.
+        </p>
+        <p id="startup-error" class="muted" hidden></p>
+        <button id="forget" class="quiet">Forget device</button>
+      </section>
+      <section id="oauth" hidden>
+        <h2>MCP OAuth (ChatGPT / Gemini)</h2>
+        <p id="pending"></p>
+        <label
+          >Approval scope<select id="access">
+            <option value="read-only">Read only</option>
+            <option value="approval-required">Supervised</option>
+          </select></label
+        >
+        <button id="create" class="secondary">Create OAuth code</button>
+        <div id="approval" hidden>
+          <label>One-time code<input id="code" readonly /></label>
+          <p id="expiry" class="muted"></p>
+          <button id="hide-code" class="quiet">Hide code</button>
+        </div>
+        <p class="muted">
+          Paste the code into the local approval page in your browser. Do not send it in chat.
+        </p>
+      </section>
+      <p role="status" id="message"></p>
+      <footer>Private single-device preview · No ngrok or separate CLI required</footer>
+    </main>
+    <script src="remote-panel.js"></script>
+  </body>
+</html>

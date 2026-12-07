@@ -56,7 +56,11 @@ app.whenReady().then(async()=>{
   // Only this synthetic fixture accepts confirmation dialogs.
   dialog.showMessageBox=async()=>({response:1});
   const {createHarnessPanel}=await import(pathToFileURL(${JSON.stringify(modulePath)}).href);
-  globalThis.testPanel=createHarnessPanel({baseDir:${JSON.stringify(base)},backend:async()=>{throw Error("No backend in isolated UI fixture");},bearer:async()=>{throw Error("No credential in fixture");}});
+  globalThis.fixturePending=0;globalThis.fixtureIssued=[];
+  globalThis.testPanel=createHarnessPanel({baseDir:${JSON.stringify(base)},backend:async()=>{throw Error("No backend in isolated UI fixture");},bearer:async()=>{throw Error("No credential in fixture");},
+    relayStatus:async()=>({paired:true,phase:"connected",pending:globalThis.fixturePending}),
+    createNativeOAuthCode:async access=>{globalThis.fixtureIssued.push(access);return {code:"fixture-one-time-code",expiresAt:new Date(Date.now()+300000).toISOString()};}
+  });
   await globalThis.testPanel.open("skills");
 }).catch(e=>{console.error(e);app.exit(1);});
 `,
@@ -118,6 +122,34 @@ app.whenReady().then(async()=>{
     await globalThis.testPanel.open("overview");
   });
   await page.getByRole("heading", { name: "Agent capabilities", exact: true }).waitFor();
+  // Run the actual sandboxed preload and local IPC handler, not a renderer mock.
+  const invoke = async (operation, params = {}) =>
+    page.evaluate(
+      ({ operation, params }) => window.harness.call("manager", { operation, params }),
+      { operation, params },
+    );
+  const status = await invoke("native-pairing-status");
+  assert.deepEqual(status.data, { paired: true, phase: "connected", pending: 0 });
+  assert.equal((await invoke("native-pairing-code", { access: "read-only" })).ok, false);
+  await electron.evaluate(() => {
+    globalThis.fixturePending = 1;
+  });
+  assert.equal((await invoke("native-pairing-code", { access: "full-access" })).ok, false);
+  await electron.evaluate(({ dialog }) => {
+    dialog.showMessageBox = async () => ({ response: 0 });
+  });
+  assert.equal(
+    (await invoke("native-pairing-code", { access: "approval-required" })).cancelled,
+    true,
+  );
+  assert.deepEqual(await electron.evaluate(() => globalThis.fixtureIssued), []);
+  await electron.evaluate(({ dialog }) => {
+    dialog.showMessageBox = async () => ({ response: 1 });
+  });
+  const approved = await invoke("native-pairing-code", { access: "approval-required" });
+  assert.equal(approved.ok, true);
+  assert.equal(approved.data.code, "fixture-one-time-code");
+  assert.deepEqual(await electron.evaluate(() => globalThis.fixtureIssued), ["approval-required"]);
   assert.deepEqual(errors, []);
   await electron.evaluate(async () => {
     await globalThis.testPanel.close();

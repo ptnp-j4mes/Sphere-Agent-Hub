@@ -61,6 +61,7 @@ import {
 } from "../ui/dialog";
 import { SettingsPageContainer, SettingsSection, SettingsRow } from "./settingsLayout";
 import { APP_BASE_NAME } from "~/branding";
+import { McpPairingSection } from "./McpPairingSection";
 
 const TABS = [
   { id: "overview", label: "Overview", icon: LayoutDashboardIcon },
@@ -3432,6 +3433,7 @@ function RuntimePanel(p: ContextProps) {
         </Box>
       </SettingsSection>
       <AccessGatewayPanel {...p} />
+      <McpPairingSection run={p.run} report={p.report} />
       <SettingsSection title="Remote access">
         <SettingsRow
           title="Current grant"

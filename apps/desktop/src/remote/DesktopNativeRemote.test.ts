@@ -30,8 +30,16 @@ describe("Agent Manager desktop sender policy", () => {
     expect(isTrustedManagerRenderer(event, history("conversation-delete"))).toBe(true);
     expect(isTrustedManagerRenderer(event, history("conversation-unknown"))).toBe(false);
     expect(isTrustedManagerRenderer(event, history("checkpoint-restore"))).toBe(false);
+    for (const op of ["native-pairing-status", "native-pairing-open", "native-pairing-code"]) {
+      expect(isTrustedManagerRenderer(event, history(op))).toBe(false);
+    }
     expect(isTrustedManagerRenderer(event, { action: "grant-full-access" })).toBe(false);
-    expect(isTrustedManagerRenderer({ ...event, senderFrame: { url: frame.url } } as IpcMainInvokeEvent, history("conversation-list"))).toBe(false);
+    expect(
+      isTrustedManagerRenderer(
+        { ...event, senderFrame: { url: frame.url } } as IpcMainInvokeEvent,
+        history("conversation-list"),
+      ),
+    ).toBe(false);
     frame.url = "https://app/#/";
     expect(isTrustedManagerRenderer(event, history("conversation-list"))).toBe(false);
     frame.url = "t3code://app/#/settings/general";

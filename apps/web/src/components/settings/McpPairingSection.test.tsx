@@ -1,0 +1,130 @@
+import { act } from "react";
+import { create, type ReactTestRenderer } from "react-test-renderer";
+import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
+import type { ReactNode } from "react";
+import { McpPairingSection } from "./McpPairingSection";
+
+vi.mock("./settingsLayout", () => ({
+  SettingsSection: ({ title, children }: { title: string; children: ReactNode }) => (
+    <section>
+      <h2>{title}</h2>
+      {children}
+    </section>
+  ),
+  SettingsRow: ({
+    title,
+    description,
+    control,
+  }: {
+    title: string;
+    description: ReactNode;
+    control: ReactNode;
+  }) => (
+    <div>
+      {title}
+      {description}
+      {control}
+    </div>
+  ),
+}));
+vi.mock("../ui/button", () => ({
+  Button: ({
+    children,
+    disabled,
+    onClick,
+  }: {
+    children: ReactNode;
+    disabled?: boolean;
+    onClick: () => void;
+  }) => (
+    <button disabled={disabled} onClick={onClick}>
+      {children}
+    </button>
+  ),
+}));
+vi.mock("../ui/badge", () => ({
+  Badge: ({ children }: { children: ReactNode }) => <span>{children}</span>,
+}));
+vi.mock("../ui/input", () => ({
+  Input: (props: Record<string, unknown>) => <input {...props} />,
+}));
+let renderer: ReactTestRenderer;
+beforeEach(() => vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true));
+afterEach(async () => {
+  await act(() => renderer?.unmount());
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+function button(name: string) {
+  return renderer.root
+    .findAllByType("button")
+    .find(
+      (b) =>
+        b.props.children === name ||
+        (Array.isArray(b.props.children) && b.props.children.includes(name)),
+    )!;
+}
+it("does not mint a code until the relay has a pending approval; opens the real relay action instead", async () => {
+  const run = vi.fn(async (_action: string, input?: Record<string, unknown>) => {
+    if (input?.operation === "native-pairing-status")
+      return { ok: true, data: { phase: "stopped", pending: 0, paired: false } };
+    return { ok: true };
+  });
+  await act(async () => {
+    renderer = create(<McpPairingSection run={run} report={vi.fn()} />);
+  });
+  expect(button("Create pairing code").props.disabled).toBe(true);
+  await act(async () => {
+    await button("Open Dev Relay").props.onClick();
+  });
+  expect(run).toHaveBeenCalledWith("manager", { operation: "native-pairing-open", params: {} });
+  expect(run.mock.calls.some(([, i]) => i?.operation === "native-pairing-code")).toBe(false);
+});
+it("requests only the selected supervised scope, reveals an expiring code, copies and hides it", async () => {
+  const expiresAt = new Date(Date.now() + 300000).toISOString();
+  const run = vi.fn(async (_action: string, input?: Record<string, unknown>) => {
+    if (input?.operation === "native-pairing-status")
+      return { ok: true, data: { phase: "connected", pending: 1, paired: true } };
+    if (input?.operation === "native-pairing-code")
+      return { ok: true, data: { code: "fixture-local-code", expiresAt } };
+    return { ok: true };
+  });
+  const writeText = vi.fn(async () => {});
+  vi.stubGlobal("navigator", { clipboard: { writeText } });
+  await act(async () => {
+    renderer = create(<McpPairingSection run={run} report={vi.fn()} />);
+  });
+  expect(renderer.root.findAllByType("input")).toHaveLength(0);
+  expect(renderer.root.findByType("select").props.value).toBe("read-only");
+  await act(() =>
+    renderer.root.findByType("select").props.onChange({ target: { value: "approval-required" } }),
+  );
+  await act(async () => {
+    await button("Create pairing code").props.onClick();
+  });
+  expect(run).toHaveBeenCalledWith("manager", {
+    operation: "native-pairing-code",
+    params: { access: "approval-required" },
+  });
+  expect(renderer.root.findByType("input").props.value).toBe("fixture-local-code");
+  await act(async () => {
+    await button("Copy code").props.onClick();
+  });
+  expect(writeText).toHaveBeenCalledWith("fixture-local-code");
+  await act(() => button("Hide code").props.onClick());
+  expect(renderer.root.findAllByType("input")).toHaveLength(0);
+});
+it("does not expose a code when native confirmation is cancelled", async () => {
+  const run = vi.fn(async (_action: string, input?: Record<string, unknown>) =>
+    input?.operation === "native-pairing-status"
+      ? { ok: true, data: { phase: "connected", pending: 1, paired: true } }
+      : { ok: true, cancelled: true },
+  );
+  await act(async () => {
+    renderer = create(<McpPairingSection run={run} report={vi.fn()} />);
+  });
+  await act(async () => {
+    await button("Create pairing code").props.onClick();
+  });
+  expect(renderer.root.findAllByType("input")).toHaveLength(0);
+});

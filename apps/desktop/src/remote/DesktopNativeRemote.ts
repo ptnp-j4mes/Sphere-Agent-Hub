@@ -8,6 +8,10 @@ interface NativeRemoteOptions {
   readonly backend: () => Promise<string>;
   readonly bearer: () => Promise<string>;
   readonly relayStatus?: () => Promise<unknown>;
+  readonly openNativeRelay?: () => Promise<void>;
+  readonly createNativeOAuthCode?: (
+    access: "read-only" | "approval-required",
+  ) => Promise<{ readonly code: string; readonly expiresAt: string }>;
   readonly isTrustedManagerRenderer?: (event: IpcMainInvokeEvent, request?: unknown) => boolean;
 }
 interface NativeRemotePanel {
@@ -15,6 +19,9 @@ interface NativeRemotePanel {
   readonly initialize: () => Promise<unknown>;
   readonly close: () => Promise<void>;
   readonly diagnostics?: () => Promise<unknown>;
+  readonly createOAuthCode?: (
+    access: "read-only" | "approval-required",
+  ) => Promise<{ readonly code: string; readonly expiresAt: string }>;
 }
 
 const trustedManagerRenderers = new WeakSet<WebContents>();
@@ -103,6 +110,12 @@ function harness(): Promise<NativeRemotePanel> {
         ...options,
         isTrustedManagerRenderer,
         relayStatus: async () => (await remote()).diagnostics?.(),
+        openNativeRelay: async () => (await remote()).open(),
+        createNativeOAuthCode: async (access) => {
+          const issue = (await remote()).createOAuthCode;
+          if (!issue) throw Error("Native MCP pairing unavailable.");
+          return issue(access);
+        },
       });
     })().catch((error) => {
       harnessPanel = undefined;

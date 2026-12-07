@@ -179,6 +179,32 @@ try {
   await page.getByRole("heading", { name: "Runtime & workspace", exact: true }).waitFor();
   await page.getByText(root, { exact: true }).waitFor();
   await page.getByRole("heading", { name: "Access Gateway", exact: true }).waitFor();
+  // The main Settings route must expose pairing without a terminal.
+  await page.getByRole("heading", { name: "MCP Pairing", exact: true }).waitFor({ timeout: 5000 });
+  const generate = page.getByRole("button", { name: "Create pairing code", exact: true });
+  await generate.waitFor();
+  assert.equal(await generate.isDisabled(), true, "No active OAuth request may mint a code");
+  const deniedPairing = await page.evaluate(async () => {
+    const result = await window.desktopBridge.agentManager({
+      action: "manager",
+      input: { operation: "native-pairing-code", params: { access: "full-access" } },
+    });
+    return !result.ok;
+  });
+  assert.equal(deniedPairing, true);
+  const [remoteWindow] = await Promise.all([
+    electron.waitForEvent("window", { timeout: 15000 }),
+    page.getByRole("button", { name: "Open Dev Relay", exact: true }).click(),
+  ]);
+  assert.ok(remoteWindow, "The real local relay window must open");
+  await remoteWindow.getByRole("heading", { name: "Dev Relay", exact: true }).waitFor();
+  await electron.evaluate(({ BrowserWindow }) => {
+    const remote = BrowserWindow.getAllWindows().find((w) =>
+      w.webContents.getURL().endsWith("/remote-panel.html"),
+    );
+    if (remote) remote.close();
+  });
+
   await page.getByRole("button", { name: "Enable bridge", exact: true }).click();
   await page.getByText(/dc-bridge.* login/).waitFor();
   const bridgeConfig = path.join(base, "agent-hub", "dc-bridge", "config.json");

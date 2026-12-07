@@ -235,3 +235,23 @@ SQLite backup and fresh-state recovery, endurance rehearsal and incident
 procedure. The Compose monitoring port is inside the container only;
 never publish it through Nginx. No external alert service is configured
 automatically.
+
+## Pair MCP clients in desktop Settings
+
+Open **Settings → Agent Manager → Runtime & Access → MCP Pairing**.
+Use **Open Dev Relay** to enroll/start the Native Relay and copy its URL.
+Begin OAuth sign-in in ChatGPT or Gemini. The settings panel shows a pending
+approval; select Read only or Supervised, click **Create pairing code** and
+confirm locally. Copy the one-time code into the local approval page. It
+expires according to the existing five-minute pairing credential policy.
+No terminal is required. The code is not saved by the Settings panel;
+Hide code only hides it, and an unused code can be revoked in Connections.
+
+After the external client finishes account linking, choose **Load OAuth
+sessions** and **Grant supervised** in Remote access for the selected
+workspace. Pairing does not itself grant workspace access, approve jobs,
+or enable Full Access. Review queued jobs using the existing task UI.
+Use Revoke access to stop the workspace grant, and Connections to revoke
+the OAuth session. The desktop Settings panel operates on the primary
+backend owned by that desktop app; it cannot mint credentials for a
+separate headless test backend.
