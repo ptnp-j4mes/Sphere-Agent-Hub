@@ -15,6 +15,7 @@ import {
   domain,
   route,
   publicUrls,
+  hostedRootScope,
   filterHeaders,
   MAX_BODY,
   MAX_PENDING,
@@ -198,6 +199,7 @@ function equal(a, b) {
 export async function createNativeGateway({
   host,
   scope = "",
+  rootPublic = false,
   folder,
   backend,
   publicPort = 0,
@@ -205,7 +207,9 @@ export async function createNativeGateway({
   onApproval = () => {},
 }) {
   host = domain(host);
-  const urls = publicUrls(host, scope),
+  if (rootPublic !== false && rootPublic !== true) throw Error("Invalid hosted root option");
+  if (rootPublic) hostedRootScope(scope);
+  const urls = publicUrls(host, rootPublic ? "" : scope),
     origin = urls.origin;
   const profile = profileForScope(scope);
   // The backend issues its normal origin-bound authorization codes. On a
@@ -233,7 +237,11 @@ export async function createNativeGateway({
   const ledgerFile = NodePath.join(
     folder,
     scope
-      ? "token-hashes-" + NodeCrypto.createHash("sha256").update(scope).digest("hex") + ".json"
+      ? "token-hashes-" +
+          NodeCrypto.createHash("sha256")
+            .update(scope + (rootPublic ? "\0root" : ""))
+            .digest("hex") +
+          ".json"
       : "token-hashes.json",
   );
   let ledger;
@@ -248,7 +256,7 @@ export async function createNativeGateway({
   let ledgerQueue = Promise.resolve();
   const tokenHash = (token) =>
     NodeCrypto.createHash("sha256")
-      .update(host + (scope ? "\0" + scope : "") + "\0" + token)
+      .update(host + (scope ? "\0" + scope : "") + (rootPublic ? "\0root" : "") + "\0" + token)
       .digest("hex");
   // Retain spent refresh hashes until the family expires, so a same-scope
   // replay reaches the authoritative backend and revokes the entire family.
@@ -375,8 +383,25 @@ export async function createNativeGateway({
       const [target, query = ""] = req.url.split(/\?(.*)/s, 2);
       if (target === "/mcp") {
         const auth = headerOnce(req, "authorization");
-        if (!auth?.startsWith("Bearer ") || !(ledger[tokenHash(auth.slice(7))] > Date.now() / 1000))
+        if (
+          !auth?.startsWith("Bearer ") ||
+          !(ledger[tokenHash(auth.slice(7))] > Date.now() / 1000)
+        ) {
+          if (profile === "gemini-v1")
+            return send(
+              res,
+              401,
+              JSON.stringify({
+                error: "invalid_token",
+                error_description: "Authentication required",
+              }),
+              {
+                "content-type": "application/json; charset=utf-8",
+                "www-authenticate": challenge,
+              },
+            );
           return send(res, 401, "Authentication required", { "www-authenticate": challenge });
+        }
         const requestOrigin = headerOnce(req, "origin");
         if (requestOrigin && ![origin, "https://chatgpt.com"].includes(requestOrigin))
           return send(res, 403, "Origin not allowed");

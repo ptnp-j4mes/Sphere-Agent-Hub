@@ -2,7 +2,7 @@
 // the gemini-v1 tenant namespace for a dedicated compatibility deployment.
 // The profile never comes from User-Agent, clientInfo, or request parameters.
 export const profileForScope = (scope) =>
-  scope.startsWith("/gemini-v1/") ? "gemini-v1" : "native";
+  scope.startsWith("/gemini-v1/") || scope.startsWith("/gemini-root-v1/") ? "gemini-v1" : "native";
 const text = (description) => ({ type: "string", description });
 const tool = (name, description, properties, required, readOnlyHint) => ({
   name,

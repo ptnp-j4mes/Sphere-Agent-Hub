@@ -294,3 +294,42 @@ capabilities are future work; do not change the v1 catalog in place for
 registered clients.
 
 Local regression: `npm test --prefix integrations/relay`.
+
+### Hosted root MCP rehearsal (one dedicated device)
+
+Google Connected Apps may request OAuth authorization-server metadata by
+appending the well-known path to the issuer URL. Multi-user mode now accepts
+the exact GET-only issuer-suffix alias in addition to the RFC 8414 route.
+The metadata contents and tenant identity are identical on both paths.
+
+For a separate root-issuer compatibility experiment, enroll a dedicated
+`gemini-root-v1` device in a fresh isolated T3 backend state. Configure
+`RELAY_MULTI_USER=1` and `RELAY_ROOT_SCOPE` to its **exact** enrolled
+scope; configure its native controller with `rootPublic: true`. The root
+resource is `https://<host>/mcp` and issuer is `https://<host>`. The
+root option is off by default and is not a renderer or HTTP parameter.
+The server refuses unknown enrollment scopes and ordinary user scopes.
+Root routes have exactly one destination; the reserved device is never
+published under its scoped URL, and revoking its enrollment closes the
+root route without falling back to another device. All other tenants
+keep their existing URLs. The controller's dedicated root token ledger
+does not reuse scoped token hashes. Gemini receives the same four-tool
+compatibility contract and a JSON authentication challenge.
+
+This is a private developer rehearsal, **not** a cloud account service.
+The local T3 OAuth authority still verifies PKCE, user consent, session
+ownership and workspace access; the hosted relay owns ingress routing
+and device authentication. Provision a distinct backend state for the
+root device. Do not share an OAuth signing state or turn on Full Access
+as part of onboarding. No public administrative or approval API is
+added. Existing single-device deployments and non-root scoped
+deployments remain unchanged except for the discovery alias and Gemini
+JSON authentication errors.
+
+Future production work: stable owned HTTPS domain, hosted account
+identity and client registration (including confidential clients if
+needed), independently reviewed OAuth/session authority and
+device-binding design, revoke/rotate flows, and native Connections UI.
+Do not move user tokens or private signing keys into relay storage to
+simulate a hosted authority. Validate the real Gemini client before
+expanding the compatibility catalog or replacing production routes.

@@ -20,6 +20,7 @@ import {
   domain,
   route,
   scopedRoute,
+  hostedRootScope,
   filterHeaders,
   decodeBody,
 } from "./protocol.mjs";
@@ -71,6 +72,7 @@ export async function createRelay({
   port = 44080,
   logger = log,
   multiUser = false,
+  rootScope = null,
   requestTimeout = TIMEOUT,
   heartbeatMs = HEARTBEAT_MS,
   streamMaxMs = STREAM_MAX_MS,
@@ -87,6 +89,12 @@ export async function createRelay({
   host = domain(host);
   await privateState(state);
   if (multiUser) await initRegistry(state);
+  if (rootScope !== null) {
+    if (!multiUser) throw Error("Hosted root requires multi-user mode");
+    rootScope = hostedRootScope(rootScope);
+    if (!(await userScopeExists(state, host, rootScope)))
+      throw Error("Hosted root device is not enrolled");
+  }
   const auth = (key) =>
     multiUser ? authenticateUser(state, host, key) : authenticate(state, host, key);
   const active = new Map();
@@ -404,11 +412,18 @@ export async function createRelay({
             pairing = false;
           }
         }
-        const routed = multiUser
-          ? scopedRoute(method, target)
-          : route(method, target)
-            ? { scope: "", path: target }
-            : null;
+        // A root resource maps to precisely one administrator-selected,
+        // separately enrolled device. Its old scoped route is not an alias.
+        const rootRequest = rootScope !== null && route(method, target);
+        const routed = rootRequest
+          ? { scope: rootScope, path: target }
+          : multiUser
+            ? scopedRoute(method, target)
+            : route(method, target)
+              ? { scope: "", path: target }
+              : null;
+        if (routed && !rootRequest && routed.scope.startsWith("/gemini-root-v1/"))
+          return reply(res, 404, "Not exposed");
         if (!routed) return reply(res, 404, "Not exposed");
         if (multiUser && !(await userScopeExists(state, host, routed.scope)))
           return reply(res, 404, "Not exposed");
@@ -633,6 +648,7 @@ if (process.argv[1] && import.meta.url === NodeURL.pathToFileURL(process.argv[1]
     listen: process.env.RELAY_LISTEN ?? "0.0.0.0",
     port: Number(process.env.RELAY_PORT ?? 44080),
     multiUser: process.env.RELAY_MULTI_USER === "1",
+    rootScope: process.env.RELAY_ROOT_SCOPE || null,
     monitorPort:
       process.env.RELAY_MONITOR_PORT === undefined ? null : Number(process.env.RELAY_MONITOR_PORT),
   });
