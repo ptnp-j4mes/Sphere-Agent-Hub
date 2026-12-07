@@ -120,11 +120,28 @@ NodeTest.test(
         req.setTimeout(5000, () => req.destroy(Error("deadline")));
         req.end(text);
       });
+    const redirects = googleHosts.flatMap((host) =>
+      ["r", "a"].map(
+        (prefix) => "https://" + host + "/" + prefix + "/user_bound_custom-mcp-fixture",
+      ),
+    );
     const reg = await request(g.publicPort, "/oauth/mcp/register", {
-      redirect_uris: [redirect],
+      redirect_uris: redirects,
       token_endpoint_auth_method: "none",
     });
     NodeAssert.equal(reg.status, 201);
+    NodeAssert.deepEqual(JSON.parse(seen.at(-1).raw).redirect_uris, redirects);
+    const before = seen.length;
+    for (const invalid of [
+      [...redirects, chatgpt],
+      [...redirects.slice(0, 5), "https://evil.example/r/x"],
+    ]) {
+      NodeAssert.equal(
+        (await request(g.publicPort, "/oauth/mcp/register", { redirect_uris: invalid })).status,
+        400,
+      );
+    }
+    NodeAssert.equal(seen.length, before);
     const denied = await request(g.publicPort, "/oauth/mcp/register", {
       redirect_uris: [redirect + ".evil/../../../../evil"],
     });

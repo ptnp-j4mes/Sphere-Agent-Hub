@@ -188,6 +188,65 @@ it.live("derives discovery metadata from the origin the client reached", () =>
   ),
 );
 
+it.live("registers all six Google callback URIs and refuses unregistered redirects", () =>
+  withRoutes((handler) =>
+    Effect.gen(function* () {
+      const redirects = [
+        "https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-fixture",
+        "https://oauth-redirect.googleusercontent.com/a/user_bound_custom-mcp-fixture",
+        "https://oauth-redirect-sandbox.googleusercontent.com/r/user_bound_custom-mcp-fixture",
+        "https://oauth-redirect-sandbox.googleusercontent.com/a/user_bound_custom-mcp-fixture",
+        "https://oauth-redirect-test.googleusercontent.com/r/user_bound_custom-mcp-fixture",
+        "https://oauth-redirect-test.googleusercontent.com/a/user_bound_custom-mcp-fixture",
+      ];
+      const registered = yield* handler(
+        postJson("/oauth/mcp/register", {
+          client_name: "Google",
+          redirect_uris: redirects,
+          grant_types: ["authorization_code", "refresh_token"],
+          response_types: ["code"],
+          token_endpoint_auth_method: "none",
+        }),
+      );
+      expect(registered.status).toBe(201);
+      const result = yield* json<{
+        client_id: string;
+        redirect_uris: string[];
+        token_endpoint_auth_method: string;
+      }>(registered);
+      expect(result.redirect_uris).toEqual(redirects);
+      expect(result.token_endpoint_auth_method).toBe("none");
+      for (const redirect of redirects) {
+        const response = yield* handler(
+          at(
+            "/oauth/mcp/authorize?" +
+              new URLSearchParams(authorizeParams(result.client_id, redirect)).toString(),
+          ),
+        );
+        expect(response.status).toBe(302);
+        expect(response.headers.get("location")).toContain("/connect-agent?");
+      }
+      const invalid = yield* handler(
+        at(
+          "/oauth/mcp/authorize?" +
+            new URLSearchParams(
+              authorizeParams(result.client_id, redirects[0]! + "-other"),
+            ).toString(),
+        ),
+      );
+      expect(invalid.status).toBe(400);
+      expect(invalid.headers.get("location")).toBeNull();
+      const excessive = yield* handler(
+        postJson("/oauth/mcp/register", {
+          redirect_uris: [...redirects, "https://chatgpt.com/connector_platform_oauth_redirect"],
+        }),
+      );
+      expect(excessive.status).toBe(400);
+      expect(yield* json<unknown>(excessive)).toMatchObject({ error: "invalid_redirect_uri" });
+    }),
+  ),
+);
+
 it.live("registers loopback and https clients and never redirects for an unverified client", () =>
   withRoutes((handler) =>
     Effect.gen(function* () {

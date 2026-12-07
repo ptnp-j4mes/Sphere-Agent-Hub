@@ -453,7 +453,7 @@ export async function createNativeGateway({
         if (
           !Array.isArray(redirects) ||
           !redirects.length ||
-          redirects.length > 5 ||
+          redirects.length > 6 ||
           !redirects.every((r) => callbackOK(r))
         )
           return json(res, 400, {
