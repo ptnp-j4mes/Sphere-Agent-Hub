@@ -1,0 +1,159 @@
+// App-owned relay ingress. No auxiliary T3 backend, no imported OAuth keys.
+// Only the enrolled native and Gemini controllers can receive MCP requests.
+import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
+import * as NodeOS from "node:os";
+import * as NodeCrypto from "node:crypto";
+import * as NodeChildProcess from "node:child_process";
+import { domain, secret, tenantScope } from "./protocol.mjs";
+import { readCredential } from "./device.mjs";
+import { privateFolder, atomicJSON } from "./native-gateway.mjs";
+import { adoptLocalDevice } from "./registry-sqlite.mjs";
+import { createRelay } from "./relay.mjs";
+
+export function profileFolder(baseDir, profile) {
+  if (!["native", "gemini"].includes(profile)) throw Error("Unsupported MCP profile");
+  return NodePath.join(baseDir, "agent-hub", profile === "native" ? "relay" : "relay-gemini");
+}
+async function ensureDevice(baseDir, host, profile) {
+  const folder = profileFolder(baseDir, profile);
+  await privateFolder(folder);
+  const file = NodePath.join(folder, "credential.json");
+  let d;
+  try {
+    d = await readCredential(file);
+  } catch (e) {
+    if (e.code !== "ENOENT") throw e;
+    d = {
+      host,
+      id: NodeCrypto.randomUUID(),
+      key: secret(),
+      scope: tenantScope(
+        "/" + (profile === "native" ? "desktop01" : "gemini-root-v1") + "/" + secret(),
+      ),
+    };
+    await atomicJSON(file, d);
+  }
+  if (d.host !== host) throw Error("Existing device hostname differs. Use its enrolled host.");
+  if (
+    !d.scope ||
+    (profile === "gemini"
+      ? !d.scope.startsWith("/gemini-root-v1/")
+      : /^\/gemini(?:-root)?-v1\//.test(d.scope))
+  )
+    throw Error("Existing device is not compatible with the managed relay profile");
+  return d;
+}
+
+async function launchNgrok({ host, port, folder }) {
+  let executable;
+  for (const path of ["/opt/homebrew/bin/ngrok", "/usr/local/bin/ngrok"]) {
+    try {
+      await NodeFSP.access(path, 1);
+      executable = path;
+      break;
+    } catch {}
+  }
+  if (!executable) throw Error("Install ngrok on this Mac and configure its account first.");
+  const config = NodePath.join(
+    NodeOS.homedir(),
+    "Library",
+    "Application Support",
+    "ngrok",
+    "ngrok.yml",
+  );
+  await NodeFSP.access(config);
+  const overlay = NodePath.join(folder, "ngrok-settings.json");
+  // Disable the local inspection API and request capture. Never log tokens.
+  await atomicJSON(overlay, { version: "3", agent: { web_addr: false, inspect_db_size: 0 } });
+  const child = NodeChildProcess.spawn(
+    executable,
+    [
+      "http",
+      "http://127.0.0.1:" + port,
+      "--url",
+      "https://" + host,
+      "--inspect=false",
+      "--log=false",
+      "--config",
+      config,
+      "--config",
+      overlay,
+    ],
+    { stdio: "ignore", windowsHide: true },
+  );
+  let exited = false;
+  const done = new Promise((resolve) => {
+    child.once("exit", () => {
+      exited = true;
+      resolve();
+    });
+    child.once("error", () => {
+      exited = true;
+      resolve();
+    });
+  });
+  await new Promise((resolve, reject) => {
+    child.once("spawn", resolve);
+    child.once("error", reject);
+  });
+  return {
+    alive: () => !exited,
+    done,
+    close: async () => {
+      if (exited) return;
+      child.kill("SIGTERM");
+      let timer;
+      try {
+        await Promise.race([
+          done,
+          new Promise((resolve) => {
+            timer = setTimeout(resolve, 2500);
+          }),
+        ]);
+      } finally {
+        clearTimeout(timer);
+      }
+      if (!exited) {
+        child.kill("SIGKILL");
+        await done;
+      }
+    },
+  };
+}
+export async function createManagedRelay({ baseDir, host, launchTunnel = launchNgrok }) {
+  host = domain(host);
+  const folder = NodePath.join(baseDir, "agent-hub", "managed-relay");
+  await privateFolder(folder);
+  const native = await ensureDevice(baseDir, host, "native");
+  const gemini = await ensureDevice(baseDir, host, "gemini");
+  await adoptLocalDevice(folder, host, native);
+  await adoptLocalDevice(folder, host, gemini);
+  const relay = await createRelay({
+    host,
+    state: folder,
+    listen: "127.0.0.1",
+    port: 0,
+    multiUser: true,
+    rootScope: gemini.scope,
+    logger: () => {},
+  });
+  let tunnel;
+  try {
+    tunnel = await launchTunnel({ host, port: relay.port, folder });
+  } catch (error) {
+    await relay.close();
+    throw error;
+  }
+  let closing;
+  const close = () =>
+    (closing ??= (async () => {
+      try {
+        await tunnel.close();
+      } finally {
+        await relay.close();
+      }
+    })());
+  if (tunnel.done) void tunnel.done.then(close).catch(() => {});
+  return { host, port: relay.port, alive: () => !closing && tunnel.alive(), close };
+}

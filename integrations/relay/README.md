@@ -333,3 +333,39 @@ device-binding design, revoke/rotate flows, and native Connections UI.
 Do not move user tokens or private signing keys into relay storage to
 simulate a hosted authority. Validate the real Gemini client before
 expanding the compatibility catalog or replacing production routes.
+
+### Desktop-managed relay and MCP client profiles
+
+In the desktop app open **Settings → Connections → MCP Pairing**.
+The **App-managed ngrok relay** uses the installed ngrok CLI and your
+existing macOS ngrok account configuration. Enter the enrolled public
+hostname (or your configured ngrok domain) and confirm **Start managed
+relay** locally. T3 provisions two private device enrollments, starts its
+own loopback relay and ngrok process, and connects both profiles to the
+same already-running primary T3 backend. No auxiliary T3 backend or
+pairing helper app is needed. The managed service is stopped by an
+explicit Stop or quitting T3; auto-start of the managed public tunnel is
+not enabled by default.
+
+The Native profile preserves an existing scoped device URL and full
+catalog. Gemini uses the canonical root `/mcp` resource and the proven
+four-tool compatibility catalog. Choose the matching profile before
+creating a pairing code, and select the same scope on the browser's
+local approval form. Root OAuth tokens use a distinct backend-only
+audience and ledger even though the two profiles share the primary
+auth database. Existing isolated-rehearsal Gemini sessions cannot be
+imported: reconnect once against the app-owned authority. No signing
+keys or session tokens are copied. Native and Gemini can be connected
+concurrently; the existing Harness policy permits one active workspace
+grant at a time. Select and configure a workspace in Runtime & Workspace,
+load OAuth sessions, and explicitly grant the selected session in
+Connections. Supervised source reads create jobs; approve and share them
+in the existing task UI. The read-only OAuth scope does not permit
+job creation.
+
+Use a trusted hostname and an ngrok account already configured on the
+Mac. Stop the prior dev tunnel before starting managed mode. A hostname
+change or a conflicting enrollment fails closed; existing credentials
+are not silently overwritten. This path is a private developer
+deployment, not a cloud account service. The current Gemini contract
+does not expose file edits or arbitrary terminal/agent execution.

@@ -94,10 +94,18 @@ it("requests only the selected supervised scope, reveals an expiring code, copie
   await act(async () => {
     renderer = create(<McpPairingSection run={run} report={vi.fn()} />);
   });
-  expect(renderer.root.findAllByType("input")).toHaveLength(0);
-  expect(renderer.root.findByType("select").props.value).toBe("read-only");
+  expect(
+    renderer.root
+      .findAllByProps({ "aria-label": "One-time pairing code" })
+      .filter((x) => x.type === "input"),
+  ).toHaveLength(0);
+  expect(renderer.root.findByProps({ "aria-label": "Pairing approval scope" }).props.value).toBe(
+    "read-only",
+  );
   await act(() =>
-    renderer.root.findByType("select").props.onChange({ target: { value: "approval-required" } }),
+    renderer.root
+      .findByProps({ "aria-label": "Pairing approval scope" })
+      .props.onChange({ target: { value: "approval-required" } }),
   );
   await act(async () => {
     await button("Create pairing code").props.onClick();
@@ -106,13 +114,21 @@ it("requests only the selected supervised scope, reveals an expiring code, copie
     operation: "native-pairing-code",
     params: { access: "approval-required" },
   });
-  expect(renderer.root.findByType("input").props.value).toBe("fixture-local-code");
+  expect(
+    renderer.root
+      .findAllByProps({ "aria-label": "One-time pairing code" })
+      .find((x) => x.type === "input")?.props.value,
+  ).toBe("fixture-local-code");
   await act(async () => {
     await button("Copy code").props.onClick();
   });
   expect(writeText).toHaveBeenCalledWith("fixture-local-code");
   await act(() => button("Hide code").props.onClick());
-  expect(renderer.root.findAllByType("input")).toHaveLength(0);
+  expect(
+    renderer.root
+      .findAllByProps({ "aria-label": "One-time pairing code" })
+      .filter((x) => x.type === "input"),
+  ).toHaveLength(0);
 });
 it("does not expose a code when native confirmation is cancelled", async () => {
   const run = vi.fn(async (_action: string, input?: Record<string, unknown>) =>
@@ -126,5 +142,54 @@ it("does not expose a code when native confirmation is cancelled", async () => {
   await act(async () => {
     await button("Create pairing code").props.onClick();
   });
-  expect(renderer.root.findAllByType("input")).toHaveLength(0);
+  expect(
+    renderer.root
+      .findAllByProps({ "aria-label": "One-time pairing code" })
+      .filter((x) => x.type === "input"),
+  ).toHaveLength(0);
+});
+it("selects the Gemini profile and requests managed relay start from Connections", async () => {
+  const run = vi.fn(async (_action: string, input?: Record<string, unknown>) => {
+    if (input?.operation === "native-pairing-status")
+      return {
+        ok: true,
+        data: {
+          phase: "connected",
+          paired: true,
+          pending: 1,
+          host: "managed.example.com",
+          mcpUrl: "https://managed.example.com/mcp",
+          managedPhase: "stopped",
+        },
+      };
+    if (input?.operation === "native-pairing-code")
+      return {
+        ok: true,
+        data: { code: "gemini-fixture", expiresAt: new Date(Date.now() + 300000).toISOString() },
+      };
+    return { ok: true };
+  });
+  await act(async () => {
+    renderer = create(<McpPairingSection run={run} report={vi.fn()} />);
+  });
+  const profile = renderer.root.findByProps({ "aria-label": "MCP client profile" });
+  await act(() => profile.props.onChange({ target: { value: "gemini" } }));
+  expect(run).toHaveBeenCalledWith("manager", {
+    operation: "native-pairing-status",
+    params: { profile: "gemini" },
+  });
+  await act(async () => {
+    await button("Start managed relay").props.onClick();
+  });
+  expect(run).toHaveBeenCalledWith("manager", {
+    operation: "native-managed-start",
+    params: { host: "managed.example.com" },
+  });
+  await act(async () => {
+    await button("Create pairing code").props.onClick();
+  });
+  expect(run).toHaveBeenCalledWith("manager", {
+    operation: "native-pairing-code",
+    params: { profile: "gemini", access: "read-only" },
+  });
 });

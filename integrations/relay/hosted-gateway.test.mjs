@@ -132,19 +132,22 @@ NodeTest.test(
         let raw = "";
         for await (const chunk of req) raw += chunk;
         const path = new URL(req.url, origin).pathname;
+        const audienceOrigin = "https://" + req.headers.host;
+        if (rootPublic) NodeAssert.match(audienceOrigin, /\.t3-mcp\.invalid$/);
+        else NodeAssert.equal(audienceOrigin, origin);
         let result,
           status = 200;
         if (path === "/.well-known/oauth-authorization-server") {
           result = {
-            issuer: origin,
-            authorization_endpoint: origin + "/oauth/mcp/authorize",
-            token_endpoint: origin + "/oauth/mcp/token",
-            registration_endpoint: origin + "/oauth/mcp/register",
+            issuer: audienceOrigin,
+            authorization_endpoint: audienceOrigin + "/oauth/mcp/authorize",
+            token_endpoint: audienceOrigin + "/oauth/mcp/token",
+            registration_endpoint: audienceOrigin + "/oauth/mcp/register",
           };
         } else if (path.startsWith("/.well-known/oauth-protected-resource")) {
-          result = { resource: origin + "/mcp", authorization_servers: [origin] };
+          result = { resource: audienceOrigin + "/mcp", authorization_servers: [audienceOrigin] };
         } else if (path === "/oauth/mcp/token") {
-          NodeAssert.equal(new URLSearchParams(raw).get("resource"), origin + "/mcp");
+          NodeAssert.equal(new URLSearchParams(raw).get("resource"), audienceOrigin + "/mcp");
           result = { access_token: token, token_type: "Bearer", expires_in: 3600 };
         } else if (path === "/mcp") {
           if (rootPublic) rootCalls++;

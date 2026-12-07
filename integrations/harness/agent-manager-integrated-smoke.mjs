@@ -151,6 +151,50 @@ try {
       return { allowed: allowed.ok, rejected: !rejected.ok, denied };
     });
     assert.deepEqual(requestPolicy, { allowed: true, rejected: true, denied: true });
+    const profile = panel.getByLabel("MCP client profile");
+    await profile.selectOption("gemini");
+    await panel.getByText("Gemini connection", { exact: true }).waitFor();
+    await panel.getByRole("button", { name: "Start managed relay", exact: true }).waitFor();
+    assert.equal(
+      await panel.getByRole("button", { name: "Create pairing code", exact: true }).isDisabled(),
+      true,
+    );
+    await electron.evaluate(({ dialog }) => {
+      dialog.showMessageBox = async () => ({ response: 0 });
+    });
+    await panel.getByLabel("Public MCP hostname").fill("fixture.example.com");
+    await panel.getByRole("button", { name: "Start managed relay", exact: true }).click();
+    // No actual public tunnel or enrollment in the packaged regression.
+    const cancelled = await page.evaluate(
+      async () =>
+        await window.desktopBridge.agentManager({
+          action: "manager",
+          input: { operation: "native-managed-start", params: { host: "fixture.example.com" } },
+        }),
+    );
+    assert.equal(cancelled.cancelled, true);
+    const rejectedProfile = await page.evaluate(
+      async () =>
+        await window.desktopBridge.agentManager({
+          action: "manager",
+          input: { operation: "native-pairing-status", params: { profile: "unknown" } },
+        }),
+    );
+    assert.equal(rejectedProfile.ok, false);
+    const rootStatus = await page.evaluate(
+      async () =>
+        await window.desktopBridge.agentManager({
+          action: "manager",
+          input: { operation: "native-pairing-status", params: { profile: "gemini" } },
+        }),
+    );
+    assert.equal(rootStatus.ok, true);
+    assert.equal(rootStatus.data.managedPhase, "stopped");
+    await profile.selectOption("native");
+    await electron.evaluate(({ dialog }) => {
+      dialog.showMessageBox = async () => ({ response: 1 });
+    });
+
     await panel.getByRole("button", { name: "Load OAuth sessions", exact: true }).click();
     await panel.getByRole("switch", { name: "Enable firecrawl", exact: true }).click();
     await page.waitForFunction(

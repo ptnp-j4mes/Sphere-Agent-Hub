@@ -3900,6 +3900,11 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
       "mcp-client-profiles.mjs",
       "native-controller.mjs",
       "native-panel.mjs",
+      "profile-runtime.mjs",
+      "managed-relay.mjs",
+      "registry.mjs",
+      "registry-sqlite.mjs",
+      "ops-public-probe.mjs",
       "remote-preload.cjs",
       "remote-panel.html",
       "remote-panel.css",
@@ -3912,11 +3917,13 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
     const vendorWs = path.join(nativeRemote, "vendor", "ws");
     yield* fs.makeDirectory(vendorWs, { recursive: true });
     yield* fs.copy(path.join(relayRoot, "node_modules/ws"), vendorWs);
-    const deviceSource = yield* fs.readFileString(path.join(relayRoot, "device.mjs"));
-    yield* fs.writeFileString(
-      path.join(nativeRemote, "device.mjs"),
-      deviceSource.replace('from "ws"', 'from "./vendor/ws/wrapper.mjs"'),
-    );
+    for (const name of ["device.mjs", "relay.mjs"]) {
+      const source = yield* fs.readFileString(path.join(relayRoot, name));
+      yield* fs.writeFileString(
+        path.join(nativeRemote, name),
+        source.replace('from "ws"', 'from "./vendor/ws/wrapper.mjs"'),
+      );
+    }
     // Standalone runtime and supervised workflow panel. The official Claude
     // platform binary is provisioned privately on the user's machine, not
     // modified or redistributed inside this preview installer.

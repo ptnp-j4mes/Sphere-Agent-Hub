@@ -189,7 +189,13 @@ type Runtime = {
     staleQueuedCount: number;
   };
 };
-type Client = { id: string; label: string; fullAccess: boolean; expiresAt: string };
+type Client = {
+  id: string;
+  label: string;
+  fullAccess: boolean;
+  expiresAt: string;
+  supervised?: boolean;
+};
 type ContextProps = {
   overview: Overview;
   locked: boolean;
@@ -3375,7 +3381,16 @@ function RemoteAccessPanel(p: ContextProps) {
             onChange={setClient}
             options={[
               ["", "Select a session"],
-              ...clients.map((c) => [c.id, c.label + " · " + c.id.slice(0, 8)] as const),
+              ...clients.map(
+                (c) =>
+                  [
+                    c.id,
+                    c.label +
+                      (c.supervised === false ? " · Read only" : " · Supervised") +
+                      " · " +
+                      c.id.slice(0, 8),
+                  ] as const,
+              ),
             ]}
           />
         </Field>

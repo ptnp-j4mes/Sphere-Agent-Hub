@@ -136,3 +136,49 @@ export async function listUsers(folder) {
       .all(),
   );
 }
+
+// Local desktop-owned registry only. Adoption preserves the exact native URL
+// and key without copying a previous relay database or its test enrollments.
+export async function adoptLocalDevice(folder, host, credential) {
+  host = domain(host);
+  const scope = tenantScope(credential?.scope);
+  const user = userName(scope.split("/")[1]);
+  if (
+    credential.host !== host ||
+    !validSecret(credential.key) ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(credential.id)
+  )
+    throw Error("Invalid local enrollment");
+  return use(folder, (db) =>
+    transaction(db, () => {
+      const current = db
+        .prepare("SELECT id,host,scope,key_hash FROM devices WHERE user_id=?")
+        .get(user);
+      const hash = digest(credential.key);
+      if (current) {
+        if (
+          current.id !== credential.id ||
+          current.host !== host ||
+          current.scope !== scope ||
+          current.key_hash !== hash
+        )
+          throw Error("Managed enrollment conflict; revoke the old device first");
+        return;
+      }
+      if (!db.prepare("SELECT id FROM users WHERE id=?").get(user)) {
+        if (db.prepare("SELECT count(*) AS n FROM users").get().n >= 64)
+          throw Error("Relay user limit reached");
+        db.prepare("INSERT INTO users VALUES(?,?)").run(user, new Date().toISOString());
+      }
+      db.prepare("INSERT INTO devices VALUES(?,?,?,?,?,?)").run(
+        user,
+        credential.id,
+        host,
+        scope,
+        hash,
+        new Date().toISOString(),
+      );
+      db.prepare("DELETE FROM enrollment WHERE user_id=?").run(user);
+    }),
+  );
+}

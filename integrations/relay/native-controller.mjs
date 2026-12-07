@@ -81,6 +81,7 @@ export async function createNativeController({
   connect = connectDevice,
   makeGateway = createNativeGateway,
   rootPublic = false,
+  credentialFolder,
   onChange = () => {},
   backendProbeMs = BACKEND_PROBE_MS,
 }) {
@@ -92,7 +93,7 @@ export async function createNativeController({
     }
     return c.scope ?? "";
   };
-  const folder = NodePath.join(baseDir, "agent-hub", "relay");
+  const folder = credentialFolder ?? NodePath.join(baseDir, "agent-hub", "relay");
   await privateFolder(folder);
   const file = NodePath.join(folder, "credential.json");
   let credential = null;

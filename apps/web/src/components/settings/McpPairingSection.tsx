@@ -5,7 +5,16 @@ import { Badge } from "../ui/badge";
 import { Input } from "../ui/input";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 
-type Status = { paired: boolean; phase: string; pending: number };
+type Profile = "native" | "gemini";
+type Status = {
+  paired: boolean;
+  phase: string;
+  pending: number;
+  host?: string;
+  mcpUrl?: string;
+  managedHost?: string;
+  managedPhase?: string;
+};
 type Approval = { code: string; expiresAt: string };
 type Props = {
   run: (action: string, input?: Record<string, unknown>) => Promise<DesktopAgentManagerResponse>;
@@ -13,6 +22,8 @@ type Props = {
 };
 
 export function McpPairingSection({ run, report }: Props) {
+  const [profile, setProfile] = useState<Profile>("native");
+  const [host, setHost] = useState("");
   const [status, setStatus] = useState<Status | null>(null);
   const [access, setAccess] = useState("read-only");
   const [approval, setApproval] = useState<Approval | null>(null);
@@ -29,10 +40,14 @@ export function McpPairingSection({ run, report }: Props) {
       if (polling || lock.current) return;
       polling = true;
       try {
-        const result = await run("manager", { operation: "native-pairing-status", params: {} });
+        const result = await run("manager", {
+          operation: "native-pairing-status",
+          params: profile === "native" ? {} : { profile },
+        });
         const next = result.data as Status;
         if (active) {
           setStatus(next);
+          setHost((old) => old || next.managedHost || next.host || "");
           if (next.phase !== "connected" || next.pending < 1) setApproval(null);
         }
       } catch {
@@ -51,7 +66,7 @@ export function McpPairingSection({ run, report }: Props) {
       live.current = false;
       clearInterval(timer);
     };
-  }, [run]);
+  }, [run, profile]);
 
   useEffect(() => {
     if (!approval) return;
@@ -74,7 +89,11 @@ export function McpPairingSection({ run, report }: Props) {
     setMessage("");
     if (operation === "native-pairing-code") setApproval(null);
     try {
-      const result = await run("manager", { operation, params });
+      const scoped =
+        operation === "native-pairing-code" && profile === "gemini"
+          ? { ...params, profile }
+          : params;
+      const result = await run("manager", { operation, params: scoped });
       if (!result.ok) throw Error(result.message ?? "Local pairing operation refused.");
       if (!live.current || result.cancelled) return;
       if (operation === "native-pairing-code") {
@@ -89,6 +108,12 @@ export function McpPairingSection({ run, report }: Props) {
         )
           throw Error("Invalid or expired pairing code.");
         setApproval({ code: data.code, expiresAt: data.expiresAt });
+      } else if (operation === "native-managed-start" || operation === "native-managed-stop") {
+        const result = await run("manager", {
+          operation: "native-pairing-status",
+          params: profile === "native" ? {} : { profile },
+        });
+        if (live.current && result.ok) setStatus(result.data as Status);
       }
     } catch (error) {
       if (live.current) report(error);
@@ -108,10 +133,102 @@ export function McpPairingSection({ run, report }: Props) {
     }
   };
 
+  const copyUrl = async () => {
+    if (!status?.mcpUrl) return;
+    try {
+      await navigator.clipboard.writeText(status.mcpUrl);
+      if (live.current) setMessage("MCP URL copied.");
+    } catch {
+      if (live.current) setMessage("Clipboard unavailable. Copy the MCP URL manually.");
+    }
+  };
+  const managed = status?.managedPhase;
   return (
     <SettingsSection id="mcp-pairing" title="MCP Pairing">
+      <div className="space-y-3 px-3 py-3 sm:px-4">
+        <div className="flex items-center justify-between gap-2">
+          <div className="text-sm font-medium">App-managed ngrok relay</div>
+          <Badge variant={managed === "connected" ? "success" : "secondary"}>
+            {managed === "connected"
+              ? "Online"
+              : managed === "changing"
+                ? "Starting / stopping"
+                : managed === "failed"
+                  ? "Offline"
+                  : "Stopped"}
+          </Badge>
+        </div>
+        <p className="text-xs text-muted-foreground">
+          Start both MCP profiles on this T3 backend. Uses your configured ngrok account; no
+          separate test backend or Terminal. Stops when T3 quits.
+        </p>
+        <label className="block space-y-1.5 text-sm font-medium">
+          <span>Public hostname</span>
+          <Input
+            nativeInput
+            aria-label="Public MCP hostname"
+            placeholder="your-domain.ngrok-free.dev"
+            value={host}
+            disabled={busy || managed === "connected" || managed === "changing"}
+            autoComplete="off"
+            spellCheck={false}
+            onChange={(e) => setHost(e.target.value)}
+          />
+        </label>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            size="sm"
+            disabled={busy || !host.trim() || managed === "connected" || managed === "changing"}
+            onClick={() => void invoke("native-managed-start", { host: host.trim().toLowerCase() })}
+          >
+            Start managed relay
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={busy || !(managed === "connected" || managed === "failed")}
+            onClick={() => void invoke("native-managed-stop")}
+          >
+            Stop managed relay
+          </Button>
+        </div>
+        <label className="block space-y-1.5 text-sm font-medium">
+          <span>Client profile</span>
+          <select
+            aria-label="MCP client profile"
+            value={profile}
+            disabled={busy}
+            onChange={(event) => {
+              setProfile(event.target.value === "gemini" ? "gemini" : "native");
+              setStatus(null);
+              setApproval(null);
+              setMessage("");
+            }}
+            className="min-h-8 w-full rounded-lg border border-input bg-background px-2 text-sm text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring dark:bg-input/32"
+          >
+            <option value="native">Native — ChatGPT / standard MCP</option>
+            <option value="gemini">Gemini — compatibility (4 tools)</option>
+          </select>
+        </label>
+        {status?.mcpUrl && (
+          <div className="space-y-1.5">
+            <label className="block space-y-1.5 text-sm font-medium">
+              <span>MCP server URL</span>
+              <Input nativeInput aria-label="Profile MCP URL" readOnly value={status.mcpUrl} />
+            </label>
+            <Button size="sm" variant="outline" onClick={() => void copyUrl()}>
+              Copy MCP URL
+            </Button>
+          </div>
+        )}
+        <p className="text-xs text-muted-foreground">
+          {profile === "gemini"
+            ? "Uses the root /mcp endpoint and a compact tool catalog. Choose Supervised if you need to request source reads."
+            : "Native clients retain the complete tool catalog and existing scoped endpoint."}
+        </p>
+      </div>
       <SettingsRow
-        title="Native Relay"
+        title={profile === "gemini" ? "Gemini connection" : "Native Relay"}
         description={
           status?.phase === "connected"
             ? "Start sign-in in ChatGPT or Gemini, then create a code here."
@@ -156,14 +273,16 @@ export function McpPairingSection({ run, report }: Props) {
           >
             Create pairing code
           </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={busy}
-            onClick={() => void invoke("native-pairing-open")}
-          >
-            Open Dev Relay
-          </Button>
+          {profile === "native" && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy || managed === "connected" || managed === "changing"}
+              onClick={() => void invoke("native-pairing-open")}
+            >
+              Open Dev Relay
+            </Button>
+          )}
         </div>
         {approval && (
           <div className="space-y-2 rounded-lg border border-border bg-muted/30 p-3">
@@ -171,6 +290,7 @@ export function McpPairingSection({ run, report }: Props) {
               <span>One-time pairing code</span>
               <Input
                 nativeInput
+                aria-label="One-time pairing code"
                 readOnly
                 value={approval.code}
                 autoComplete="off"
@@ -204,9 +324,9 @@ export function McpPairingSection({ run, report }: Props) {
           </p>
         )}
         <p className="text-xs leading-relaxed text-muted-foreground">
-          Paste the code into the local approval page, finish the client sign-in, then load OAuth
-          sessions and grant the selected workspace below. Pairing does not grant workspace access
-          or Full Access.
+          Select the same approval scope on the local browser page and paste the code. Finish the
+          client sign-in, then load OAuth sessions and grant the selected workspace below. Pairing
+          does not grant workspace access or Full Access.
         </p>
       </div>
     </SettingsSection>

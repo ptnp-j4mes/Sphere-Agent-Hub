@@ -1,29 +1,19 @@
 import { BrowserWindow, ipcMain, dialog, clipboard } from "electron";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
-import { createNativeController } from "./native-controller.mjs";
+import { createProfileRuntime } from "./profile-runtime.mjs";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const channel = "t3-native-remote:action";
 export function createNativePanel(options) {
+  const runtime = createProfileRuntime(options);
   let window = null,
-    controller = null,
-    loading = null,
     disposed = false,
     registered = false;
-  const getController = () =>
-    controller
-      ? Promise.resolve(controller)
-      : (loading ??
-        (loading = createNativeController(options)
-          .then((c) => (controller = c))
-          .finally(() => {
-            loading = null;
-          })));
+  const getController = () => runtime.controller("native");
   const url = pathToFileURL(path.join(here, "remote-panel.html")).href;
   async function initialize() {
     if (disposed) return;
-    const c = await getController();
-    if (!disposed) await c.startOnLaunch();
+    await runtime.initialize();
   }
   async function open() {
     if (disposed) throw new Error("Remote panel is shutting down");
@@ -69,9 +59,12 @@ export function createNativePanel(options) {
           disposed
         )
           throw new Error("Unauthorized remote panel");
+        if (runtime.isManaged() && !["status", "copy-url", "create-code"].includes(action))
+          return { ok: false, message: "Manage the app-owned relay in Settings → Connections." };
         const c = await getController();
         try {
-          if (action === "status") return { ok: true, state: c.state() };
+          if (action === "status")
+            return { ok: true, state: { ...c.state(), managed: runtime.isManaged() } };
           if (action === "pair") await c.pair({ host: input?.host, code: input?.code });
           else if (action === "start") await c.start();
           else if (action === "stop") await c.stop();
@@ -134,27 +127,17 @@ export function createNativePanel(options) {
   return {
     open,
     initialize,
-    createOAuthCode: async (access) => {
+    createOAuthCode: async (access, profile = "native") => {
       if (disposed) throw Error("Remote panel is shutting down");
-      return (await getController()).createOAuthCode(access);
+      return runtime.createOAuthCode(access, profile);
     },
-    diagnostics: async () => {
-      if (disposed) return { paired: false, phase: "unavailable", autoStart: false, pending: 0 };
-      const s = (await getController()).state();
-      return {
-        paired: s.paired,
-        phase: s.phase,
-        autoStart: s.autoStart,
-        pending: s.pending,
-        connectionAttempts: s.connectionAttempts,
-        successfulConnections: s.successfulConnections,
-        disconnects: s.disconnects,
-        connectedSince: s.connectedSince,
-        lastDisconnectedAt: s.lastDisconnectedAt,
-        lastProbeAt: s.lastProbeAt,
-        lastProbePassed: s.lastProbePassed,
-      };
+    diagnostics: async (profile = "native") => {
+      if (disposed)
+        return { paired: false, phase: "unavailable", pending: 0, managedPhase: "stopped" };
+      return runtime.diagnostics(profile);
     },
+    startManaged: async (host) => runtime.startManaged(host),
+    stopManaged: async () => runtime.stopManaged(),
     close: async () => {
       disposed = true;
       if (registered) {
@@ -162,9 +145,7 @@ export function createNativePanel(options) {
         registered = false;
       }
       if (window && !window.isDestroyed()) window.destroy();
-      if (loading) await loading.catch(() => {});
-      if (controller) await controller.close();
-      controller = null;
+      await runtime.close();
     },
   };
 }

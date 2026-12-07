@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "start": "node relay.mjs",
-    "test": "node --test relay.test.mjs native-startup.test.mjs multiuser.test.mjs reliability.test.mjs p7-load.test.mjs ops.test.mjs ops-check.test.mjs registry-recovery.test.mjs ops-public-probe.test.mjs gemini-oauth.test.mjs gemini-profile.test.mjs hosted-gateway.test.mjs"
+    "test": "node --test relay.test.mjs native-startup.test.mjs multiuser.test.mjs reliability.test.mjs p7-load.test.mjs ops.test.mjs ops-check.test.mjs registry-recovery.test.mjs ops-public-probe.test.mjs gemini-oauth.test.mjs gemini-profile.test.mjs hosted-gateway.test.mjs managed-relay.test.mjs profile-runtime.test.mjs"
   },
   "dependencies": {
     "ws": "8.23.0"

@@ -21,11 +21,11 @@ function render(s) {
     : "No pending approvals. Start sign-in from ChatGPT or Gemini.";
   const busy = operating || s.busy;
   by("pair").disabled = busy;
-  by("start").disabled = busy || s.phase !== "stopped";
-  by("stop").disabled = busy || s.phase === "stopped";
-  by("forget").disabled = busy;
+  by("start").disabled = busy || s.managed || s.phase !== "stopped";
+  by("stop").disabled = busy || s.managed || s.phase === "stopped";
+  by("forget").disabled = busy || s.managed;
   by("auto-start").checked = !!s.autoStart;
-  by("auto-start").disabled = busy || !s.paired;
+  by("auto-start").disabled = busy || s.managed || !s.paired;
   by("startup-error").hidden = !s.startupError;
   by("startup-error").textContent = s.startupError ?? "";
   by("create").disabled = busy || !s.pending;

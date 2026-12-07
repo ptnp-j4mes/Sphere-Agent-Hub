@@ -212,6 +212,18 @@ export async function createNativeGateway({
   const urls = publicUrls(host, rootPublic ? "" : scope),
     origin = urls.origin;
   const profile = profileForScope(scope);
+  // Both profiles may now share the primary T3 OAuth authority. Give the
+  // root profile its own backend-only audience, so an authorization code,
+  // refresh credential or bearer cannot be exchanged on the native route.
+  // This name is never resolved on the network and never advertised publicly.
+  const backendHost = rootPublic
+    ? NodeCrypto.createHash("sha256")
+        .update(host + "\0" + scope)
+        .digest("hex")
+        .slice(0, 32) + ".t3-mcp.invalid"
+    : host;
+  const backendOrigin = "https://" + backendHost;
+
   // The backend issues its normal origin-bound authorization codes. On a
   // tenant device the gateway translates only its own exact public resource,
   // and publishes the scoped issuer. Other tenant resources are rejected.
@@ -219,7 +231,7 @@ export async function createNativeGateway({
     if (!scope) return fields;
     if (Object.hasOwn(fields, "resource")) {
       if (fields.resource !== urls.resource) throw Error("Wrong tenant OAuth resource");
-      fields.resource = origin + "/mcp";
+      fields.resource = backendOrigin + "/mcp";
     }
     return fields;
   }
@@ -227,7 +239,7 @@ export async function createNativeGateway({
     if (!callbackOK(value, true)) throw Error("Invalid callback");
     if (!scope) return value;
     const u = new URL(value);
-    if (u.searchParams.getAll("iss").length !== 1 || u.searchParams.get("iss") !== origin)
+    if (u.searchParams.getAll("iss").length !== 1 || u.searchParams.get("iss") !== backendOrigin)
       throw Error("Unexpected backend issuer");
     u.searchParams.set("iss", urls.issuer);
     return u.href;
@@ -239,7 +251,7 @@ export async function createNativeGateway({
     scope
       ? "token-hashes-" +
           NodeCrypto.createHash("sha256")
-            .update(scope + (rootPublic ? "\0root" : ""))
+            .update(scope + (rootPublic ? "\0root-audience-v2" : ""))
             .digest("hex") +
           ".json"
       : "token-hashes.json",
@@ -256,7 +268,13 @@ export async function createNativeGateway({
   let ledgerQueue = Promise.resolve();
   const tokenHash = (token) =>
     NodeCrypto.createHash("sha256")
-      .update(host + (scope ? "\0" + scope : "") + (rootPublic ? "\0root" : "") + "\0" + token)
+      .update(
+        host +
+          (scope ? "\0" + scope : "") +
+          (rootPublic ? "\0root-audience-v2" : "") +
+          "\0" +
+          token,
+      )
       .digest("hex");
   // Retain spent refresh hashes until the family expires, so a same-scope
   // replay reaches the authoritative backend and revokes the entire family.
@@ -322,8 +340,8 @@ export async function createNativeGateway({
     return await new Promise((resolve, reject) => {
       const h = {
         ...headers,
-        host,
-        "x-forwarded-host": host,
+        host: backendHost,
+        "x-forwarded-host": backendHost,
         "x-forwarded-proto": "https",
         "accept-encoding": "identity",
       };
@@ -498,15 +516,15 @@ export async function createNativeGateway({
         if (target.endsWith("authorization-server")) {
           delete d.dpop_signing_alg_values_supported;
           if (
-            d.issuer !== origin ||
-            d.authorization_endpoint !== origin + AUTH ||
-            d.token_endpoint !== origin + TOKEN ||
-            d.registration_endpoint !== origin + REG
+            d.issuer !== backendOrigin ||
+            d.authorization_endpoint !== backendOrigin + AUTH ||
+            d.token_endpoint !== backendOrigin + TOKEN ||
+            d.registration_endpoint !== backendOrigin + REG
           )
             return send(res, 502, "OAuth issuer mismatch");
         } else if (
-          d.resource !== origin + "/mcp" ||
-          JSON.stringify(d.authorization_servers) !== JSON.stringify([origin])
+          d.resource !== backendOrigin + "/mcp" ||
+          JSON.stringify(d.authorization_servers) !== JSON.stringify([backendOrigin])
         )
           return send(res, 502, "OAuth resource mismatch");
         if (scope) {
@@ -584,7 +602,7 @@ export async function createNativeGateway({
         }
         const approval = await small("POST", APPROVAL, Buffer.from(JSON.stringify(auth)));
         const detail = JSON.parse(approval.data);
-        if (approval.status !== 200 || detail.redirectTo || detail.environmentHost !== host)
+        if (approval.status !== 200 || detail.redirectTo || detail.environmentHost !== backendHost)
           return send(res, 400, "Authorization could not be verified");
         cleanupPending();
         if (pending.size >= 24) return send(res, 429, "Too many pending requests");
@@ -625,7 +643,7 @@ export async function createNativeGateway({
           esc(p.auth.redirect_uri) +
           "</small></p><p>Public endpoint: " +
           esc(urls.resource) +
-          "</p><p>In T3 Agent Hub, open Remote → Dev Relay and select Create OAuth code. Paste the code below only for the sign-in you just started.</p><form method='post' action='/approve'><input type='hidden' name='ticket' value='" +
+          "</p><p>In T3 Agent Hub, open Settings → Connections → MCP Pairing. Select the matching profile and create a pairing code. Select the same access below. Paste the code only for the sign-in you just started.</p><form method='post' action='/approve'><input type='hidden' name='ticket' value='" +
           esc(ticket) +
           "'><input type='hidden' name='csrf' value='" +
           esc(p.csrf) +

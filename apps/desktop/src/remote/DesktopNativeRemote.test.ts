@@ -30,7 +30,13 @@ describe("Agent Manager desktop sender policy", () => {
     expect(isTrustedManagerRenderer(event, history("conversation-delete"))).toBe(true);
     expect(isTrustedManagerRenderer(event, history("conversation-unknown"))).toBe(false);
     expect(isTrustedManagerRenderer(event, history("checkpoint-restore"))).toBe(false);
-    for (const op of ["native-pairing-status", "native-pairing-open", "native-pairing-code"]) {
+    for (const op of [
+      "native-pairing-status",
+      "native-pairing-open",
+      "native-pairing-code",
+      "native-managed-start",
+      "native-managed-stop",
+    ]) {
       expect(isTrustedManagerRenderer(event, history(op))).toBe(false);
     }
     expect(isTrustedManagerRenderer(event, { action: "grant-full-access" })).toBe(false);
@@ -68,6 +74,8 @@ describe("Connections route capability boundary", () => {
       "native-pairing-status",
       "native-pairing-open",
       "native-pairing-code",
+      "native-managed-start",
+      "native-managed-stop",
       "dc-bridge-status",
       "dc-bridge-enable",
       "dc-bridge-disable",

@@ -1,16 +1,20 @@
 import type { IpcMainInvokeEvent, WebContents } from "electron";
 import * as NodeURL from "node:url";
 
+type McpClientProfile = "native" | "gemini";
 interface NativeRemoteOptions {
   readonly modulePath: string;
   readonly harnessModulePath: string;
   readonly baseDir: string;
   readonly backend: () => Promise<string>;
   readonly bearer: () => Promise<string>;
-  readonly relayStatus?: () => Promise<unknown>;
+  readonly relayStatus?: (profile?: McpClientProfile) => Promise<unknown>;
+  readonly startManagedRelay?: (host: string) => Promise<void>;
+  readonly stopManagedRelay?: () => Promise<void>;
   readonly openNativeRelay?: () => Promise<void>;
   readonly createNativeOAuthCode?: (
     access: "read-only" | "approval-required",
+    profile?: McpClientProfile,
   ) => Promise<{ readonly code: string; readonly expiresAt: string }>;
   readonly isTrustedManagerRenderer?: (event: IpcMainInvokeEvent, request?: unknown) => boolean;
 }
@@ -18,9 +22,12 @@ interface NativeRemotePanel {
   readonly open: (section?: string) => Promise<void>;
   readonly initialize: () => Promise<unknown>;
   readonly close: () => Promise<void>;
-  readonly diagnostics?: () => Promise<unknown>;
+  readonly diagnostics?: (profile?: McpClientProfile) => Promise<unknown>;
+  readonly startManaged?: (host: string) => Promise<void>;
+  readonly stopManaged?: () => Promise<void>;
   readonly createOAuthCode?: (
     access: "read-only" | "approval-required",
+    profile?: McpClientProfile,
   ) => Promise<{ readonly code: string; readonly expiresAt: string }>;
 }
 
@@ -59,6 +66,8 @@ const connectionOperations = new Set([
   "native-pairing-status",
   "native-pairing-open",
   "native-pairing-code",
+  "native-managed-start",
+  "native-managed-stop",
   "dc-bridge-status",
   "dc-bridge-enable",
   "dc-bridge-disable",
@@ -145,12 +154,22 @@ function harness(): Promise<NativeRemotePanel> {
       return module.createHarnessPanel({
         ...options,
         isTrustedManagerRenderer,
-        relayStatus: async () => (await remote()).diagnostics?.(),
+        relayStatus: async (profile) => (await remote()).diagnostics?.(profile),
+        startManagedRelay: async (host) => {
+          const start = (await remote()).startManaged;
+          if (!start) throw Error("Managed relay unavailable");
+          await start(host);
+        },
+        stopManagedRelay: async () => {
+          const stop = (await remote()).stopManaged;
+          if (!stop) throw Error("Managed relay unavailable");
+          await stop();
+        },
         openNativeRelay: async () => (await remote()).open(),
-        createNativeOAuthCode: async (access) => {
+        createNativeOAuthCode: async (access, profile) => {
           const issue = (await remote()).createOAuthCode;
           if (!issue) throw Error("Native MCP pairing unavailable.");
-          return issue(access);
+          return issue(access, profile);
         },
       });
     })().catch((error) => {

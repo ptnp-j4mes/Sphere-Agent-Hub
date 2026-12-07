@@ -15,6 +15,7 @@ import { managerAction, isManagerWrite } from "./agent-manager.mjs";
 import { claudeRuntime } from "./models.mjs";
 import { readLines, replaceExact } from "./commander/engine.mjs";
 import { loopbackPort } from "../remote/native-gateway.mjs";
+import { domain } from "../remote/protocol.mjs";
 import { configure as configureBridge, status as bridgeStatus } from "../dc-bridge/state.mjs";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const url = pathToFileURL(path.join(here, "harness.html")).href;
@@ -105,6 +106,7 @@ export function createHarnessPanel(options) {
             id: s.sessionId,
             label: s.client?.label ?? "MCP client",
             expiresAt: s.expiresAt,
+            supervised: scopes.includes("orchestration:operate"),
             fullAccess: ["orchestration:operate", "settings:write", "source-control:write"].every(
               (scope) => scopes.includes(scope),
             ),
@@ -292,8 +294,46 @@ export function createHarnessPanel(options) {
         }
         // Native MCP pairing is only available through the trusted local manager IPC.
         // Reuse the native controller: no renderer-supplied endpoint, bearer or scopes.
+        const pairingProfile = () => {
+          const profile = params.profile ?? "native";
+          if (!["native", "gemini"].includes(profile)) throw Error("Unsupported MCP profile");
+          return profile;
+        };
+        if (operation === "native-managed-start") {
+          if (!options.startManagedRelay) throw Error("Managed relay unavailable");
+          const host = domain(params.host);
+          if ((await c.status()).active)
+            throw Error("Wait for active work before changing the relay");
+          if (
+            !(await confirm(
+              "Start public MCP relay?",
+              "Expose the Native and Gemini MCP endpoints through your existing ngrok account at https://" +
+                host +
+                ". This does not grant access to any workspace. Existing OAuth sessions remain subject to local permissions.",
+              "Start relay",
+            ))
+          )
+            return { ok: true, cancelled: true };
+          await options.startManagedRelay(host);
+          return { ok: true };
+        }
+        if (operation === "native-managed-stop") {
+          if (!options.stopManagedRelay) throw Error("Managed relay unavailable");
+          if ((await c.status()).active)
+            throw Error("Wait for active work before stopping the relay");
+          if (
+            !(await confirm(
+              "Stop public MCP relay?",
+              "Disconnect both public MCP profiles. Existing workspace grants are unchanged.",
+              "Stop relay",
+            ))
+          )
+            return { ok: true, cancelled: true };
+          await options.stopManagedRelay();
+          return { ok: true };
+        }
         if (operation === "native-pairing-status") {
-          const state = await options.relayStatus?.();
+          const state = await options.relayStatus?.(pairingProfile());
           return {
             ok: true,
             data: {
@@ -301,6 +341,12 @@ export function createHarnessPanel(options) {
               phase: typeof state?.phase === "string" ? state.phase : "unavailable",
               pending:
                 Number.isSafeInteger(state?.pending) && state.pending > 0 ? state.pending : 0,
+              ...(typeof state?.host === "string" ? { host: state.host } : {}),
+              ...(typeof state?.mcpUrl === "string" ? { mcpUrl: state.mcpUrl } : {}),
+              ...(typeof state?.managedHost === "string" ? { managedHost: state.managedHost } : {}),
+              ...(typeof state?.managedPhase === "string"
+                ? { managedPhase: state.managedPhase }
+                : {}),
             },
           };
         }
@@ -316,20 +362,23 @@ export function createHarnessPanel(options) {
             !options.createNativeOAuthCode
           )
             throw Error("Unsupported native pairing access");
-          const current = await options.relayStatus?.();
+          const profile = pairingProfile();
+          const current = await options.relayStatus?.(profile);
           if (current?.phase !== "connected" || !current.pending)
             return { ok: false, message: "Start an MCP sign-in first. No pending OAuth approval." };
           if (
             !(await confirm(
               "Create a one-time MCP pairing code?",
-              "Only continue if you initiated the pending sign-in. Scope: " +
+              "Only continue if you initiated the pending " +
+                profile +
+                " sign-in. Scope: " +
                 (access === "read-only" ? "Read only" : "Supervised (requires approval)") +
                 ". The code does not grant a workspace or Full Access.",
               "Create code",
             ))
           )
             return { ok: true, cancelled: true };
-          const approval = await options.createNativeOAuthCode(access);
+          const approval = await options.createNativeOAuthCode(access, profile);
           // The controller rechecks pending approvals before issuing the code.
           if (!authorized() || parent.isDestroyed() || disposed)
             throw Error("Agent Manager is no longer active");
