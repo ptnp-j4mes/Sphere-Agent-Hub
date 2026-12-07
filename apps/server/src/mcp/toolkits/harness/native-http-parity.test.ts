@@ -465,11 +465,25 @@ it.effect(
             expect(stale.isError).toBe(true);
             log("P0", owner, "stale-grant", JSON.stringify(stale.content));
           }
+          const { runP7 }: { runP7(options: Record<string, unknown>): Promise<void> } =
+            await import(
+              NodeURL.pathToFileURL(path.join(import.meta.dirname, "p7-chaos.fixture.mjs")).href
+            );
+          await runP7({
+            base,
+            root,
+            controller,
+            backendPort: address.port,
+            nativeRoute,
+            bridge,
+            stress: process.env.T3_P7_STRESS === "1",
+            benchmark: process.env.T3_P7_STRESS === "1" || process.env.T3_P7_BENCH === "1",
+          });
         } finally {
           await Promise.allSettled([nativeRoute.close(), bridge.close()]);
         }
       });
       for (const values of logs) yield* Effect.logInfo(...values);
     }).pipe(Effect.provide(NodeHttpServer.layerTest)),
-  60_000,
+  240_000,
 );

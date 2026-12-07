@@ -22,6 +22,61 @@ export const MAX_JOBS = 100;
 const MAX_FULL_ACCESS_JOBS = 256;
 const MAX_ARCHIVED_JOBS = 4096;
 const ADMISSION_TIMEOUT_MS = 2500;
+const MAX_LOCAL_ADMISSION_WAITERS = 128;
+const admissionQueues = new Map();
+const journalBusy = () => Object.assign(Error("Journal busy"), { code: "EEXIST" });
+// FIFO per canonical journal within this process. Only the head competes
+// for the existing durable interprocess file lock. The original total
+// deadline and fail-closed busy semantics remain in effect.
+function admissionTurn(folder, deadline) {
+  return new Promise((resolve, reject) => {
+    if (Date.now() >= deadline) {
+      reject(journalBusy());
+      return;
+    }
+    let queue = admissionQueues.get(folder);
+    if (!queue) {
+      queue = { waiters: [] };
+      admissionQueues.set(folder, queue);
+      resolve(admissionRelease(folder, queue));
+      return;
+    }
+    if (queue.waiters.length >= MAX_LOCAL_ADMISSION_WAITERS) {
+      reject(journalBusy());
+      return;
+    }
+    const waiter = { resolve, reject, deadline, timer: null };
+    waiter.timer = setTimeout(
+      () => {
+        const index = queue.waiters.indexOf(waiter);
+        if (index < 0) return;
+        queue.waiters.splice(index, 1);
+        reject(journalBusy());
+      },
+      Math.max(0, deadline - Date.now()),
+    );
+    queue.waiters.push(waiter);
+  });
+}
+function admissionRelease(folder, queue) {
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    while (queue.waiters.length) {
+      const next = queue.waiters.shift();
+      clearTimeout(next.timer);
+      if (Date.now() >= next.deadline) {
+        next.reject(journalBusy());
+        continue;
+      }
+      next.resolve(admissionRelease(folder, queue));
+      return;
+    }
+    if (admissionQueues.get(folder) === queue) admissionQueues.delete(folder);
+  };
+}
+
 const TERMINAL = new Set(["completed", "failed", "blocked", "rejected", "cancelled"]);
 const OBSERVED_RUNNING = new Set([
   "planning",
@@ -283,6 +338,7 @@ function requestIdentity(owner, root, key) {
 export async function createStore(folder) {
   if (!path.isAbsolute(folder)) throw Error("Absolute state directory required");
   await privateFolder(folder);
+  const canonicalFolder = await fs.realpath(folder);
   const jobs = await privateFolder(path.join(folder, "jobs"));
   const archive = await privateFolder(path.join(folder, "archive"));
   const heldLocks = new NodeAsyncHooks.AsyncLocalStorage();
@@ -330,22 +386,35 @@ export async function createStore(folder) {
   }
   async function list() {
     const result = [];
-    for (const entry of await fs.readdir(jobs)) {
-      if (!entry.endsWith(".json") || !ID.test(entry.slice(0, -5))) continue;
-      try {
-        result.push(await get(entry.slice(0, -5)));
-      } catch (e) {
-        if (e.code !== "ENOENT") throw e;
+    const entries = (await fs.readdir(jobs)).filter(
+      (entry) => entry.endsWith(".json") && ID.test(entry.slice(0, -5)),
+    );
+    // Keep the admission lock hold time bounded under full-journal scans.
+    // Each read still passes through get() and its identity validation.
+    for (let offset = 0; offset < entries.length; offset += 16) {
+      const settled = await Promise.allSettled(
+        entries.slice(offset, offset + 16).map(async (entry) => {
+          try {
+            return await get(entry.slice(0, -5));
+          } catch (e) {
+            if (e.code !== "ENOENT") throw e;
+            return undefined;
+          }
+        }),
+      );
+      for (const row of settled) {
+        if (row.status === "rejected") throw row.reason;
+        if (row.value !== undefined) result.push(row.value);
       }
     }
     return result.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }
-  async function acquireLock(key) {
+  async function acquireLock(key, deadline = Date.now() + ADMISSION_TIMEOUT_MS) {
     if (key !== "admission" && key !== "runtime" && !ID.test(key)) throw Error("Invalid lock ID");
     const file = path.join(folder, "." + key + ".lock"),
       nonce = randomUUID();
     const candidate = path.join(folder, ".lock-candidate-" + nonce);
-    const deadline = Date.now() + ADMISSION_TIMEOUT_MS;
+    if (key === "admission" && Date.now() >= deadline) throw journalBusy();
     const fd = await fs.open(candidate, "wx", 0o600);
     let stat;
     try {
@@ -359,6 +428,7 @@ export async function createStore(folder) {
       // A crash can no longer leave an empty published lock.
       let checkedDeadOwner = false;
       for (;;) {
+        if (key === "admission" && Date.now() >= deadline) throw journalBusy();
         try {
           await fs.link(candidate, file);
           break;
@@ -385,15 +455,21 @@ export async function createStore(folder) {
     };
   }
   async function lock(key, fn) {
-    const release = await acquireLock(key);
-    const lease = { active: true };
+    const deadline = Date.now() + ADMISSION_TIMEOUT_MS;
+    const releaseTurn = key === "admission" ? await admissionTurn(canonicalFolder, deadline) : null;
     try {
-      const context = new Map(heldLocks.getStore());
-      context.set(key, lease);
-      return await heldLocks.run(context, fn);
+      const release = await acquireLock(key, deadline);
+      const lease = { active: true };
+      try {
+        const context = new Map(heldLocks.getStore());
+        context.set(key, lease);
+        return await heldLocks.run(context, fn);
+      } finally {
+        lease.active = false;
+        await release();
+      }
     } finally {
-      lease.active = false;
-      await release();
+      releaseTurn?.();
     }
   }
   // Recover only new-format locks whose owning process is definitely dead.

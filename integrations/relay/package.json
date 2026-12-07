@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "start": "node relay.mjs",
-    "test": "node --test relay.test.mjs native-startup.test.mjs multiuser.test.mjs reliability.test.mjs"
+    "test": "node --test relay.test.mjs native-startup.test.mjs multiuser.test.mjs reliability.test.mjs p7-load.test.mjs"
   },
   "dependencies": {
     "ws": "8.23.0"

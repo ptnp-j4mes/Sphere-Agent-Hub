@@ -92,6 +92,39 @@ NodeTest.test(
       NodeAssert.equal(await NodeFSP.readFile(file, "utf8"), "p0 fixture");
       const read = await timed("read_file", { path: file });
       NodeAssert.match(JSON.stringify(read.content), /p0 fixture/);
+      if (process.env.T3_P7_STRESS === "1") {
+        const benchmarkFile = NodePath.join(root, "p7-benchmark.txt");
+        await NodeFSP.writeFile(benchmarkFile, "P7 benchmark fixture");
+        const samples = [];
+        const start = performance.now();
+        for (let i = 0; i < 30; i++) {
+          const before = performance.now();
+          const result = await client.callTool(
+            { name: "read_file", arguments: { path: benchmarkFile } },
+            undefined,
+            { timeout: 8000 },
+          );
+          samples.push(performance.now() - before);
+          NodeAssert.notEqual(result.isError, true);
+          NodeAssert.match(JSON.stringify(result.content), /P7 benchmark fixture/);
+        }
+        const elapsed = performance.now() - start;
+        const ordered = samples.toSorted((a, b) => a - b);
+        const q = (n) => Math.round(100 * ordered[Math.ceil(n * ordered.length) - 1]) / 100;
+        console.info(
+          "P7_PURE_READ",
+          JSON.stringify({
+            calls: samples.length,
+            failures: 0,
+            p50Ms: q(0.5),
+            p95Ms: q(0.95),
+            p99Ms: q(0.99),
+            maxMs: q(1),
+            elapsedMs: Math.round(elapsed),
+            callsPerSecond: Math.round((samples.length * 1000) / elapsed),
+          }),
+        );
+      }
       const started = await timed("start_process", {
         command: "printf 'p0-ready\\n'; read line",
         timeout_ms: 200,
