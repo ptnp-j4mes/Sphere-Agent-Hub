@@ -468,7 +468,51 @@ export function createHarnessPanel(options) {
         const j = await c.create(input);
         return { ok: true, job: j, state: await c.status() };
       } else if (action === "get") return { ok: true, job: await c.store.get(input.id) };
-      else if (action === "cancel") {
+      else if (action === "resume-unstarted" || action === "acknowledge-recovery") {
+        const j = await c.store.get(input.id);
+        if (j.revision !== input.expectedRevision) throw Error("Review changed; refresh the job");
+        const resume = action === "resume-unstarted";
+        if (
+          resume
+            ? j.recoveryState !== "needs_reapproval"
+            : !["needs_reapproval", "needs_reconciliation"].includes(j.recoveryState)
+        )
+          throw Error("Job is not eligible for this recovery action");
+        const detail = JSON.stringify(
+          {
+            id: j.id,
+            workspace: j.root,
+            goal: j.goal,
+            kind: j.kind,
+            file: j.file,
+            command: j.command,
+            agent: j.agentRequest,
+            external: j.externalRequest,
+            dc: j.dcRequest,
+            directChanges: j.directChanges,
+            files: j.files,
+          },
+          null,
+          2,
+        );
+        if (
+          await confirm(
+            resume
+              ? "Reapprove and resume this never-started job?"
+              : "Close recovery review without replay?",
+            (resume
+              ? "The same Job ID will be queued under the current local Full Access grant."
+              : "Review workspace effects first. This records your decision not to replay; it does not claim that the original operation succeeded.") +
+              "\n\n" +
+              detail,
+            resume ? "Resume job" : "Close review",
+          )
+        ) {
+          if (resume) await c.resumeUnstarted(j.id, j.revision);
+          else await c.acknowledgeRecovery(j.id, j.revision);
+        }
+        return { ok: true, job: await c.store.get(j.id), state: await c.status() };
+      } else if (action === "cancel") {
         c.cancel();
       } else if (action === "share") {
         const j = await c.store.get(input.id);

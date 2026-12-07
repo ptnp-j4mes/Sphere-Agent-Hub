@@ -146,24 +146,37 @@ export async function qualityGate(file, content) {
     await fs.rm(dir, { recursive: true, force: true });
   }
 }
-export async function createHarness({
-  folder,
-  runtimeDir,
-  model = generate,
-  unseal = () => "",
-  seal = () => {
-    throw Error("No secure key storage");
-  },
-  gate = qualityGate,
-  dcRuntimeDir,
-  dcArchive,
-  authorizeFullAccess = async () => false,
-  authorizeRemoteSession,
-  authorizationTimeoutMs = 10000,
-  skillHome,
-}) {
-  const store = await createStore(folder);
+export async function createHarness(options) {
+  const store = await createStore(options.folder);
   await store.recoverDeadLocks();
+  const releaseRuntime = await store.acquireRuntime();
+  try {
+    return await createHarnessWithLease(options, store, releaseRuntime);
+  } catch (error) {
+    await releaseRuntime();
+    throw error;
+  }
+}
+async function createHarnessWithLease(
+  {
+    folder,
+    runtimeDir,
+    model = generate,
+    unseal = () => "",
+    seal = () => {
+      throw Error("No secure key storage");
+    },
+    gate = qualityGate,
+    dcRuntimeDir,
+    dcArchive,
+    authorizeFullAccess = async () => false,
+    authorizeRemoteSession,
+    authorizationTimeoutMs = 10000,
+    skillHome,
+  },
+  store,
+  releaseRuntime,
+) {
   let active = null,
     changing = false,
     closed = false,
@@ -309,6 +322,7 @@ export async function createHarness({
           if (RUNNING.has(fresh.phase) || fresh.postPending)
             await store.update(fresh, "blocked", {
               postPending: false,
+              recoveryState: "needs_reconciliation",
               error: "Interrupted runtime stage; inspect evidence before submitting a new request.",
             });
         })
@@ -339,6 +353,14 @@ export async function createHarness({
           )
             await store.update(fresh, "blocked", {
               postPending: false,
+              recoveryState:
+                fresh.durabilityVersion === 1 &&
+                fresh.phase === "queued" &&
+                !fresh.postPending &&
+                !fresh.hookEvidence &&
+                fresh.events.every((e) => ["queued", "blocked"].includes(e.phase))
+                  ? "needs_reapproval"
+                  : "needs_reconciliation",
               error:
                 "Full Access grant is no longer current. Submit a new request after granting access; this job will not be replayed.",
             });
@@ -536,7 +558,7 @@ export async function createHarness({
     try {
       return await store.lock(id, async () => {
         let job = await store.get(id);
-        if (TERMINAL.has(job.phase) || RUNNING.has(job.phase))
+        if (TERMINAL.has(job.phase) || RUNNING.has(job.phase) || job.postPending)
           throw Error("Task cannot advance in its current state");
         const expected = {
           plan: "queued",
@@ -576,21 +598,36 @@ export async function createHarness({
                 ["PreToolUse", "PostToolUse"].includes(h.event) &&
                 Object.entries(h.match).every(([k, v]) => ctx[k] === v),
             );
-            if (hooked)
+            if (hooked) {
+              // Persist the execution intent BEFORE any executable hook.
+              // A crash at this point requires reconciliation, not replay.
+              job = await store.update(job, job.phase, { postPending: true });
               pre = await runHooks(folder, job, "PreToolUse", ctx, {
                 signal: abort.signal,
                 guard: () => guard(job),
               });
+            }
           } catch {
             pre = { passed: false, evidence: [] };
           }
           if (!pre.passed)
             return store.update(job, "blocked", {
               hookEvidence: { prePassed: false, postPassed: true, events: pre.evidence.length },
+              postPending: false,
+              ...(hooked ? { recoveryState: "needs_reconciliation" } : {}),
               error: "Local pre-tool hook blocked execution",
             });
-          await guard(job);
-          if (hooked) job = await store.update(job, job.phase, { postPending: true });
+          try {
+            await guard(job);
+          } catch (error) {
+            if (!hooked) throw error;
+            return store.update(job, "blocked", {
+              postPending: false,
+              recoveryState: "needs_reconciliation",
+              error:
+                "Authorization changed after hook intent was recorded; inspect effects before retrying.",
+            });
+          }
         }
         const executeStage = async () => {
           if (job.kind === "agent") {
@@ -635,6 +672,7 @@ export async function createHarness({
               await agentGuard();
               return store.update(job, agentResult.isError ? "failed" : "completed", {
                 agentResult,
+                ...(agentResult.isError ? { recoveryState: "needs_reconciliation" } : {}),
                 gate: { name: "Agent operation", passed: !agentResult.isError },
               });
             } catch {
@@ -644,6 +682,7 @@ export async function createHarness({
                   ? "cancelled"
                   : "failed",
                 {
+                  recoveryState: "needs_reconciliation",
                   error:
                     "Agent operation refused, failed or interrupted. Inspect the local request before retrying.",
                 },
@@ -675,6 +714,7 @@ export async function createHarness({
                 throw Error("Cancelled");
               return store.update(job, externalResult.isError ? "failed" : "completed", {
                 externalResult,
+                ...(externalResult.isError ? { recoveryState: "needs_reconciliation" } : {}),
                 gate: { name: "External MCP tool result", passed: !externalResult.isError },
               });
             } catch {
@@ -684,6 +724,7 @@ export async function createHarness({
                   ? "cancelled"
                   : "failed",
                 {
+                  recoveryState: "needs_reconciliation",
                   error:
                     "External MCP call refused, failed or interrupted. Remote effects may already have occurred; do not retry blindly.",
                 },
@@ -710,10 +751,12 @@ export async function createHarness({
               await guard(job);
               return store.update(job, dcResult.isError ? "failed" : "completed", {
                 dcResult,
+                ...(dcResult.isError ? { recoveryState: "needs_reconciliation" } : {}),
                 gate: { name: "Desktop Commander tool result", passed: !dcResult.isError },
               });
             } catch (e) {
               return store.update(job, abort.signal.aborted ? "cancelled" : "failed", {
+                recoveryState: "needs_reconciliation",
                 error:
                   e instanceof DcSessionError
                     ? e.message
@@ -755,10 +798,15 @@ export async function createHarness({
                   : commandResult.status === "cancelled"
                     ? "cancelled"
                     : "failed",
-                { commandResult, gate: { name: "Project command exit code", passed } },
+                {
+                  commandResult,
+                  gate: { name: "Project command exit code", passed },
+                  ...(!passed ? { recoveryState: "needs_reconciliation" } : {}),
+                },
               );
             } catch {
               return store.update(job, "failed", {
+                recoveryState: "needs_reconciliation",
                 error:
                   "Command could not start or was interrupted; inspect the workspace before retrying.",
               });
@@ -859,12 +907,14 @@ export async function createHarness({
                   ...(batchOutcome.ok
                     ? { appliedHash: job.proposedHash }
                     : {
+                        recoveryState: "needs_reconciliation",
                         error:
                           "Batch apply failed; inspect the rollback report and any conflicting files.",
                       }),
                 });
               } catch {
                 return store.update(job, "failed", {
+                  recoveryState: "needs_reconciliation",
                   error:
                     "Batch apply did not complete; inspect the private journal before retrying.",
                 });
@@ -985,6 +1035,7 @@ export async function createHarness({
             throw Error("Unsupported stage");
           } catch {
             return store.update(job, "failed", {
+              ...(action === "apply" ? { recoveryState: "needs_reconciliation" } : {}),
               error:
                 action === "apply"
                   ? "Apply interrupted or failed; inspect the file and journal before retrying."
@@ -1003,6 +1054,7 @@ export async function createHarness({
           if (!hooked) throw e;
           const current = await store.get(id);
           result = await store.update(current, "blocked", {
+            recoveryState: "needs_reconciliation",
             error: "Reviewed operation failed or was refused; inspect before retrying.",
           });
         }
@@ -1018,6 +1070,7 @@ export async function createHarness({
           }
           result = await store.update(result, result.phase, {
             postPending: false,
+            ...(!post.passed ? { recoveryState: "needs_reconciliation" } : {}),
             hookEvidence: {
               prePassed: pre.passed,
               postPassed: post.passed,
@@ -1142,6 +1195,9 @@ export async function createHarness({
           cfg = await store.config();
         if (autoJob(fresh, cfg) && fresh.phase === job.phase && !active && !changing && !closed)
           await store.update(fresh, "blocked", {
+            ...(fresh.postPending
+              ? { postPending: false, recoveryState: "needs_reconciliation" }
+              : {}),
             error:
               "Full Access stage refused. Check source path, command, grant and local audit journal.",
           });
@@ -1268,6 +1324,33 @@ export async function createHarness({
     previewDc,
     previewExternal,
     previewAgent,
+    resumeUnstarted: async (id, expectedRevision) => {
+      if (active || changing || closed) throw Error("Finish the running stage first");
+      changing = true;
+      try {
+        const c = await store.config();
+        if (accessMode(c) !== "full-access" || !(await verifyFullAccess(c.remoteSession)))
+          throw Error("Current local Full Access grant required for recovery");
+        return await store.resumeUnstarted(
+          id,
+          expectedRevision,
+          c.remoteSession,
+          c.profile,
+          c.fullAccessGrant,
+        );
+      } finally {
+        changing = false;
+      }
+    },
+    acknowledgeRecovery: async (id, expectedRevision) => {
+      if (active || changing || closed) throw Error("Finish the running stage first");
+      changing = true;
+      try {
+        return await store.acknowledgeRecovery(id, expectedRevision);
+      } finally {
+        changing = false;
+      }
+    },
     manageLocal,
     probeExternal,
     closeDc: async () => {
@@ -1329,6 +1412,8 @@ export async function createHarness({
           file: j.file,
           kind: j.kind,
           phase: j.phase,
+          revision: j.revision,
+          recoveryState: j.recoveryState,
           owner: j.owner,
           accessMode: j.automationId ? "full-access" : "approval-required",
           updatedAt: j.updatedAt,
@@ -1388,6 +1473,7 @@ export async function createHarness({
         await dc.close();
         await external.close();
         await retireStaleAutomaticJobs();
+        await releaseRuntime();
       })()),
   };
 }

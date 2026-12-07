@@ -151,6 +151,8 @@ type Job = {
   file: string;
   kind: string;
   phase: string;
+  revision?: number;
+  recoveryState?: string;
   owner?: string;
   mode?: string;
   automationId?: string;
@@ -3033,13 +3035,54 @@ function RuntimePanel(p: ContextProps) {
           <Box>
             <div className="flex flex-wrap items-center gap-2">
               <Badge variant="secondary">{job.phase}</Badge>
+              {job.recoveryState && (
+                <Badge variant="outline">{job.recoveryState.replaceAll("_", " ")}</Badge>
+              )}
               <span className="text-sm font-medium">{job.goal}</span>
             </div>
             <Text>
               Review exact request, source, plan and proposed changes below before approving.
             </Text>
             <Details value={job} />
+            {job.recoveryState === "needs_reconciliation" && (
+              <Text>
+                Inspect possible side effects before starting new work. This job will not replay
+                automatically.
+              </Text>
+            )}
             <Buttons>
+              {job.recoveryState === "needs_reapproval" && typeof job.revision === "number" && (
+                <Button
+                  size="sm"
+                  disabled={
+                    actionBusy ||
+                    !!state?.active ||
+                    state?.config?.accessMode !== "full-access" ||
+                    state?.config?.remoteSession !== job.owner
+                  }
+                  onClick={() =>
+                    void action("resume-unstarted", { id: job.id, expectedRevision: job.revision })
+                  }
+                >
+                  Reapprove and resume
+                </Button>
+              )}
+              {["needs_reapproval", "needs_reconciliation"].includes(job.recoveryState ?? "") &&
+                typeof job.revision === "number" && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={actionBusy || !!state?.active}
+                    onClick={() =>
+                      void action("acknowledge-recovery", {
+                        id: job.id,
+                        expectedRevision: job.revision,
+                      })
+                    }
+                  >
+                    Close review without replay
+                  </Button>
+                )}
               {step && (
                 <Button
                   size="sm"

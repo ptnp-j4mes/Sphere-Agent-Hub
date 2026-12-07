@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import { constants } from "node:fs";
 import path from "node:path";
 import { randomUUID, createHash } from "node:crypto";
+import * as NodeAsyncHooks from "node:async_hooks";
 import { MCP_MODE, normalizePlan, planHash, artifactFor, browse } from "./mcp-driven.mjs";
 import { readLines, searchSnapshots, suggestMatch } from "./commander/engine.mjs";
 import { normalizeCommand } from "./process-runner.mjs";
@@ -19,6 +20,8 @@ import { historyRecordJob } from "./conversation-history.mjs";
 export const MAX_FILE = 24 * 1024;
 export const MAX_JOBS = 100;
 const MAX_FULL_ACCESS_JOBS = 256;
+const MAX_ARCHIVED_JOBS = 4096;
+const ADMISSION_TIMEOUT_MS = 2500;
 const TERMINAL = new Set(["completed", "failed", "blocked", "rejected", "cancelled"]);
 export const accessMode = (c) =>
   c?.accessMode === "full-access" &&
@@ -126,13 +129,28 @@ export async function readJSON(file, limit = MAX_RECORD) {
   }
   throw Error("Harness record changed repeatedly; retry");
 }
+async function syncDirectory(folder) {
+  const dir = await fs.open(folder, "r");
+  try {
+    await dir.sync();
+  } finally {
+    await dir.close();
+  }
+}
 export async function atomicJSON(file, data) {
   const payload = JSON.stringify(data);
   if (Buffer.byteLength(payload) > MAX_RECORD) throw Error("Harness record too large");
   const tmp = file + "." + randomUUID() + ".tmp";
   try {
-    await fs.writeFile(tmp, payload, { flag: "wx", mode: 0o600 });
+    const fd = await fs.open(tmp, "wx", 0o600);
+    try {
+      await fd.writeFile(payload);
+      await fd.sync();
+    } finally {
+      await fd.close();
+    }
     await fs.rename(tmp, file);
+    await syncDirectory(path.dirname(file));
   } finally {
     await fs.unlink(tmp).catch(() => {});
   }
@@ -171,6 +189,8 @@ export function publicJob(job, includeOutput = true) {
     kind: job.kind,
     phase: job.phase,
     updatedAt: job.updatedAt,
+    revision: job.revision ?? 0,
+    ...(job.recoveryState ? { recoveryState: job.recoveryState } : {}),
     ...(job.mode ? { mode: job.mode } : {}),
     accessMode: job.automationId ? "full-access" : "approval-required",
     ...(job.error ? { error: job.error } : {}),
@@ -201,10 +221,56 @@ export function publicJob(job, includeOutput = true) {
     ...(job.postPending ? { postPending: true } : {}),
   };
 }
+// A historical receipt is deliberately metadata-only. A fresh grant never
+// reauthorizes old commands, file names, artifacts or output.
+function historicalJob(job) {
+  return {
+    id: job.id,
+    goal: "Historical job",
+    file: ".",
+    kind: job.kind,
+    phase: job.phase,
+    updatedAt: job.updatedAt,
+    revision: job.revision ?? 0,
+    historical: true,
+    ...(job.recoveryState ? { recoveryState: job.recoveryState } : {}),
+  };
+}
+function canonical(value) {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (value && typeof value === "object")
+    return Object.fromEntries(
+      Object.keys(value)
+        .sort()
+        .filter((k) => value[k] !== undefined)
+        .map((k) => [k, canonical(value[k])]),
+    );
+  return value;
+}
+function requestIdentity(owner, root, key) {
+  if (typeof key !== "string" || !/^[A-Za-z0-9._:-]{1,128}$/.test(key))
+    throw Object.assign(Error("Invalid client request ID"), { code: "INVALID_REQUEST_ID" });
+  const digest = sha(JSON.stringify([owner, root, key]));
+  // The UUID-shaped identifier is derived from an opaque scope/key digest.
+  // It is not authorization; every lookup still checks owner and workspace.
+  return (
+    digest.slice(0, 8) +
+    "-" +
+    digest.slice(8, 12) +
+    "-8" +
+    digest.slice(13, 16) +
+    "-8" +
+    digest.slice(17, 20) +
+    "-" +
+    digest.slice(20, 32)
+  );
+}
 export async function createStore(folder) {
   if (!path.isAbsolute(folder)) throw Error("Absolute state directory required");
   await privateFolder(folder);
   const jobs = await privateFolder(path.join(folder, "jobs"));
+  const archive = await privateFolder(path.join(folder, "archive"));
+  const heldLocks = new NodeAsyncHooks.AsyncLocalStorage();
   const configFile = path.join(folder, "config.json");
   const cancelFile = (id) => {
     if (typeof id !== "string" || !ID.test(id)) throw Error("Invalid job ID");
@@ -236,7 +302,16 @@ export async function createStore(folder) {
     }
   }
   async function get(id) {
-    return readJSON(jobFile(id));
+    const file = jobFile(id);
+    let job;
+    try {
+      job = await readJSON(file);
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+      job = await readJSON(path.join(archive, path.basename(file)));
+    }
+    if (job.id !== id) throw Error("Harness record identity mismatch");
+    return job;
   }
   async function list() {
     const result = [];
@@ -250,24 +325,69 @@ export async function createStore(folder) {
     }
     return result.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }
-  async function lock(key, fn) {
-    if (key !== "admission" && !ID.test(key)) throw Error("Invalid lock ID");
-    const file = path.join(folder, "." + key + ".lock");
-    const fd = await fs.open(file, "wx", 0o600);
+  async function acquireLock(key) {
+    if (key !== "admission" && key !== "runtime" && !ID.test(key)) throw Error("Invalid lock ID");
+    const file = path.join(folder, "." + key + ".lock"),
+      nonce = randomUUID();
+    const candidate = path.join(folder, ".lock-candidate-" + nonce);
+    const deadline = Date.now() + ADMISSION_TIMEOUT_MS;
+    const fd = await fs.open(candidate, "wx", 0o600);
+    let stat;
     try {
-      await fd.writeFile(JSON.stringify({ pid: process.pid, nonce: randomUUID() }));
-      return await fn();
+      try {
+        await fd.writeFile(JSON.stringify({ pid: process.pid, nonce }));
+        await fd.sync();
+        stat = await fd.stat();
+      } finally {
+        await fd.close();
+      }
+      // A crash can no longer leave an empty published lock.
+      let checkedDeadOwner = false;
+      for (;;) {
+        try {
+          await fs.link(candidate, file);
+          break;
+        } catch (error) {
+          if (error.code !== "EEXIST" || key !== "admission" || Date.now() >= deadline) throw error;
+          if (!checkedDeadOwner) {
+            checkedDeadOwner = true;
+            await recoverDeadLocks(key);
+          }
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+      }
     } finally {
-      await fd.close();
+      await fs.unlink(candidate).catch(() => {});
+    }
+    let released = false;
+    return async () => {
+      if (released) return;
+      released = true;
+      const current = await fs.lstat(file);
+      if (current.dev !== stat.dev || current.ino !== stat.ino)
+        throw Error("Harness lock ownership changed");
       await fs.unlink(file);
+    };
+  }
+  async function lock(key, fn) {
+    const release = await acquireLock(key);
+    const lease = { active: true };
+    try {
+      const context = new Map(heldLocks.getStore());
+      context.set(key, lease);
+      return await heldLocks.run(context, fn);
+    } finally {
+      lease.active = false;
+      await release();
     }
   }
   // Recover only new-format locks whose owning process is definitely dead.
   // A live PID, unknown legacy empty file, or reused PID is never removed.
-  async function recoverDeadLocks() {
+  async function recoverDeadLocks(onlyKey) {
     for (const entry of await fs.readdir(folder)) {
       const key = entry.startsWith(".") && entry.endsWith(".lock") ? entry.slice(1, -5) : "";
-      if (key !== "admission" && !ID.test(key)) continue;
+      if (onlyKey && key !== onlyKey) continue;
+      if (key !== "admission" && key !== "runtime" && !ID.test(key)) continue;
       const file = path.join(folder, entry),
         claim = file + ".recovery";
       let marker, fd;
@@ -277,7 +397,8 @@ export async function createStore(folder) {
         const st = await fd.stat();
         if (
           !st.isFile() ||
-          st.nlink !== 1 ||
+          st.nlink > 2 ||
+          st.nlink < 1 ||
           st.size > 1024 ||
           st.mode & 0o077 ||
           (process.getuid && st.uid !== process.getuid())
@@ -302,6 +423,13 @@ export async function createStore(folder) {
         } catch (e) {
           if (e.code !== "ESRCH") continue;
         }
+        if (st.nlink === 2) {
+          // Only the known publication candidate may be the second hardlink.
+          const candidate = path.join(folder, ".lock-candidate-" + owner.nonce);
+          const linked = await fs.lstat(candidate);
+          if (linked.dev !== st.dev || linked.ino !== st.ino) continue;
+          await fs.unlink(candidate);
+        }
         const current = await fs.lstat(file);
         if (current.dev === st.dev && current.ino === st.ino) await fs.unlink(file);
       } catch (e) {
@@ -315,7 +443,7 @@ export async function createStore(folder) {
       }
     }
   }
-  async function create(input, owner = null, access = "approval-required") {
+  async function create(input, owner = null, access = "approval-required", clientRequestId) {
     return lock("admission", async () => {
       const c = await config();
       if (!c?.root || !c.provider || !c.model) throw Error("Configure the harness locally first");
@@ -362,22 +490,103 @@ export async function createStore(folder) {
               ? files[0]
               : relativeFile(input.file);
       const automatic = owner !== null && accessMode(c) === "full-access";
+      const normalized = {
+        kind: input.kind,
+        goal: input.goal.trim(),
+        file,
+        command,
+        files,
+        directChanges,
+        dcRequest,
+        externalRequest,
+        agentRequest,
+      };
+      const requestHash = sha(
+        JSON.stringify(
+          canonical({
+            ...normalized,
+            agentRequest: agentRequest
+              ? { ...agentRequest, argumentsJson: JSON.parse(agentRequest.argumentsJson) }
+              : null,
+            externalRequest: externalRequest?.argumentsJson
+              ? { ...externalRequest, argumentsJson: JSON.parse(externalRequest.argumentsJson) }
+              : externalRequest,
+          }),
+        ),
+      );
+      const id =
+        clientRequestId === undefined
+          ? randomUUID()
+          : requestIdentity(owner, c.root, clientRequestId);
+      if (clientRequestId !== undefined) {
+        let prior;
+        try {
+          prior = await get(id);
+        } catch (error) {
+          if (error.code !== "ENOENT") throw error;
+        }
+        if (prior) {
+          if (prior.owner !== owner || prior.root !== c.root || prior.requestHash !== requestHash)
+            throw Object.assign(Error("Client request ID conflicts with an earlier request"), {
+              code: "IDEMPOTENCY_CONFLICT",
+            });
+          return prior;
+        }
+      }
       const records = await list(),
         limit = MAX_FULL_ACCESS_JOBS;
       if (!automatic && records.filter((j) => !j.automationId).length >= MAX_JOBS)
-        throw Error("Supervised job journal is full");
+        throw Object.assign(Error("Supervised job journal is full"), { code: "JOURNAL_FULL" });
       if (records.length >= limit) {
-        // Preserve supervised jobs and nonterminal work. Full-access keeps a
-        // bounded rolling audit of completed automatic requests only.
-        const remove = records
-          .filter((j) => j.automationId && TERMINAL.has(j.phase))
-          .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))
-          .slice(0, records.length - limit + 1);
-        if (remove.length < records.length - limit + 1) throw Error("Job journal is full");
-        for (const j of remove) await fs.unlink(jobFile(j.id));
+        const needed = records.length - limit + 1;
+        const candidates = records
+          .filter(
+            (j) =>
+              j.automationId &&
+              TERMINAL.has(j.phase) &&
+              !j.postPending &&
+              !["needs_reapproval", "needs_reconciliation"].includes(j.recoveryState),
+          )
+          .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt));
+        const archivedCount = (await fs.readdir(archive)).filter((n) => n.endsWith(".json")).length;
+        if (archivedCount + needed > MAX_ARCHIVED_JOBS || candidates.length < needed)
+          throw Object.assign(Error("Job journal is full; acknowledged jobs are retained"), {
+            code: "JOURNAL_FULL",
+          });
+        let moved = 0;
+        for (const candidate of candidates) {
+          try {
+            await lock(candidate.id, async () => {
+              const fresh = await readJSON(jobFile(candidate.id));
+              if (
+                !TERMINAL.has(fresh.phase) ||
+                fresh.postPending ||
+                !fresh.automationId ||
+                ["needs_reapproval", "needs_reconciliation"].includes(fresh.recoveryState)
+              )
+                return;
+              const target = path.join(archive, path.basename(jobFile(fresh.id)));
+              // Never overwrite a retained receipt.
+              try {
+                await fs.lstat(target);
+                throw Error("Archive identity conflict");
+              } catch (error) {
+                if (error.code !== "ENOENT") throw error;
+              }
+              await fs.rename(jobFile(fresh.id), target);
+              await syncDirectory(archive);
+              await syncDirectory(jobs);
+              moved++;
+            });
+          } catch (error) {
+            if (!["EEXIST", "ENOENT"].includes(error.code)) throw error;
+          }
+          if (moved === needed) break;
+        }
+        if (moved !== needed)
+          throw Object.assign(Error("Job journal is busy or full"), { code: "JOURNAL_FULL" });
       }
-      const time = new Date().toISOString(),
-        id = randomUUID();
+      const time = new Date().toISOString();
       const job = {
         id,
         owner,
@@ -388,6 +597,9 @@ export async function createStore(folder) {
         file,
         goal: input.goal.trim(),
         phase: "queued",
+        revision: 0,
+        durabilityVersion: 1,
+        requestHash,
         createdAt: time,
         updatedAt: time,
         events: [{ phase: "queued", at: time }],
@@ -407,14 +619,34 @@ export async function createStore(folder) {
       return job;
     });
   }
-  async function update(job, phase, patch = {}) {
+  const localResume = Symbol("local resume");
+  async function update(job, phase, patch = {}, permission) {
+    if (!heldLocks.getStore()?.get(job.id)?.active)
+      return lock(job.id, () => update(job, phase, patch, permission));
+    // Compare with the current persisted revision while holding the job lock.
+    // Only active records can be updated; archive entries are immutable.
+    const current = await readJSON(jobFile(job.id));
+    if (current.id !== job.id || (current.revision ?? 0) !== (job.revision ?? 0))
+      throw Object.assign(Error("Stale job revision"), { code: "STALE_REVISION" });
+    if (
+      TERMINAL.has(current.phase) &&
+      phase !== current.phase &&
+      permission !== localResume &&
+      !(
+        current.postPending &&
+        phase === "blocked" &&
+        patch.recoveryState === "needs_reconciliation"
+      )
+    )
+      throw Error("Terminal job cannot be replayed");
     const at = new Date().toISOString();
     const next = {
-      ...job,
+      ...current,
       ...patch,
       phase,
+      revision: (current.revision ?? 0) + 1,
       updatedAt: at,
-      events: [...job.events, { phase, at }].slice(-40),
+      events: [...current.events, { phase, at }].slice(-40),
     };
     if (TERMINAL.has(phase) && !next.postPending && autoJob(next, await config())) {
       // The one-time local Full Access grant authorizes disclosure of
@@ -436,6 +668,74 @@ export async function createStore(folder) {
     }
     return next;
   }
+  // Host-only: the controller must verify fresh local authorization.
+  // A completed, interrupted, hooked or legacy job is never eligible.
+  async function resumeUnstarted(id, expectedRevision, owner, profile, grantId) {
+    return lock("admission", () =>
+      lock(id, async () => {
+        const c = await config(),
+          job = await readJSON(jobFile(id));
+        if (
+          !c ||
+          accessMode(c) !== "full-access" ||
+          c.remoteSession !== owner ||
+          c.profile !== profile ||
+          c.fullAccessGrant !== grantId ||
+          job.owner !== owner ||
+          job.root !== c.root ||
+          job.mode !== MCP_MODE
+        )
+          throw Error("Current local Full Access grant required for recovery");
+        if (job.revision !== expectedRevision) throw Error("Stale job revision");
+        if (
+          job.durabilityVersion !== 1 ||
+          job.phase !== "blocked" ||
+          job.recoveryState !== "needs_reapproval" ||
+          job.postPending ||
+          job.hookEvidence ||
+          !job.events.every((e) => ["queued", "blocked"].includes(e.phase))
+        )
+          throw Error(
+            "Only a proven never-started job can resume; otherwise reconciliation is required",
+          );
+        return publicJob(
+          await update(
+            job,
+            "queued",
+            {
+              profile: c.profile,
+              automationId: c.fullAccessGrant,
+              recoveryState: undefined,
+              error: undefined,
+            },
+            localResume,
+          ),
+        );
+      }),
+    );
+  }
+  // Local review closes recovery without asserting the original effects succeeded.
+  async function acknowledgeRecovery(id, expectedRevision) {
+    return lock("admission", () =>
+      lock(id, async () => {
+        const job = await readJSON(jobFile(id)),
+          c = await config();
+        if (
+          job.id !== id ||
+          job.root !== c?.root ||
+          job.revision !== expectedRevision ||
+          !TERMINAL.has(job.phase) ||
+          job.postPending ||
+          !["needs_reapproval", "needs_reconciliation"].includes(job.recoveryState)
+        )
+          throw Error("Recovery review is stale or unavailable in this workspace");
+        return update(job, job.phase, {
+          recoveryState: "reviewed_no_replay",
+          recoveryReviewedAt: new Date().toISOString(),
+        });
+      }),
+    );
+  }
   async function grant(owner) {
     const c = await config();
     if (!owner || c?.remoteSession !== owner) throw Error("Remote harness access not granted");
@@ -445,6 +745,38 @@ export async function createStore(folder) {
     if (job.owner !== owner || job.profile !== c.profile || job.root !== c.root)
       throw Error("Job unavailable in this profile");
     return job;
+  }
+  const jobUnavailable = () =>
+    Object.assign(Error("Job unavailable in this profile"), { code: "JOB_UNAVAILABLE" });
+  function receipt(job, c, owner, includeHistorical = false) {
+    if (job.owner !== owner || job.root !== c.root) throw jobUnavailable();
+    if (job.profile !== c.profile || (job.automationId && !autoJob(job, c))) {
+      if (!includeHistorical) throw jobUnavailable();
+      return historicalJob(job);
+    }
+    return publicJob(job);
+  }
+  async function cancelJob(job, c, owner, access, running) {
+    requireAccess(c, access);
+    if (job.phase === "queued") {
+      try {
+        return await lock(job.id, async () => {
+          const fresh = owned(await get(job.id), c, owner);
+          if (fresh.phase !== "queued" || fresh.postPending)
+            throw Error("Job started; poll before cancelling");
+          return publicJob(
+            await update(fresh, "cancelled", { recoveryState: "cancelled_before_start" }),
+          );
+        });
+      } catch (error) {
+        if (error.code !== "EEXIST") throw error;
+        job = owned(await get(job.id), c, owner);
+      }
+    }
+    if (job.phase !== running)
+      throw Error("Only a queued or running owned request can be cancelled");
+    await atomicJSON(cancelFile(job.id), { requested: true });
+    return { ...publicJob(job), cancelRequested: true };
   }
   async function approvedSnapshot(job, c, owner) {
     owned(job, c, owner);
@@ -483,37 +815,47 @@ export async function createStore(folder) {
       requireAccess(c, access);
       if (action === "request" && !["analyze", "edit"].includes(input.kind))
         throw Error("Use the dedicated command request");
-      return publicJob(
-        await create(
-          action === "request-command"
-            ? { kind: "command", goal: input.goal, command: input }
-            : action === "request-batch"
-              ? { kind: "batch", goal: input.goal, files: input.files }
-              : action === "request-direct-batch"
-                ? { kind: "batch", goal: input.goal, directChanges: input.changes }
-                : action === "request-dc"
-                  ? { kind: "dc", goal: input.goal, tool: input.tool, args: input.args }
-                  : action === "request-external"
+      const job = await create(
+        action === "request-command"
+          ? { kind: "command", goal: input.goal, command: input }
+          : action === "request-batch"
+            ? { kind: "batch", goal: input.goal, files: input.files }
+            : action === "request-direct-batch"
+              ? { kind: "batch", goal: input.goal, directChanges: input.changes }
+              : action === "request-dc"
+                ? { kind: "dc", goal: input.goal, tool: input.tool, args: input.args }
+                : action === "request-external"
+                  ? {
+                      kind: "external",
+                      goal: input.goal,
+                      server: input.server,
+                      operation: input.operation,
+                      tool: input.tool,
+                      argumentsJson: input.argumentsJson,
+                    }
+                  : action === "request-agent"
                     ? {
-                        kind: "external",
+                        kind: "agent",
                         goal: input.goal,
-                        server: input.server,
                         operation: input.operation,
-                        tool: input.tool,
                         argumentsJson: input.argumentsJson,
                       }
-                    : action === "request-agent"
-                      ? {
-                          kind: "agent",
-                          goal: input.goal,
-                          operation: input.operation,
-                          argumentsJson: input.argumentsJson,
-                        }
-                      : input,
-          owner,
-          access,
-        ),
+                    : input,
+        owner,
+        access,
+        input.clientRequestId,
       );
+      // The grant may change between admission and delivery. No historical
+      // artifacts are implicitly disclosed, even to the same OAuth owner.
+      const current = await config();
+      if (
+        current?.remoteSession !== owner ||
+        current.root !== job.root ||
+        current.profile !== job.profile ||
+        (job.automationId && !autoJob(job, current))
+      )
+        return historicalJob(job);
+      return publicJob(job);
     }
     // Serialize access against profile and grant changes. Revocation affects
     // subsequent calls, but cannot retract a snapshot already delivered.
@@ -525,27 +867,38 @@ export async function createStore(folder) {
         if (c.provider !== MCP_MODE) throw Error("MCP Driven required");
         return externalServers(folder);
       }
-      if (action === "agent-get" || action === "cancel-agent") {
+      if (["get", "agent-get", "external-get", "dc-get", "command-get"].includes(action)) {
+        let job;
+        try {
+          job = await get(input.id);
+        } catch (error) {
+          if (error.code === "ENOENT" || !ID.test(input.id ?? "")) throw jobUnavailable();
+          throw error;
+        }
+        const kinds = {
+          "agent-get": "agent",
+          "external-get": "external",
+          "dc-get": "dc",
+          "command-get": "command",
+        };
+        if (
+          action !== "get" &&
+          (c.provider !== MCP_MODE || job.mode !== MCP_MODE || job.kind !== kinds[action])
+        )
+          throw jobUnavailable();
+        return receipt(job, c, owner, input.includeHistorical === true);
+      }
+      if (action === "cancel-agent") {
         const job = owned(await get(input.id), c, owner);
         if (c.provider !== MCP_MODE || job.kind !== "agent" || job.mode !== MCP_MODE)
           throw Error("Agent job unavailable");
-        if (action === "agent-get") return publicJob(job);
-        requireAccess(c, access);
-        if (job.phase !== "running_agent")
-          throw Error("Only a running owned agent request can be cancelled");
-        await atomicJSON(cancelFile(job.id), { requested: true });
-        return { ...publicJob(job), cancelRequested: true };
+        return cancelJob(job, c, owner, access, "running_agent");
       }
-      if (action === "external-get" || action === "cancel-external") {
+      if (action === "cancel-external") {
         const job = owned(await get(input.id), c, owner);
         if (c.provider !== MCP_MODE || job.kind !== "external" || job.mode !== MCP_MODE)
           throw Error("External MCP job unavailable");
-        if (action === "external-get") return publicJob(job);
-        requireAccess(c, access);
-        if (job.phase !== "running_external")
-          throw Error("Only a running owned external request can be cancelled");
-        await atomicJSON(cancelFile(job.id), { requested: true });
-        return { ...publicJob(job), cancelRequested: true };
+        return cancelJob(job, c, owner, access, "running_external");
       }
       if (action === "list" || action === "list-commands" || action === "list-dc")
         return (await list())
@@ -619,33 +972,38 @@ export async function createStore(folder) {
             })),
         };
       }
-      if (action === "dc-get") {
-        const job = owned(await get(input.id), c, owner);
-        if (c.provider !== MCP_MODE || job.kind !== "dc" || job.mode !== MCP_MODE)
-          throw Error("DC job unavailable");
-        return publicJob(job);
-      }
-      if (action === "command-get" || action === "cancel-command") {
+      if (action === "cancel-command") {
         const job = owned(await get(input.id), c, owner);
         if (c.provider !== MCP_MODE || job.kind !== "command" || job.mode !== MCP_MODE)
           throw Error("Command job unavailable");
-        if (action === "command-get") return publicJob(job);
-        if (job.phase !== "running_command")
-          throw Error("Only a running owned command can be cancelled");
-        await atomicJSON(cancelFile(job.id), { requested: true });
-        return { ...publicJob(job), cancelRequested: true };
+        return cancelJob(job, c, owner, access, "running_command");
       }
       if (action === "browse") {
         if (c.provider !== MCP_MODE) throw Error("MCP-driven mode required");
         return browse(c.root, input.path, relativeDirectory, relativeFile);
       }
-      if (action === "get") return publicJob(owned(await get(input.id), c, owner));
       if (["batch-snapshot", "batch-submit-plan", "batch-submit-result"].includes(action)) {
         return lock(input.id, async () => {
           const job = owned(await get(input.id), c, owner);
           if (c.provider !== MCP_MODE || job.mode !== MCP_MODE || job.kind !== "batch")
             throw Error("MCP Driven batch required");
           if (job.automationId && !autoJob(job, c)) throw Error("Full Access grant changed");
+          const submissionHash =
+            action === "batch-snapshot" ? undefined : sha(JSON.stringify(canonical(input)));
+          if (submissionHash) {
+            requireAccess(c, access);
+            const prior = job.submissionReceipts?.[action];
+            if (prior) {
+              if (prior !== submissionHash)
+                throw Object.assign(Error("Stage submission conflicts with an earlier receipt"), {
+                  code: "IDEMPOTENCY_CONFLICT",
+                });
+              return publicJob(job);
+            }
+          }
+          const submissionReceipts = submissionHash
+            ? { ...job.submissionReceipts, [action]: submissionHash }
+            : job.submissionReceipts;
           const expected =
             action === "batch-submit-plan"
               ? ["awaiting_remote_plan"]
@@ -682,10 +1040,19 @@ export async function createStore(folder) {
             if (input.sourceHash !== job.originalHash) throw Error("Stale batch snapshot");
             const plan = normalizePlan(input.plan);
             return publicJob(
-              await update(job, "awaiting_plan", { plan, planHash: planHash(plan) }),
+              await update(job, "awaiting_plan", {
+                plan,
+                planHash: planHash(plan),
+                submissionReceipts,
+              }),
             );
           }
-          return publicJob(await update(job, "awaiting_review", batchArtifact(job, input)));
+          return publicJob(
+            await update(job, "awaiting_review", {
+              ...batchArtifact(job, input),
+              submissionReceipts,
+            }),
+          );
         });
       }
       if (action === "commander-search") {
@@ -725,6 +1092,22 @@ export async function createStore(folder) {
         )
           throw Error("MCP-driven file task required");
         if (job.automationId && !autoJob(job, c)) throw Error("Full Access grant changed");
+        const submissionHash =
+          action === "snapshot" ? undefined : sha(JSON.stringify(canonical(input)));
+        if (submissionHash) {
+          requireAccess(c, access);
+          const prior = job.submissionReceipts?.[action];
+          if (prior) {
+            if (prior !== submissionHash)
+              throw Object.assign(Error("Stage submission conflicts with an earlier receipt"), {
+                code: "IDEMPOTENCY_CONFLICT",
+              });
+            return publicJob(job);
+          }
+        }
+        const submissionReceipts = submissionHash
+          ? { ...job.submissionReceipts, [action]: submissionHash }
+          : job.submissionReceipts;
         // Approval is recorded by the local controller, never set via MCP.
         const expected =
           action === "submit-plan"
@@ -761,11 +1144,20 @@ export async function createStore(folder) {
         if (action === "submit-plan") {
           if (input.sourceHash !== job.originalHash) throw Error("Stale source");
           const plan = normalizePlan(input.plan);
-          return publicJob(await update(job, "awaiting_plan", { plan, planHash: planHash(plan) }));
+          return publicJob(
+            await update(job, "awaiting_plan", {
+              plan,
+              planHash: planHash(plan),
+              submissionReceipts,
+            }),
+          );
         }
         const artifact = artifactFor(job, input);
         return publicJob(
-          await update(job, job.kind === "analyze" ? "completed" : "awaiting_review", artifact),
+          await update(job, job.kind === "analyze" ? "completed" : "awaiting_review", {
+            ...artifact,
+            submissionReceipts,
+          }),
         );
       });
     });
@@ -773,25 +1165,41 @@ export async function createStore(folder) {
   // Wait only for locally authorized automation, without holding the admission
   // lock. Slow/long-running work still returns a job ID for later polling.
   async function waitForAutomatic(owner, job, access, signal, waitMs = 12000) {
-    if (job.accessMode !== "full-access" || access !== "full-access") return job;
+    if (
+      job.historical ||
+      job.accessMode !== "full-access" ||
+      access !== "full-access" ||
+      signal?.aborted ||
+      waitMs === 0
+    )
+      return job;
     const until = Date.now() + waitMs;
-    while (!signal?.aborted && Date.now() < until) {
-      const c = await grant(owner);
-      const current = owned(await get(job.id), c, owner);
-      if (!autoJob(current, c)) throw Error("Full Access grant changed");
-      if (
-        !current.postPending &&
-        (TERMINAL.has(current.phase) ||
-          ["awaiting_remote_plan", "awaiting_remote_artifact"].includes(current.phase))
-      )
-        return publicJob(current);
-      await new Promise((r) => setTimeout(r, 100));
+    async function readCurrent() {
+      const c = await config();
+      if (c?.remoteSession !== owner) return historicalJob(job);
+      const current = await get(job.id);
+      if (current.owner !== owner || current.root !== c.root || !autoJob(current, c))
+        return historicalJob(job);
+      return publicJob(current);
     }
-    if (signal?.aborted) throw Error("MCP wait cancelled");
-    const c = await grant(owner),
-      current = owned(await get(job.id), c, owner);
-    if (!autoJob(current, c)) throw Error("Full Access grant changed");
-    return publicJob(current);
+    try {
+      while (!signal?.aborted && Date.now() < until) {
+        const current = await readCurrent();
+        if (
+          current.historical ||
+          (!current.postPending &&
+            (TERMINAL.has(current.phase) ||
+              ["awaiting_remote_plan", "awaiting_remote_artifact"].includes(current.phase)))
+        )
+          return current;
+        await new Promise((r) => setTimeout(r, Math.min(100, Math.max(0, until - Date.now()))));
+      }
+      return signal?.aborted ? job : await readCurrent();
+    } catch {
+      // Submission was already persisted. Poll the returned ID rather than
+      // reporting a failed submission and inviting a duplicate execution.
+      return job;
+    }
   }
   return {
     folder,
@@ -807,5 +1215,8 @@ export async function createStore(folder) {
     cancelRequested,
     clearCancel,
     recoverDeadLocks,
+    acquireRuntime: () => acquireLock("runtime"),
+    resumeUnstarted,
+    acknowledgeRecovery,
   };
 }

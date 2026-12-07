@@ -222,6 +222,35 @@ it.effect(
               phase: "completed",
               commandResult: { stdout: expect.stringContaining("p0-ok") },
             });
+            const durableArgs = {
+              goal: "P3 idempotent append " + owner,
+              path: owner + "-once.txt",
+              content: "once",
+              mode: "append",
+              clientRequestId: "p3-append",
+              waitMs: 0,
+            };
+            const firstReceipt = await timed("t3_dc_write_file", durableArgs);
+            expect(firstReceipt).toMatchObject({ phase: "queued", revision: 0 });
+            expect(typeof firstReceipt.id).toBe("string");
+            const again = await timed("t3_dc_write_file", durableArgs);
+            expect(again.id).toBe(firstReceipt.id);
+            const conflict = await client.call("t3_dc_write_file", {
+              ...durableArgs,
+              content: "different",
+            });
+            expect(conflict.isError).toBe(true);
+            let once;
+            for (let attempt = 0; attempt < 100; attempt++) {
+              once = await timed("t3_dc_get_result", { id: firstReceipt.id });
+              if (once.phase === "completed") break;
+              // @effect-diagnostics-next-line globalTimers:off -- Real controller fixture.
+              await new Promise<void>((resolve) => setTimeout(resolve, 50));
+            }
+            expect(once).toMatchObject({ phase: "completed" });
+            expect(await NodeFSP.readFile(path.join(root, owner + "-once.txt"), "utf8")).toBe(
+              "once",
+            );
             const task = await timed("t3_task_create", {
               title: "P0",
               goal: "Track fixture",
@@ -241,7 +270,7 @@ it.effect(
             });
             expect(missing.isError).toBe(true);
             expect(missing.structuredContent).toBeUndefined();
-            expect(JSON.stringify(missing.content)).toContain("invalid_request");
+            expect(JSON.stringify(missing.content)).toContain("task_not_found");
             log("P0", owner, "missing-job", JSON.stringify(missing.content));
             // A new transport session with the same authorized OAuth owner can
             // still read the old job. It must not queue or replay any operation.
@@ -318,6 +347,18 @@ it.effect(
             } finally {
               await pending.catch(() => {});
             }
+            await controller.setRemote(owner, "full-access");
+            const historical = await client.call("t3_agent_get_result", {
+              id: jobId,
+              includeHistorical: true,
+            });
+            expect(historical.structuredContent).toMatchObject({
+              id: jobId,
+              phase: "completed",
+              historical: true,
+              goal: "Historical job",
+            });
+            expect(historical.structuredContent?.agentResult).toBeUndefined();
             previousJob = jobId;
             await controller.setRemote(null);
             const stale = await client.call("t3_agent_get_result", { id: jobId });

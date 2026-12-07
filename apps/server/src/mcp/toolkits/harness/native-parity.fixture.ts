@@ -27,5 +27,5 @@ export function captureNativeParityManifest() {
         },
       };
     });
-  return { manifestVersion: 1, protocolVersion: "2025-06-18", tools, outputSchemas };
+  return { manifestVersion: 2, protocolVersion: "2025-06-18", tools, outputSchemas };
 }
