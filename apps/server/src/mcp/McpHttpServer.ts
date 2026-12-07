@@ -12,7 +12,7 @@ import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import type * as Types from "effect/Types";
 import { AiError, McpProtocol, McpSchema, McpServer, Tool, type Toolkit } from "effect/ai";
-import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+import { HttpEffect, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { OrchestratorMcpFailure, PreviewAutomationError } from "@t3tools/contracts";
 
 import packageJson from "../../package.json" with { type: "json" };
@@ -153,6 +153,30 @@ const looksLikeProviderToken = (token: string) => token.length > 0 && !token.inc
 const makeMcpAuthMiddleware = Effect.gen(function* () {
   const registry = yield* McpSessionRegistry.McpSessionRegistry;
   const clients = yield* Effect.serviceOption(McpClientAuthenticator);
+  // An MCP transport ID is routing state, never a bearer credential. Bind it
+  // to the authenticated grant that created it, independently of the SDK.
+  // A bounded idle cache avoids retaining abandoned connections indefinitely.
+  const owners = new Map<string, { owner: string; lastSeen: number }>();
+  const idleMs = 24 * 60 * 60 * 1000;
+  const maxBindings = 4096;
+  const maxPerOwner = 64;
+  const pending = new Map<symbol, { owner: string; expiresAt: number }>();
+  const touch = (session: string, owner: string, now: number) => {
+    owners.delete(session);
+    owners.set(session, { owner, lastSeen: now });
+  };
+  const hasCapacity = (owner: string) => {
+    if (owners.size + pending.size >= maxBindings) return false;
+    let count = 0;
+    for (const binding of owners.values()) if (binding.owner === owner) count++;
+    for (const reservation of pending.values()) if (reservation.owner === owner) count++;
+    return count < maxPerOwner;
+  };
+  const busy = () =>
+    HttpServerResponse.empty({
+      status: 429,
+      headers: { "retry-after": "1", "cache-control": "no-store" },
+    });
   return Effect.fn("McpHttpServer.authenticateRequest")(function* (httpEffect) {
     const request = yield* HttpServerRequest.HttpServerRequest;
     const authorization = request.headers.authorization;
@@ -178,9 +202,42 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
         offerOAuth: Option.isSome(clients) && !looksLikeProviderToken(token),
       });
     }
+    const transportSession = request.headers["mcp-session-id"];
+    const owner = encodeJsonText([
+      invocation.environmentId,
+      invocation.requestNamespace,
+      invocation.client?.sessionId ?? null,
+      invocation.thread?.providerSessionId ?? null,
+    ]);
+    const now = yield* Clock.currentTimeMillis;
+    for (const [session, binding] of owners) {
+      if (now - binding.lastSeen <= idleMs) break;
+      owners.delete(session);
+    }
+    for (const [key, reservation] of pending) {
+      if (reservation.expiresAt <= now) pending.delete(key);
+    }
+    let reservation: symbol | undefined;
+    if (transportSession === undefined && request.method === "POST") {
+      // Reserve before dispatch so concurrent initializations cannot fill
+      // another owner's quota. Never evict an active connection to admit one.
+      if (!hasCapacity(owner)) return busy();
+      reservation = Symbol();
+      pending.set(reservation, { owner, expiresAt: now + 60_000 });
+    }
+    const releaseReservation = () => {
+      if (reservation !== undefined) pending.delete(reservation);
+    };
+    if (transportSession !== undefined) {
+      // Unknown and foreign transport IDs deliberately have the same response.
+      // Never dispatch or terminate a transport owned by another grant.
+      if (owners.get(transportSession)?.owner !== owner) {
+        return HttpServerResponse.empty({ status: 404 });
+      }
+      touch(transportSession, owner, now);
+    }
     // The SDK's numeric client ID may change on each HTTP call. The transport
     // session header is stable for a connection, but is not an auth credential.
-    const transportSession = request.headers["mcp-session-id"];
     const scope =
       invocation.client &&
       typeof transportSession === "string" &&
@@ -190,6 +247,35 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     return yield* httpEffect.pipe(
       Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
       Effect.map(normalizeMcpHttpResponse),
+      Effect.tap(() =>
+        HttpEffect.appendPreResponseHandler((_request, response) =>
+          Effect.sync(() => {
+            releaseReservation();
+            // MCP's initialize handler adds the ID in its own pre-response
+            // handler. Register after dispatch so that header is visible here.
+            const issued = response.headers["mcp-session-id"];
+            if (
+              transportSession === undefined &&
+              request.method === "POST" &&
+              response.status === 200 &&
+              issued !== undefined
+            ) {
+              // A reservation may have expired while the request was in
+              // flight. Recheck rather than admitting over the quota.
+              if (!hasCapacity(owner)) return busy();
+              touch(issued, owner, now);
+            }
+            if (
+              transportSession !== undefined &&
+              (response.status === 404 || (request.method === "DELETE" && response.status === 204))
+            ) {
+              owners.delete(transportSession);
+            }
+            return response;
+          }),
+        ),
+      ),
+      Effect.onError(() => Effect.sync(releaseReservation)),
     );
   }) satisfies McpAuthMiddleware;
 }).pipe(Effect.withSpan("McpHttpServer.makeAuthMiddleware"));

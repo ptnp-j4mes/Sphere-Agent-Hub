@@ -25,6 +25,12 @@ const scope: McpInvocationContext.McpInvocationScope = {
 
 const fixture = Effect.gen(function* () {
   let calls = 0;
+  let revoked = false;
+  const otherScope: McpInvocationContext.McpInvocationScope = {
+    ...scope,
+    requestNamespace: "client:other",
+    client: { sessionId: "other", label: "Other", access: "read-only" },
+  };
   const Probe = Toolkit.make(
     Tool.make("protocol_probe", {
       description: "Echo a validated string.",
@@ -55,7 +61,13 @@ const fixture = Effect.gen(function* () {
     Layer.provide(
       Layer.succeed(McpHttpServer.McpClientAuthenticator, {
         authenticate: (request) =>
-          Effect.succeed(request.headers.authorization === "Bearer " + token ? scope : undefined),
+          Effect.succeed(
+            request.headers.authorization === "Bearer " + token && !revoked
+              ? scope
+              : request.headers.authorization === "Bearer p2.other"
+                ? otherScope
+                : undefined,
+          ),
       }),
     ),
   );
@@ -102,13 +114,14 @@ const fixture = Effect.gen(function* () {
     method,
     params,
   });
-  const initialize = (version: string) =>
+  const initialize = (version: string, headers: Record<string, string> = {}) =>
     send(
       rpc(1, "initialize", {
         protocolVersion: version,
         capabilities: {},
         clientInfo: { name: "protocol-fixture", version: "1.0.0" },
       }),
+      headers,
     );
   const sessionHeaders = (session: string, version: string) => ({
     "mcp-session-id": session,
@@ -125,7 +138,17 @@ const fixture = Effect.gen(function* () {
     expect(ack.text).toBe("");
     return headers;
   };
-  return { send, rpc, initialize, ready, sessionHeaders, calls: () => calls };
+  return {
+    send,
+    rpc,
+    initialize,
+    ready,
+    sessionHeaders,
+    calls: () => calls,
+    revoke: () => {
+      revoked = true;
+    },
+  };
 });
 
 it.effect.each([LEGACY, CURRENT])(
@@ -225,6 +248,55 @@ it.effect("P1 rejects malformed HTTP and RPC requests without dispatching a tool
       expect(valid.body.result.structuredContent).toEqual({ value: "valid" });
       expect(f.calls()).toBe(1);
       await f.send(null, headers, "DELETE");
+    });
+  }).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect(
+  "P2 binds each transport session to its authenticated owner and rechecks revocation",
+  () =>
+    Effect.gen(function* () {
+      const f = yield* fixture;
+      yield* Effect.promise(async () => {
+        const headers = await f.ready(LEGACY);
+        const foreign = { ...headers, authorization: "Bearer p2.other" };
+        const call = f.rpc(20, "tools/call", {
+          name: "protocol_probe",
+          arguments: { value: "p2" },
+        });
+        expect((await f.send(call, foreign)).status).toBe(404);
+        expect(f.calls()).toBe(0);
+        expect((await f.send(null, foreign, "DELETE")).status).toBe(404);
+        expect((await f.send(call, headers)).body.result.structuredContent).toEqual({
+          value: "p2",
+        });
+        expect(f.calls()).toBe(1);
+        f.revoke();
+        expect((await f.send(call, headers)).status).toBe(401);
+        expect(f.calls()).toBe(1);
+        expect((await f.send(null, headers, "DELETE")).status).toBe(401);
+      });
+    }).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("P2 caps new sessions per owner without evicting another client's connection", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* Effect.promise(async () => {
+      const other = { authorization: "Bearer p2.other" };
+      const first = await f.initialize(LEGACY, other);
+      expect(first.status).toBe(200);
+      const otherSession = { ...other, ...f.sessionHeaders(first.session!, LEGACY) };
+      const results = await Promise.all(Array.from({ length: 65 }, () => f.initialize(LEGACY)));
+      expect(results.filter((r) => r.status === 200)).toHaveLength(64);
+      expect(results.filter((r) => r.status === 429)).toHaveLength(1);
+      expect(results.find((r) => r.status === 429)?.session).toBeNull();
+      expect((await f.send(f.rpc(2, "ping"), otherSession)).status).toBe(200);
+      const own = results.find((r) => r.status === 200);
+      const release = f.sessionHeaders(own!.session!, LEGACY);
+      expect((await f.send(null, release, "DELETE")).status).toBe(204);
+      expect((await f.initialize(LEGACY)).status).toBe(200);
+      await f.send(null, otherSession, "DELETE");
     });
   }).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

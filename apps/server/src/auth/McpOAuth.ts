@@ -140,12 +140,9 @@ export const redirectMatches = (registered: string, presented: string): boolean 
 
 const sameResource = (urls: McpOAuthUrls, presented: string | undefined): boolean => {
   if (presented === undefined) return true;
-  try {
-    const url = new URL(presented);
-    return url.hash === "" && `${url.origin}${url.pathname.replace(/\/+$/u, "")}` === urls.resource;
-  } catch {
-    return false;
-  }
+  // Resource indicators are exact identifiers, not redirect URLs. Do not
+  // normalize away query, fragment, userinfo, alternate paths or trailing slash.
+  return presented === urls.resource;
 };
 
 const ClientIdPayload = Schema.Struct({
@@ -307,6 +304,8 @@ const make = Effect.gen(function* () {
         authorization.client.clientId,
         authorization.redirectUri,
         authorization.codeChallenge,
+        authorization.resource,
+        authorization.state ?? null,
       ]),
     );
 
@@ -522,6 +521,7 @@ const make = Effect.gen(function* () {
         .issueMcpClientSession({
           label: pending.clientName,
           access: pending.access,
+          resource: pending.resource,
           client: deriveAuthClientMetadata({ request }),
         })
         .pipe(

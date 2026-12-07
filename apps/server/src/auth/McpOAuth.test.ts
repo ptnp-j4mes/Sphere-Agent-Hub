@@ -300,6 +300,28 @@ it.live("signs in with a pairing code and issues a token only /mcp accepts", () 
       );
       expect(client).toMatchObject({ label: "Claude Code", access: "auto" });
 
+      // The approved resource is not interchangeable with another origin
+      // routed to the same local environment.
+      const crossOrigin = yield* auth
+        .authenticateMcpClient(
+          HttpServerRequest.fromWeb(
+            at("/mcp", {
+              headers: {
+                host: "other.example.ts.net",
+                authorization: `Bearer ${token.access_token}`,
+              },
+            }),
+          ),
+        )
+        .pipe(Effect.result);
+      expect(crossOrigin._tag).toBe("Failure");
+      const stillAuthorized = yield* auth.authenticateMcpClient(
+        HttpServerRequest.fromWeb(
+          at("/mcp", { headers: { authorization: `Bearer ${token.access_token}` } }),
+        ),
+      );
+      expect(stillAuthorized.sessionId).toBe(client.sessionId);
+
       // The same token is refused by the rest of the environment.
       const session = yield* handler(
         at("/api/auth/session", { headers: { authorization: `Bearer ${token.access_token}` } }),
@@ -312,6 +334,15 @@ it.live("signs in with a pairing code and issues a token only /mcp accepts", () 
         }),
       );
       expect(ticket.status).toBe(401);
+      yield* auth.revokeSession(client.sessionId);
+      const revoked = yield* auth
+        .authenticateMcpClient(
+          HttpServerRequest.fromWeb(
+            at("/mcp", { headers: { authorization: `Bearer ${token.access_token}` } }),
+          ),
+        )
+        .pipe(Effect.result);
+      expect(revoked._tag).toBe("Failure");
     }),
   ),
 );
@@ -526,6 +557,32 @@ it.live("one-click approves only access the browser session holds the scopes for
         "auto",
         "full-access",
       ]);
+      const changedState = yield* decide(
+        handler,
+        { ...params, state: "different-state" },
+        { _tag: "browser-session", access: "auto", csrfToken: adminDetails.csrfToken! },
+        admin,
+      );
+      expect(changedState.status).toBe(400);
+      const changedResource = yield* handler(
+        at("/oauth/mcp/decision", {
+          method: "POST",
+          headers: {
+            host: "alternate.example.ts.net",
+            "content-type": "application/json",
+            cookie: admin,
+          },
+          body: encodeJson({
+            authorization: { ...params, resource: "https://alternate.example.ts.net/mcp" },
+            decision: {
+              _tag: "browser-session",
+              access: "auto",
+              csrfToken: adminDetails.csrfToken!,
+            },
+          }),
+        }),
+      );
+      expect(changedResource.status).toBe(400);
       const oneClick = yield* decide(
         handler,
         params,
@@ -581,3 +638,23 @@ it("matches loopback redirects on everything but the port, and https redirects e
   expect(matches("https://bot.example/cb", "https://bot.example/cb?x=1")).toBe(false);
   expect(matches("https://bot.example/cb", "https://evil.example/cb")).toBe(false);
 });
+
+it.live("P2 refuses ambiguous OAuth resource URIs before approval", () =>
+  withRoutes((handler) =>
+    Effect.gen(function* () {
+      const clientId = yield* registeredClientId(handler);
+      for (const resource of [
+        ORIGIN + "/mcp?unexpected=1",
+        ORIGIN + "/mcp#",
+        ORIGIN + "/mcp/",
+        "https://user:password@box.example.ts.net/mcp",
+      ]) {
+        const response = yield* handler(
+          postJson("/oauth/mcp/approval", { ...authorizeParams(clientId), resource }),
+        );
+        const payload = yield* json<{ redirectTo?: string }>(response);
+        expect(new URL(payload.redirectTo!).searchParams.get("error")).toBe("invalid_target");
+      }
+    }),
+  ),
+);

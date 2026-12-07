@@ -381,6 +381,25 @@ it.layer(NodeServices.layer)("SessionStore.layer", (it) => {
       expect(error.message).toContain("Malformed session token");
     }).pipe(Effect.provide(layerSessionStore())),
   );
+  it.effect(
+    "P2 rejects noncanonical or extra-segment encodings of signed session credentials",
+    () =>
+      Effect.gen(function* () {
+        const sessions = yield* SessionStore.SessionStore;
+        const issued = yield* sessions.issue({ method: "bearer-access-token" });
+        const [payload, signature] = issued.token.split(".");
+        for (const malformed of [
+          issued.token + ".extra",
+          issued.token + ".",
+          issued.token + "=",
+          payload + "." + signature + "!",
+        ]) {
+          expect((yield* sessions.verify(malformed).pipe(Effect.result))._tag).toBe("Failure");
+        }
+        expect((yield* sessions.verify(issued.token)).sessionId).toBe(issued.sessionId);
+      }).pipe(Effect.provide(layerSessionStore())),
+  );
+
   it.effect("preserves repository failures while verifying session and websocket credentials", () =>
     Effect.gen(function* () {
       const sessions = yield* SessionStore.SessionStore;

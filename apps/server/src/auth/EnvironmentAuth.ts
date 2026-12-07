@@ -565,6 +565,7 @@ export class EnvironmentAuth extends Context.Service<
     readonly issueMcpClientSession: (input: {
       readonly label: string;
       readonly access: AuthMcpClientAccess;
+      readonly resource: string;
       readonly client: AuthClientMetadata;
     }) => Effect.Effect<
       { readonly token: string; readonly expiresAt: DateTime.DateTime },
@@ -1274,10 +1275,17 @@ export const make = Effect.gen(function* () {
   const authenticateMcpClient: EnvironmentAuth["Service"]["authenticateMcpClient"] = (request) => {
     const token = parseBearerToken(request);
     if (token === null) return Effect.fail(new ServerAuthMissingCredentialError({}));
+    const url = Option.getOrUndefined(HttpServerRequest.toURL(request));
+    const resource =
+      url && url.pathname === "/mcp" && !url.search && !url.hash ? url.href : undefined;
     return sessions.verify(token).pipe(
       mapSessionVerificationErrors,
       Effect.flatMap((session) =>
-        session.subject === MCP_CLIENT_SUBJECT && session.method === "bearer-access-token"
+        session.subject === MCP_CLIENT_SUBJECT &&
+        session.method === "bearer-access-token" &&
+        session.proofKeyThumbprint === undefined &&
+        resource !== undefined &&
+        session.mcpResource === resource
           ? Effect.succeed({
               sessionId: session.sessionId,
               label: session.client.label ?? "MCP client",
@@ -1287,7 +1295,7 @@ export const make = Effect.gen(function* () {
             } satisfies McpClientSession)
           : Effect.fail(
               new ServerAuthInvalidCredentialError({
-                diagnostic: "Only MCP client sessions are accepted here.",
+                diagnostic: "MCP credential is not valid for this resource.",
               }),
             ),
       ),
@@ -1300,6 +1308,7 @@ export const make = Effect.gen(function* () {
       .issue({
         subject: MCP_CLIENT_SUBJECT,
         method: "bearer-access-token",
+        mcpResource: input.resource,
         scopes: mcpClientScopes(input.access),
         ttl: MCP_CLIENT_SESSION_TTL,
         ...(input.access === "read-only" ? {} : { runtimeModeCeiling: input.access }),

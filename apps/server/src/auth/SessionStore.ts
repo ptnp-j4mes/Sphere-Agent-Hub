@@ -61,6 +61,8 @@ export interface VerifiedSession {
   readonly proofKeyThumbprint?: string;
   /** The most an MCP client approved through OAuth may hand to the threads it drives. */
   readonly runtimeModeCeiling?: RuntimeMode;
+  /** Exact MCP resource authorized by the OAuth grant. */
+  readonly mcpResource?: string;
 }
 
 export type SessionCredentialChange =
@@ -378,6 +380,7 @@ export class SessionStore extends Context.Service<
       readonly client?: AuthClientMetadata;
       readonly proofKeyThumbprint?: string;
       readonly runtimeModeCeiling?: RuntimeMode;
+      readonly mcpResource?: string;
       /**
        * Atomically revoke active sessions with the same subject and method
        * before storing this session.
@@ -441,6 +444,7 @@ const SessionClaims = Schema.Struct({
   method: Schema.Literals(["browser-session-cookie", "bearer-access-token", "dpop-access-token"]),
   jkt: Schema.optionalKey(Schema.String),
   rtc: Schema.optionalKey(RuntimeMode),
+  mcpResource: Schema.optionalKey(Schema.String),
   iat: Schema.Number,
   exp: Schema.Number,
 });
@@ -677,6 +681,7 @@ export const make = Effect.gen(function* () {
         method: input?.method ?? "browser-session-cookie",
         ...(input?.proofKeyThumbprint ? { jkt: input.proofKeyThumbprint } : {}),
         ...(input?.runtimeModeCeiling ? { rtc: input.runtimeModeCeiling } : {}),
+        ...(input?.mcpResource ? { mcpResource: input.mcpResource } : {}),
         iat: issuedAt.epochMilliseconds,
         exp: expiresAt.epochMilliseconds,
       };
@@ -801,8 +806,15 @@ export const make = Effect.gen(function* () {
           scopes: row.value.scopes,
         } satisfies VerifiedSession;
       }
-      const [encodedPayload, signature] = token.split(".");
-      if (!encodedPayload || !signature) {
+      const [encodedPayload, signature, extra] = token.split(".");
+      if (
+        !encodedPayload ||
+        !signature ||
+        extra !== undefined ||
+        !/^[A-Za-z0-9_-]+$/.test(encodedPayload) ||
+        !/^[A-Za-z0-9_-]{43}$/.test(signature) ||
+        Buffer.from(signature, "base64url").toString("base64url") !== signature
+      ) {
         return yield* new MalformedSessionTokenError({});
       }
 
@@ -858,6 +870,7 @@ export const make = Effect.gen(function* () {
         scopes: claims.scopes,
         ...(claims.jkt ? { proofKeyThumbprint: claims.jkt } : {}),
         ...(claims.rtc ? { runtimeModeCeiling: claims.rtc } : {}),
+        ...(claims.mcpResource ? { mcpResource: claims.mcpResource } : {}),
       } satisfies VerifiedSession;
     },
   );
