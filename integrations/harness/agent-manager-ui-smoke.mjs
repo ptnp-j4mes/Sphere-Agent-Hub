@@ -108,6 +108,14 @@ try {
   await page.getByRole("button", { name: "Enable", exact: true }).waitFor();
   await page.getByRole("button", { name: "Enable", exact: true }).click();
   await page.getByRole("button", { name: "Disable", exact: true }).waitFor();
+  await tab("autonomy", "Agent & Plugins");
+  await page.getByRole("heading", { name: "Native agent loop", exact: true }).waitFor();
+  await page.locator("#manager-content").getByLabel("Model", { exact: true }).fill("fixture-model");
+  await page.getByLabel("Enable optional local read-only agent").check();
+  await page.getByRole("button", { name: "Save agent policy", exact: true }).click();
+  await page.locator("#manager-message").filter({ hasText: "Saved locally." }).waitFor();
+  assert.equal((await managerAction(h, "autonomy")).config.model, "fixture-model");
+  assert.equal((await managerAction(h, "autonomy")).config.enabled, true);
   await tab("hooks", "Hooks");
   await page.getByLabel("Rule ID").fill("ui-audit");
   await page.getByRole("button", { name: "Add to draft", exact: true }).click();

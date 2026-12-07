@@ -225,6 +225,13 @@ function parseParallel({
   );
 }
 export const layer = McpToolAccess.toLayer(HarnessToolkit, {
+  t3_context_read: McpToolAccess.writes((input) => queueAgent("context_read", input)),
+  t3_context_compact: McpToolAccess.writes((input) => queueAgent("context_compact", input)),
+  t3_agent_loop: McpToolAccess.writes((input) => queueAgent("agent_loop", input)),
+  t3_subagents_run: McpToolAccess.writes((input) => queueAgent("subagents_run", input)),
+  t3_workflow_run: McpToolAccess.writes((input) => queueAgent("workflow_run", input)),
+  t3_plugins_list: McpToolAccess.writes((input) => queueAgent("plugins_list", input)),
+  t3_plugin_run: McpToolAccess.writes((input) => queueAgent("plugin_run", input)),
   t3_context_collect: McpToolAccess.writes((input) => queueAgent("context_collect", input)),
   t3_context_search: McpToolAccess.writes((input) => queueAgent("context_search", input)),
   t3_context_code_intelligence: McpToolAccess.writes((input) =>

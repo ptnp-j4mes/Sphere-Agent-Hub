@@ -78,6 +78,19 @@ export const HarnessJobSummary = Schema.Struct({
     }),
   ),
   agentOperation: Schema.optional(Schema.String),
+  agentProgress: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        round: Schema.Number,
+        operation: Schema.String,
+        ok: Schema.Boolean,
+        workerId: Schema.optional(Schema.String),
+        argumentsHash: Schema.optional(Schema.String),
+        resultHash: Schema.optional(Schema.String),
+        at: Schema.String,
+      }),
+    ),
+  ),
   agentResult: Schema.optional(Schema.Struct({ json: Schema.String, isError: Schema.Boolean })),
   checkpointId: Schema.optional(Schema.String),
   hookEvidence: Schema.optional(
@@ -854,6 +867,107 @@ const externalCancel = Tool.make("t3_mcp_cancel", {
 })
   .annotate(Tool.Readonly, false)
   .annotate(Tool.Destructive, false);
+const readRequest = Schema.Struct({
+  operation: Schema.Literals([
+    "context_collect",
+    "context_search",
+    "context_read",
+    "code_intelligence",
+  ]),
+  arguments: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
+});
+const loopBudgetFields = {
+  maxRounds: Schema.optional(
+    Schema.Number.annotate({ description: "Maximum model decisions, 1-8." }),
+  ),
+  budgetBytes: Schema.optional(
+    Schema.Number.annotate({ description: "Context byte budget, 4096-32000." }),
+  ),
+};
+const agent_context_read = Tool.make("t3_context_read", {
+  ...writable,
+  description:
+    "Read bounded UTF-8 workspace source and SHA256. No execution; local policy and approval apply. Poll t3_agent_get_result using the returned job id.",
+  parameters: Schema.Struct({ ...admissionFields, file: Schema.String }),
+  success: HarnessJobSummary,
+})
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false);
+const agent_context_compact = Tool.make("t3_context_compact", {
+  ...writable,
+  description:
+    "Deterministically compact supplied evidence to a byte budget, retaining recent excerpts and hashes. No model required.",
+  parameters: Schema.Struct({
+    ...admissionFields,
+    goal: Schema.String,
+    entries: Schema.Array(
+      Schema.Struct({
+        role: Schema.Literals(["user", "assistant", "tool", "decision", "error"]),
+        text: Schema.String,
+        id: Schema.optional(Schema.String),
+      }),
+    ),
+    budgetBytes: Schema.optional(Schema.Number),
+  }),
+  success: HarnessJobSummary,
+})
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false);
+const agent_loop = Tool.make("t3_agent_loop", {
+  ...writable,
+  description:
+    "Run a bounded read-only agent loop with a locally enabled Ollama or MLX model. No shell, writes or external network tools. Use waitMs=0 and poll the job. Model-free MCP clients should use t3_workflow_run or t3_subagents_run with explicit requests.",
+  parameters: Schema.Struct({ ...admissionFields, goal: Schema.String, ...loopBudgetFields }),
+  success: HarnessJobSummary,
+})
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false);
+const agent_subagents_run = Tool.make("t3_subagents_run", {
+  ...writable,
+  description:
+    "Run 2-4 independent bounded read-only workers. Explicit requests use no model; omitted requests require a locally enabled model. Results are isolated by worker id. Use waitMs=0 and poll the job.",
+  parameters: Schema.Struct({
+    ...admissionFields,
+    ...loopBudgetFields,
+    workers: Schema.Array(
+      Schema.Struct({
+        id: Schema.String,
+        goal: Schema.String,
+        requests: Schema.optional(Schema.Array(readRequest)),
+      }),
+    ),
+  }),
+  success: HarnessJobSummary,
+})
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false);
+const agent_workflow_run = Tool.make("t3_workflow_run", {
+  ...writable,
+  description:
+    "Run 1-8 explicit read-only workspace context operations in order, with local policy hooks. Stops on refusal or failure. No model required.",
+  parameters: Schema.Struct({ ...admissionFields, requests: Schema.Array(readRequest) }),
+  success: HarnessJobSummary,
+})
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false);
+const agent_plugins_list = Tool.make("t3_plugins_list", {
+  ...writable,
+  description:
+    "List built-in agent modules and locally configured declarative read-only workflows. No dynamic code loading.",
+  parameters: Schema.Struct(admissionFields),
+  success: HarnessJobSummary,
+})
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false);
+const agent_plugin_run = Tool.make("t3_plugin_run", {
+  ...writable,
+  description:
+    "Run a host-configured declarative read-only workflow plugin by id. No executable plugin manifests.",
+  parameters: Schema.Struct({ ...admissionFields, id: Schema.String }),
+  success: HarnessJobSummary,
+})
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false);
 const agent_context_collect = Tool.make("t3_context_collect", {
   ...writable,
   description:
@@ -1111,6 +1225,13 @@ const agentCancel = Tool.make("t3_agent_cancel", {
   .annotate(Tool.Readonly, false)
   .annotate(Tool.Destructive, false);
 export const HarnessToolkit = Toolkit.make(
+  agent_context_read,
+  agent_context_compact,
+  agent_loop,
+  agent_subagents_run,
+  agent_workflow_run,
+  agent_plugins_list,
+  agent_plugin_run,
   agent_context_collect,
   agent_context_search,
   agent_code_intelligence,

@@ -6,6 +6,7 @@
   const tabs = {
     overview: ["Overview", "Local agent capabilities and current workspace."],
     runtime: ["Runtime & Access", "Select a workspace, grant a client, and review queued jobs."],
+    autonomy: ["Agent & Plugins", "Configure optional local model and declarative workflows."],
     skills: [
       "Skills",
       "Discover installed skills, preview instructions, enable or disable them, and add trusted collections.",
@@ -167,7 +168,11 @@
       displayPolicy();
       let content;
       if (current === "overview") content = renderOverview();
-      else if (current === "skills") {
+      else if (current === "autonomy") {
+        const [policy, registry] = await Promise.all([api("autonomy"), api("plugins")]);
+        if (g !== generation) return;
+        content = renderAutonomy(policy, registry);
+      } else if (current === "skills") {
         const data = await api("skills");
         if (g !== generation) return;
         content = renderSkills(data);
@@ -230,6 +235,7 @@
     );
     const features = card("Agent capabilities");
     for (const key of [
+      "autonomy",
       "skills",
       "hooks",
       "mcp",
@@ -348,6 +354,59 @@
       E("div", undefined, "manager-grid"),
       append(E("div"), left),
       append(E("div"), roots, right),
+    );
+  }
+  function renderAutonomy(policy, registry) {
+    const enabled = check("Enable optional local read-only agent", policy.config.enabled);
+    const provider = select(
+      [
+        ["ollama", "Ollama (loopback :11434)"],
+        ["mlx", "MLX (loopback :8080)"],
+      ],
+      policy.config.provider,
+    );
+    const model = input(policy.config.model, "Installed model");
+    const plugins = area(JSON.stringify(registry.plugins, null, 2), "JSON workflow plugins", 12);
+    plugins.setAttribute("aria-label", "Local workflow plugins JSON");
+    const save = button(
+      "Save agent policy",
+      () =>
+        mutate("autonomy-save", {
+          revision: policy.revision,
+          config: {
+            version: 1,
+            enabled: enabled.control.checked,
+            provider: provider.value,
+            model: model.value.trim(),
+          },
+        }),
+      { primary: true, write: true },
+    );
+    const savePlugins = button(
+      "Save workflow plugins",
+      () =>
+        mutate("plugins-save", { revision: registry.revision, plugins: JSON.parse(plugins.value) }),
+      { primary: true, write: true },
+    );
+    return append(
+      E("div"),
+      card(
+        "Native agent loop",
+        hint(
+          "Optional trusted local model receives bounded workspace context on loopback. Explicit MCP workflows and workers require no model. Model actions are read-only; host-configured command hooks can still run locally.",
+        ),
+        enabled.node,
+        field("Provider", provider),
+        field("Model", model),
+        save,
+      ),
+      card("Built-in modules", pre(registry.builtins)),
+      card(
+        "Declarative workflow plugins",
+        hint("JSON manifests only; no executable code. Host-configured hooks still apply."),
+        plugins,
+        savePlugins,
+      ),
     );
   }
   function renderHooks(data) {

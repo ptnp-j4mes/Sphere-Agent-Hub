@@ -49,7 +49,8 @@ session must also have the corresponding OAuth access level in T3. Remote tools:
 t3_harness_request, t3_harness_get, t3_harness_list.
 They queue jobs and read only that client's status. Supervised access
 requires local approvals. MCP Driven Full Access automatically advances
-new eligible jobs and shares their results; no model call is involved.
+new eligible jobs and shares their results. Explicit workflows require no
+model; the optional native agent loop requires separate local model enablement.
 Revoke the grant to block new requests and status reads; also revoke the
 OAuth session in T3 when removing ChatGPT access. Profile changes invalidate
 old task admission. No remote authorization is granted by default.
@@ -57,12 +58,13 @@ old task admission. No remote authorization is granted by default.
 Run tests with npm ci --ignore-scripts and npm test in this directory.
 Tests use temporary fixture files and mock model tool-call responses.
 
-## MCP Driven: ChatGPT is the only reasoning engine
+## MCP Driven: ChatGPT as the reasoning engine
 
 Choose MCP Driven in Harness > Standalone Harness, select a dedicated
 workspace, save the profile, and grant the intended OAuth session. It needs
 no API key, model ID, Claude login, Claude Agent SDK or Claude Code process.
-The separate optional model runtimes remain available, but are not involved.
+The separate optional model runtimes remain available; they are not needed
+for explicit MCP workflows.
 This is a native T3 workflow inspired by Claude Code's documented tooling
 and permissions, not a copy or unauthenticated execution of its proprietary
 runtime.
@@ -590,3 +592,37 @@ T3_LIVE_MCP=1 node integrations/harness/external-mcp-live-smoke.mjs
 
 Use the scoped relay E2E test in integrations/relay/README.md to
 verify the complete OAuth and Harness workflow without a public domain.
+
+## P5 native agent orchestration
+
+Agent Manager > Agent & Plugins configures the optional local model and
+workspace-bound declarative workflow plugins. Revoke the remote grant and
+finish active work before editing policy. The local model is disabled by
+default. A trusted OpenAI-compatible tool-calling server must already run
+on loopback (Ollama :11434 or MLX :8080) for autonomous decisions.
+
+- `t3_workflow_run`: 1–8 explicit read-only context requests; no model.
+- `t3_subagents_run`: 2–4 independent worker contexts, at most two concurrent;
+  each explicit worker runs 1–4 requests without a model.
+- `t3_agent_loop`: optional local model, 1–8 decisions, 4096–32000 context
+  bytes, 45-second model request timeout and 180-second cooperative job
+  deadline. A worker without explicit requests also needs the model.
+- `t3_context_read`, `t3_context_compact`: bounded source reading and
+  deterministic evidence compaction.
+- `t3_plugins_list`, `t3_plugin_run`: list built-in modules and run local
+  version-1 JSON workflows. No executable plugin loading.
+
+Submit with `waitMs: 0` and a unique `clientRequestId`, then poll the returned
+job ID with `t3_agent_get_result`. Retry only the exact original request with
+the original request ID after a lost receipt. Progress records operation,
+round, worker, timestamps and hashes, not full model context. Interrupted
+jobs are not automatically replayed. Supervised output and progress require
+local sharing.
+
+Model-selected actions and plugin requests are limited to allowlisted
+read-only context operations. Host-configured command hooks may still
+execute local code. Explicit file edits, project commands, skills and
+external MCP tools use their existing separate approval paths. Workers
+share the authorized workspace, not an OS sandbox. Model summaries are
+unverified; no live provider or installed desktop validation is implied.
+See docs/operations/native-mcp-p5-agent-integration.md.

@@ -93,12 +93,47 @@ it.effect(
             runtimeDir: path.join(base, "sdk"),
             dcRuntimeDir: path.join(integrations, "desktop-commander"),
             authorizeFullAccess: async (owner: string) => owner === "native" || owner === "bridge",
+            agentDecide: async (_config: unknown, context: { entries: unknown[] }) =>
+              context.entries.length === 0
+                ? { operation: "context_read", arguments: { file: "p5-fixture.txt" } }
+                : { operation: "finish", arguments: { summary: "Fixture inspected" } },
           });
         }),
         (h) => Effect.promise(() => h.close()),
       );
       // Only the authorization boundary is substituted; the HTTP server,
       // bridge client, harness store, controller and local workers are real.
+      yield* fs.writeFileString(path.join(root, "p5-fixture.txt"), "p5 fixture evidence");
+      yield* Effect.promise(async () => {
+        const {
+          managerAction,
+        }: {
+          managerAction(
+            controller: Controller,
+            operation: string,
+            params?: Record<string, unknown>,
+          ): Promise<{ revision: string }>;
+        } = await import(
+          NodeURL.pathToFileURL(path.join(integrations, "harness/agent-manager.mjs")).href
+        );
+        const policy = await managerAction(controller, "autonomy");
+        await managerAction(controller, "autonomy-save", {
+          revision: policy.revision,
+          config: { version: 1, enabled: true, provider: "ollama", model: "test-only" },
+        });
+        const plugins = await managerAction(controller, "plugins");
+        await managerAction(controller, "plugins-save", {
+          revision: plugins.revision,
+          plugins: [
+            {
+              id: "p5-inspect",
+              version: 1,
+              description: "Fixture",
+              requests: [{ operation: "context_read", arguments: { file: "p5-fixture.txt" } }],
+            },
+          ],
+        });
+      });
       const layer = McpHttpServer.layerHarnessToolkit.pipe(
         Layer.provideMerge(McpHttpServer.layerMcpTransport),
         Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
@@ -251,6 +286,71 @@ it.effect(
             expect(await NodeFSP.readFile(path.join(root, owner + "-once.txt"), "utf8")).toBe(
               "once",
             );
+            const read = await timed("t3_context_read", {
+              file: first,
+              clientRequestId: "p5-read",
+            });
+            expect(JSON.parse(String((read.agentResult as { json: string }).json))).toMatchObject({
+              text: "updated",
+            });
+            const compact = await timed("t3_context_compact", {
+              goal: "Preserve evidence",
+              entries: [{ role: "tool", text: "fixture" }],
+              budgetBytes: 4096,
+            });
+            expect(compact.phase).toBe("completed");
+            const requests = [{ operation: "context_read", arguments: { file: first } }];
+            const workflow = await timed("t3_workflow_run", { requests });
+            expect(
+              JSON.parse(String((workflow.agentResult as { json: string }).json)),
+            ).toMatchObject({ ok: true });
+            const workers = await timed("t3_subagents_run", {
+              workers: [
+                { id: "a", goal: "Inspect first", requests },
+                {
+                  id: "b",
+                  goal: "Inspect second",
+                  requests: [{ operation: "context_read", arguments: { file: second } }],
+                },
+              ],
+              clientRequestId: "p5-workers",
+            });
+            expect(
+              JSON.parse(String((workers.agentResult as { json: string }).json)),
+            ).toMatchObject({
+              ok: true,
+              workers: [
+                { id: "a", ok: true },
+                { id: "b", ok: true },
+              ],
+            });
+            const plugins = await timed("t3_plugins_list", {});
+            expect(
+              JSON.parse(String((plugins.agentResult as { json: string }).json)).builtins,
+            ).toHaveLength(8);
+            const loop = await timed("t3_agent_loop", {
+              goal: "Inspect fixture",
+              maxRounds: 2,
+              clientRequestId: "p5-loop",
+            });
+            expect(JSON.parse(String((loop.agentResult as { json: string }).json))).toMatchObject({
+              ok: true,
+              status: "completed",
+              summarySource: "local-model-unverified",
+              trace: [{ operation: "context_read", ok: true }],
+            });
+            expect(loop.agentProgress).toMatchObject([
+              { round: 1, operation: "context_read", ok: true },
+              { round: 2, operation: "finish", ok: true },
+            ]);
+            const plugin = await timed("t3_plugin_run", { id: "p5-inspect" });
+            expect(JSON.parse(String((plugin.agentResult as { json: string }).json))).toMatchObject(
+              { ok: true },
+            );
+            const invalid = await client.call("t3_workflow_run", {
+              requests: [{ operation: "context_read", arguments: { unexpected: true } }],
+            });
+            expect(invalid.isError).toBe(true);
             const task = await timed("t3_task_create", {
               title: "P0",
               goal: "Track fixture",

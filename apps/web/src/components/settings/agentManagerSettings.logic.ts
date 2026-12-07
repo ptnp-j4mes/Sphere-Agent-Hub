@@ -1,6 +1,7 @@
 export const AGENT_TABS = [
   "overview",
   "runtime",
+  "autonomy",
   "skills",
   "hooks",
   "mcp",

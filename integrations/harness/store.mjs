@@ -213,6 +213,11 @@ export function publicJob(job, includeOutput = true) {
       ? { externalResult: job.externalResult }
       : {}),
     ...(job.agentRequest ? { agentOperation: job.agentRequest.operation } : {}),
+    ...(includeOutput &&
+    (job.automationId || job.agentResultShared) &&
+    Array.isArray(job.agentProgress)
+      ? { agentProgress: job.agentProgress }
+      : {}),
     ...(includeOutput && job.agentResultShared && job.agentResult
       ? { agentResult: job.agentResult }
       : {}),

@@ -65,6 +65,7 @@ import { APP_BASE_NAME } from "~/branding";
 const TABS = [
   { id: "overview", label: "Overview", icon: LayoutDashboardIcon },
   { id: "runtime", label: "Runtime & Access", icon: CpuIcon },
+  { id: "autonomy", label: "Agent & Plugins", icon: BotIcon },
   { id: "skills", label: "Skills", icon: BookOpenIcon },
   { id: "hooks", label: "Hooks", icon: WorkflowIcon },
   { id: "mcp", label: "MCP Servers", icon: BlocksIcon },
@@ -528,6 +529,132 @@ function DiagnosticsPanel(p: ContextProps) {
           />
         ))}
         {!data.servers.length && <Empty>No configured servers.</Empty>}
+      </SettingsSection>
+    </>
+  );
+}
+type AutonomyPolicy = { version: 1; enabled: boolean; provider: "ollama" | "mlx"; model: string };
+type AutonomyData = { config: AutonomyPolicy; revision: string };
+type PluginData = {
+  builtins: { id: string; version: number; operations: string[] }[];
+  plugins: unknown[];
+  revision: string;
+};
+function AutonomyPanel(p: ContextProps) {
+  const { data: policy } = useData<AutonomyData>(p, "autonomy");
+  const { data: registry } = useData<PluginData>(p, "plugins");
+  if (!policy || !registry) return <Empty>Loading local agent policy…</Empty>;
+  return (
+    <AutonomyEditor
+      key={policy.revision + registry.revision}
+      {...p}
+      policy={policy}
+      registry={registry}
+    />
+  );
+}
+function AutonomyEditor(p: ContextProps & { policy: AutonomyData; registry: PluginData }) {
+  const [enabled, setEnabled] = useState(p.policy.config.enabled);
+  const [provider, setProvider] = useState(p.policy.config.provider);
+  const [model, setModel] = useState(p.policy.config.model);
+  const [plugins, setPlugins] = useState(() => JSON.stringify(p.registry.plugins, null, 2));
+  const locked = p.locked || !p.overview.root;
+  return (
+    <>
+      <SettingsSection title="Native agent loop">
+        <SettingsRow
+          title="Enable local model"
+          description="Optional. MCP-driven workflows and explicit workers do not need a local model."
+          control={<Switch checked={enabled} disabled={locked} onCheckedChange={setEnabled} />}
+        />
+        <Box>
+          <label htmlFor="agent-local-provider" className="block text-xs font-medium">
+            Local provider
+          </label>
+          <select
+            className="w-full rounded-md border bg-background px-3 py-2 text-sm"
+            id="agent-local-provider"
+            value={provider}
+            disabled={locked}
+            onChange={(e) => setProvider(e.target.value as AutonomyPolicy["provider"])}
+          >
+            <option value="ollama">Ollama — loopback :11434</option>
+            <option value="mlx">MLX — loopback :8080</option>
+          </select>
+          <label htmlFor="agent-local-model" className="block text-xs font-medium">
+            Model name
+          </label>
+          <Input
+            nativeInput
+            id="agent-local-model"
+            value={model}
+            placeholder="Installed model name"
+            disabled={locked}
+            onChange={(e) => setModel(e.target.value)}
+          />
+          <Text>
+            Only bounded read-only workspace context is available to the model. File writes, shell
+            commands and external calls remain separate authorized MCP jobs. A configured model
+            server must already be running locally and be trusted. Host-configured command hooks may
+            still run locally.
+          </Text>
+          <Button
+            size="sm"
+            disabled={locked || !model.trim()}
+            onClick={() =>
+              void p.change("autonomy-save", {
+                revision: p.policy.revision,
+                config: { version: 1, enabled, provider, model: model.trim() },
+              })
+            }
+          >
+            Save agent policy
+          </Button>
+          {locked && (
+            <Text>Revoke remote access and finish active work before editing local policy.</Text>
+          )}
+        </Box>
+      </SettingsSection>
+      <SettingsSection title="Built-in agent modules">
+        {p.registry.builtins.map((plugin) => (
+          <SettingsRow
+            key={plugin.id}
+            title={plugin.id}
+            description={plugin.operations.join(", ")}
+            control={<Badge variant="secondary">v{plugin.version}</Badge>}
+          />
+        ))}
+      </SettingsSection>
+      <SettingsSection title="Local workflow plugins">
+        <Box>
+          <Text>
+            Declarative JSON only. Each plugin contains a unique id, version 1, description and 1–8
+            allowlisted read-only requests. No dynamic JavaScript or embedded commands.
+            Host-configured hooks still apply.
+          </Text>
+          <Textarea
+            aria-label="Local workflow plugins JSON"
+            className="min-h-44"
+            value={plugins}
+            disabled={locked}
+            onChange={(e) => setPlugins(e.target.value)}
+          />
+          <Button
+            size="sm"
+            disabled={locked}
+            onClick={() => {
+              try {
+                const parsed: unknown = JSON.parse(plugins);
+                if (!Array.isArray(parsed)) throw Error("Enter a JSON array of workflow plugins.");
+                void p.change("plugins-save", { revision: p.registry.revision, plugins: parsed });
+              } catch (e) {
+                p.report(e);
+              }
+            }}
+          >
+            Save workflow plugins
+          </Button>
+        </Box>
       </SettingsSection>
     </>
   );
@@ -3358,6 +3485,8 @@ function AgentTabContent(p: ContextProps & { tab: AgentTab }) {
       return <DiagnosticsPanel {...p} />;
     case "runtime":
       return <RuntimePanel {...p} />;
+    case "autonomy":
+      return <AutonomyPanel {...p} />;
     case "skills":
       return <SkillsPanel {...p} />;
     case "hooks":

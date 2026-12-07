@@ -173,6 +173,7 @@ async function createHarnessWithLease(
     authorizeRemoteSession,
     authorizationTimeoutMs = 10000,
     skillHome,
+    agentDecide,
   },
   store,
   releaseRuntime,
@@ -661,6 +662,62 @@ async function createHarnessWithLease(
                 if (abort.signal.aborted || (await store.cancelRequested(job.id)))
                   throw Error("Agent request cancelled");
               };
+              // Nested reads cannot bypass local policy. Serialize hook-bearing
+              // operations so trusted command hooks do not race one another.
+              let nestedTail = Promise.resolve();
+              let progressTail = Promise.resolve();
+              const recordProgress = (event) => {
+                const next = progressTail.then(async () => {
+                  await agentGuard();
+                  // Metadata only, bounded and persisted under the job lease.
+                  job = await store.update(job, "running_agent", {
+                    agentProgress: [
+                      ...(job.agentProgress ?? []),
+                      { ...event, at: timestamp() },
+                    ].slice(-40),
+                  });
+                });
+                progressTail = next.catch(() => {});
+                return next;
+              };
+              const nestedGuard = (op, run, stageSignal = abort.signal) => {
+                const execute = async () => {
+                  const nestedContext = { kind: "agent", action: "run_agent", tool: op };
+                  const nestedCheck = async () => {
+                    await agentGuard();
+                    stageSignal.throwIfAborted();
+                  };
+                  await nestedCheck();
+                  const pre = await runHooks(folder, job, "PreToolUse", nestedContext, {
+                    signal: stageSignal,
+                    guard: nestedCheck,
+                  });
+                  if (!pre.passed) throw Error("Nested pre-tool hook blocked execution");
+                  let outcome,
+                    ok = false;
+                  try {
+                    outcome = await run();
+                    await nestedCheck();
+                    ok = outcome?.ok !== false;
+                  } finally {
+                    await nestedCheck();
+                    const post = await runHooks(folder, job, "PostToolUse", nestedContext, {
+                      signal: stageSignal,
+                      guard: nestedCheck,
+                      status: ok ? "completed" : "failed",
+                    });
+                    if (!post.passed) throw Error("Nested post-tool hook blocked result");
+                  }
+                  return outcome;
+                };
+                const matchingCommand = hooks.some(
+                  (h) => h.effect === "command" && ["PreToolUse", "PostToolUse"].includes(h.event),
+                );
+                if (!matchingCommand) return execute();
+                const next = nestedTail.then(execute);
+                nestedTail = next.catch(() => {});
+                return next;
+              };
               const agentResult = await runAgentOperation(folder, job, prepared, {
                 signal: abort.signal,
                 guard: agentGuard,
@@ -668,6 +725,9 @@ async function createHarnessWithLease(
                 readJob: store.get,
                 relativeDirectory,
                 home: skillHome,
+                nestedGuard,
+                recordProgress,
+                decide: agentDecide,
               });
               await agentGuard();
               return store.update(job, agentResult.isError ? "failed" : "completed", {

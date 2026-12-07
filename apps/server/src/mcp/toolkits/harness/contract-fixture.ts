@@ -4,6 +4,7 @@ import { HarnessToolkit } from "./tools.ts";
 export const EXPECTED_HARNESS_TOOLS = [
   "t3_agent_cancel",
   "t3_agent_get_result",
+  "t3_agent_loop",
   "t3_agent_worktree_create",
   "t3_agent_worktree_list",
   "t3_checkpoint_create",
@@ -19,7 +20,9 @@ export const EXPECTED_HARNESS_TOOLS = [
   "t3_commander_terminate_process",
   "t3_context_code_intelligence",
   "t3_context_collect",
+  "t3_context_compact",
   "t3_context_parallel",
+  "t3_context_read",
   "t3_context_search",
   "t3_dc_create_directory",
   "t3_dc_edit_block",
@@ -64,15 +67,19 @@ export const EXPECTED_HARNESS_TOOLS = [
   "t3_mcp_discover",
   "t3_mcp_get_result",
   "t3_mcp_list_servers",
+  "t3_plugin_run",
+  "t3_plugins_list",
   "t3_skills_list",
   "t3_skills_load",
   "t3_skills_read_resource",
   "t3_skills_search",
+  "t3_subagents_run",
   "t3_task_create",
   "t3_task_get",
   "t3_task_handoff",
   "t3_task_list",
   "t3_task_update",
+  "t3_workflow_run",
 ] as const;
 type Shape = {
   type?: string;

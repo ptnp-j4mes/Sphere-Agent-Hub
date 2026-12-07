@@ -335,9 +335,13 @@ export function createHarnessPanel(options) {
                 ? "Configured command hooks run local project code as your OS user. Only enable commands you trust.\n\n"
                 : operation === "mcp-save"
                   ? "External tools can send data to third parties or execute a locally configured process. Confirm the endpoint, executable and allowlist.\n\n"
-                  : operation === "mcp-reset"
-                    ? "This replaces all custom MCP entries with the four bundled defaults.\n\n"
-                    : "") +
+                  : operation === "autonomy-save"
+                    ? "The trusted local model receives bounded workspace context on loopback. Host-configured command hooks may still run locally.\n\n"
+                    : operation === "plugins-save"
+                      ? "Declarative workflows execute allowlisted read-only operations. Host-configured hooks still apply.\n\n"
+                      : operation === "mcp-reset"
+                        ? "This replaces all custom MCP entries with the four bundled defaults.\n\n"
+                        : "") +
             "Local policy changes invalidate previously queued approvals. Re-grant the MCP session when ready.";
           if (operation === "mcp-probe") {
             if (
