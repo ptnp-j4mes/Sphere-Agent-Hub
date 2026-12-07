@@ -377,6 +377,13 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
     ["Read", "Reading", "Read", "DC session history"],
     "desktop-action",
   ),
+  t3_context_read: tool(["Queue", "Queuing", "Queued", "context read"], "desktop-action"),
+  t3_context_compact: tool(["Queue", "Queuing", "Queued", "context compact"], "desktop-action"),
+  t3_agent_loop: tool(["Queue", "Queuing", "Queued", "agent loop"], "desktop-action"),
+  t3_subagents_run: tool(["Queue", "Queuing", "Queued", "subagents run"], "desktop-action"),
+  t3_workflow_run: tool(["Queue", "Queuing", "Queued", "workflow run"], "desktop-action"),
+  t3_plugins_list: tool(["Queue", "Queuing", "Queued", "plugins list"], "desktop-action"),
+  t3_plugin_run: tool(["Queue", "Queuing", "Queued", "plugin run"], "desktop-action"),
   t3_context_collect: tool(["Queue", "Queuing", "Queued", "context collect"], "desktop-action"),
   t3_context_search: tool(["Queue", "Queuing", "Queued", "context search"], "desktop-action"),
   t3_context_code_intelligence: tool(
@@ -446,7 +453,10 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
     ["Cancel", "Cancelling", "Requested cancellation of", "a project command"],
     "desktop-action",
   ),
-  t3_commander_edit_files: tool(["Queue", "Queuing", "Queued", "a multi-file edit"], "desktop-action"),
+  t3_commander_edit_files: tool(
+    ["Queue", "Queuing", "Queued", "a multi-file edit"],
+    "desktop-action",
+  ),
   t3_harness_request_batch: tool(["Queue", "Queuing", "Queued", "a batch edit"], "desktop-action"),
   t3_harness_batch_snapshot: tool(
     ["Read", "Reading", "Read", "approved batch sources"],

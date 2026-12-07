@@ -565,9 +565,17 @@ export class EnvironmentAuth extends Context.Service<
     readonly issueMcpClientSession: (input: {
       readonly label: string;
       readonly access: AuthMcpClientAccess;
+      readonly resource: string;
       readonly client: AuthClientMetadata;
+      readonly clientId?: string;
+      readonly proofKeyThumbprint?: string;
     }) => Effect.Effect<
-      { readonly token: string; readonly expiresAt: DateTime.DateTime },
+      {
+        readonly token: string;
+        readonly expiresAt: DateTime.DateTime;
+        readonly refreshToken?: string;
+        readonly refreshExpiresAt?: DateTime.DateTime;
+      },
       ServerAuthInternalError
     >;
     /**
@@ -1272,24 +1280,49 @@ export const make = Effect.gen(function* () {
     });
 
   const authenticateMcpClient: EnvironmentAuth["Service"]["authenticateMcpClient"] = (request) => {
-    const token = parseBearerToken(request);
+    const bearer = parseBearerToken(request);
+    const dpop = parseDpopToken(request);
+    const token = bearer ?? dpop;
     if (token === null) return Effect.fail(new ServerAuthMissingCredentialError({}));
+    const url = Option.getOrUndefined(HttpServerRequest.toURL(request));
+    const resource =
+      url && url.pathname === "/mcp" && !url.search && !url.hash ? url.href : undefined;
     return sessions.verify(token).pipe(
       mapSessionVerificationErrors,
       Effect.flatMap((session) =>
-        session.subject === MCP_CLIENT_SUBJECT && session.method === "bearer-access-token"
-          ? Effect.succeed({
-              sessionId: session.sessionId,
-              label: session.client.label ?? "MCP client",
-              access: session.scopes.includes(AuthOrchestrationOperateScope)
-                ? (session.runtimeModeCeiling ?? "approval-required")
-                : "read-only",
-            } satisfies McpClientSession)
-          : Effect.fail(
-              new ServerAuthInvalidCredentialError({
-                diagnostic: "Only MCP client sessions are accepted here.",
-              }),
-            ),
+        Effect.gen(function* () {
+          const invalid = () =>
+            new ServerAuthInvalidCredentialError({
+              diagnostic: "MCP credential is not valid for this resource or proof.",
+            });
+          if (
+            session.subject !== MCP_CLIENT_SUBJECT ||
+            resource === undefined ||
+            session.mcpResource !== resource
+          ) {
+            return yield* invalid();
+          }
+          if (session.proofKeyThumbprint) {
+            if (!dpop || session.method !== "dpop-access-token") return yield* invalid();
+            yield* verifyRequestDpopProof({
+              request,
+              expectedThumbprint: session.proofKeyThumbprint,
+              expectedAccessToken: dpop,
+            }).pipe(
+              Effect.provideService(ServerSecretStore.ServerSecretStore, secretStore),
+              Effect.provideService(Crypto.Crypto, crypto),
+            );
+          } else if (!bearer || session.method !== "bearer-access-token") {
+            return yield* invalid();
+          }
+          return {
+            sessionId: session.sessionId,
+            label: session.client.label ?? "MCP client",
+            access: session.scopes.includes(AuthOrchestrationOperateScope)
+              ? (session.runtimeModeCeiling ?? "approval-required")
+              : "read-only",
+          } satisfies McpClientSession;
+        }),
       ),
       Effect.withSpan("EnvironmentAuth.authenticateMcpClient"),
     );
@@ -1299,14 +1332,22 @@ export const make = Effect.gen(function* () {
     sessions
       .issue({
         subject: MCP_CLIENT_SUBJECT,
-        method: "bearer-access-token",
+        method: input.proofKeyThumbprint ? "dpop-access-token" : "bearer-access-token",
+        mcpResource: input.resource,
+        ...(input.clientId ? { mcpRefreshClientId: input.clientId } : {}),
+        ...(input.proofKeyThumbprint ? { proofKeyThumbprint: input.proofKeyThumbprint } : {}),
         scopes: mcpClientScopes(input.access),
         ttl: MCP_CLIENT_SESSION_TTL,
         ...(input.access === "read-only" ? {} : { runtimeModeCeiling: input.access }),
         client: { ...input.client, label: input.label, deviceType: "bot" },
       })
       .pipe(
-        Effect.map((issued) => ({ token: issued.token, expiresAt: issued.expiresAt })),
+        Effect.map((issued) => ({
+          token: issued.token,
+          expiresAt: issued.expiresAt,
+          ...(issued.refreshToken ? { refreshToken: issued.refreshToken } : {}),
+          ...(issued.refreshExpiresAt ? { refreshExpiresAt: issued.refreshExpiresAt } : {}),
+        })),
         Effect.mapError((cause) => new ServerAuthSessionTokenIssueError({ cause })),
         Effect.withSpan("EnvironmentAuth.issueMcpClientSession"),
       );

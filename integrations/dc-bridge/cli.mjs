@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { config, credential, status } from "./state.mjs";
 import { BridgeClient } from "./client.mjs";
-import { login } from "./oauth.mjs";
+import { login, refreshCredential } from "./oauth.mjs";
 
 const args = process.argv.slice(2);
 let dir = path.join(os.homedir(), ".t3-agent-hub", "agent-hub", "dc-bridge");
@@ -44,7 +44,7 @@ async function main() {
   )
     throw Error("Invalid command; see --help");
   const c = await config(dir),
-    saved = await credential(dir, c);
+    saved = await refreshCredential(dir, c);
   if (!saved)
     throw Error("DC Bridge is disabled or not signed in; use the local Agent Manager and login");
   const client = new BridgeClient(c.url, saved.token, {

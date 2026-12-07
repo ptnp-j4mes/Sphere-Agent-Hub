@@ -158,6 +158,7 @@ describe("DesktopApplicationMenu", () => {
           "Worktrees...",
           "Audit Log...",
           "MCP Diagnostics...",
+          "Runtime Observability...",
         ]);
         for (const item of harness.submenu.filter((item) => item.type !== "separator"))
           assert.equal(typeof item.click, "function");

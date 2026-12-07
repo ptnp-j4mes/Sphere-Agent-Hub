@@ -112,17 +112,47 @@ function requestDetails(tool, payload) {
         typeof file === "string" ? preview(file, 400) : pick(file, ["file", "path"]),
       );
   if (Array.isArray(p.changes))
-    result.changes = p.changes
-      .slice(0, 16)
-      .map((file) => ({
-        ...pick(file, ["file", "path"]),
-        editCount: Array.isArray(file?.edits) ? file.edits.length : undefined,
-      }));
+    result.changes = p.changes.slice(0, 16).map((file) => ({
+      ...pick(file, ["file", "path"]),
+      editCount: Array.isArray(file?.edits) ? file.edits.length : undefined,
+    }));
   if (Array.isArray(p.edits)) result.editCount = p.edits.length;
   for (const key of ["content", "old_string", "new_string", "input", "plan"]) {
     if (Object.hasOwn(p, key)) result[key + "Omitted"] = true;
   }
   return boundedJson(result, 6144);
+}
+const PROGRESS_OPERATIONS = new Set([
+  "context_collect",
+  "context_search",
+  "context_read",
+  "code_intelligence",
+  "finish",
+]);
+function safeIso(value) {
+  return typeof value === "string" && Number.isFinite(Date.parse(value))
+    ? new Date(value).toISOString()
+    : null;
+}
+export function agentProgressMetadata(value) {
+  return (Array.isArray(value) ? value : [])
+    .slice(-40)
+    .filter(
+      (p) =>
+        PROGRESS_OPERATIONS.has(p?.operation) &&
+        Number.isInteger(p.round) &&
+        p.round >= 1 &&
+        p.round <= 8 &&
+        typeof p.ok === "boolean" &&
+        safeIso(p.at),
+    )
+    .map((p) => ({
+      round: p.round,
+      operation: p.operation,
+      ok: p.ok,
+      at: safeIso(p.at),
+      worker: typeof p.workerId === "string",
+    }));
 }
 function responseDetails(tool, value) {
   const envelope = object(value),
@@ -581,6 +611,21 @@ export function historyRecordJob(folder, job, observed) {
   });
   const result = JSON.parse(detail ?? "{}");
   result.updatedAt = preview(job.updatedAt);
+  const started = safeIso(job.observedStartedAt),
+    finished = safeIso(job.observedFinishedAt);
+  if (started) result.observedStartedAt = started;
+  if (finished) result.observedFinishedAt = finished;
+  if (
+    [
+      "needs_reapproval",
+      "needs_reconciliation",
+      "reviewed_no_replay",
+      "cancelled_before_start",
+    ].includes(job.recoveryState)
+  )
+    result.recoveryState = job.recoveryState;
+  const progress = agentProgressMetadata(job.agentProgress);
+  if (progress.length) result.agentProgress = progress;
   if (observed) {
     // Bound size by keeping metadata even if the diff preview budget is exhausted.
     result.fileActivity = { scope: observed.scope, limited: observed.limited, changes: [] };
@@ -684,6 +729,7 @@ function useDb(folder, fn, readOnly = false) {
         source_id TEXT PRIMARY KEY, owner TEXT NOT NULL, target_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE);
       CREATE INDEX IF NOT EXISTS conversation_owner_updated ON conversations(owner, updated DESC);
       CREATE INDEX IF NOT EXISTS event_conversation_seq ON events(conversation_id, seq DESC);
+      CREATE INDEX IF NOT EXISTS event_created_seq ON events(created DESC, seq DESC);
     `);
     if (
       !readOnly &&
@@ -887,6 +933,55 @@ export function historyNote(folder, conversation, text, role = "note", recoverIn
       throw error;
     }
   });
+}
+// Host-only aggregate: no conversation ids, session ids, tool names or payloads.
+export function historyCallMetrics(folder, now = Date.now()) {
+  const limit = 2000,
+    windowMs = 86400000;
+  const counts = { completed: 0, failed: 0, interrupted: 0, running: 0, other: 0 };
+  const rows =
+    useDb(
+      folder,
+      (db) =>
+        db
+          .prepare(
+            "SELECT status,created,finished FROM events WHERE created>=? AND created<=? AND kind='tool' ORDER BY created DESC,seq DESC LIMIT ?",
+          )
+          .all(now - windowMs, now, limit + 1),
+      true,
+    ) ?? [];
+  const capped = rows.length > limit;
+  const durations = [];
+  for (const row of rows.slice(0, limit)) {
+    counts[Object.hasOwn(counts, row.status) ? row.status : "other"]++;
+    if (
+      ["completed", "failed", "interrupted"].includes(row.status) &&
+      Number.isSafeInteger(row.finished) &&
+      row.finished >= row.created &&
+      row.finished <= now
+    )
+      durations.push(row.finished - row.created);
+  }
+  durations.sort((a, b) => a - b);
+  const quantile = (p) =>
+    durations.length ? durations[Math.ceil(durations.length * p) - 1] : null;
+  const terminal = counts.completed + counts.failed + counts.interrupted;
+  return {
+    available: true,
+    scope: "local-host",
+    coverage: "recorded-tool-calls-only",
+    windowMs,
+    limit,
+    capped,
+    counts,
+    responseSuccessRate: terminal ? counts.completed / terminal : null,
+    latency: {
+      samples: durations.length,
+      p50Ms: quantile(0.5),
+      p95Ms: quantile(0.95),
+      maxMs: durations.at(-1) ?? null,
+    },
+  };
 }
 export function historyList(folder, owner, includeArchived = false) {
   if (owner !== undefined && !validId(owner)) throw Error("Invalid owner");

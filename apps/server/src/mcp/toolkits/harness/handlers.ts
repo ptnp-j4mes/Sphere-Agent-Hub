@@ -26,6 +26,33 @@ const denied = () =>
     code: "capability_denied",
     message: "Standalone Harness is unavailable or not explicitly granted to this OAuth session.",
   });
+const operationFailure = (error: unknown) => {
+  const code =
+    typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
+  if (code === "JOB_UNAVAILABLE")
+    return new OrchestratorMcpFailure({
+      code: "task_not_found",
+      message:
+        "Job unavailable in this grant. Poll the original ID; for the same owner and workspace after regrant, use includeHistorical=true.",
+    });
+  if (code === "IDEMPOTENCY_CONFLICT" || code === "INVALID_REQUEST_ID")
+    return new OrchestratorMcpFailure({
+      code: "invalid_request",
+      message:
+        code === "IDEMPOTENCY_CONFLICT"
+          ? "Client request ID conflicts with earlier work. Poll the original receipt; use a new ID only for intentionally new work."
+          : "Invalid clientRequestId.",
+    });
+  if (code === "EEXIST" || code === "JOURNAL_FULL")
+    return new OrchestratorMcpFailure({
+      code: "orchestration_error",
+      message:
+        code === "EEXIST"
+          ? "Journal busy; retry the same clientRequestId or poll the existing job."
+          : "Journal capacity reached; existing job receipts were retained. Local maintenance is required.",
+    });
+  return refused();
+};
 const refused = () =>
   new OrchestratorMcpFailure({
     code: "invalid_request",
@@ -88,6 +115,7 @@ interface HarnessStore {
     job: unknown,
     access: string,
     signal: AbortSignal,
+    waitMs?: number,
   ): Promise<unknown>;
 }
 function invoke(action: HarnessAction, input: unknown) {
@@ -122,6 +150,15 @@ function invoke(action: HarnessAction, input: unknown) {
           NodeURL.pathToFileURL(config.modulePath).href
         );
         const store = await loaded.createStore(config.state);
+        const waitMs =
+          typeof input === "object" && input !== null && "waitMs" in input
+            ? input.waitMs
+            : undefined;
+        if (
+          waitMs !== undefined &&
+          (typeof waitMs !== "number" || !Number.isInteger(waitMs) || waitMs < 0 || waitMs > 12000)
+        )
+          throw Object.assign(Error("Invalid waitMs"), { code: "INVALID_WAIT_MS" });
         const result = await store.remote(config.owner, action, input, config.access);
         if (
           config.access === "full-access" &&
@@ -139,66 +176,92 @@ function invoke(action: HarnessAction, input: unknown) {
             "batch-submit-result",
           ].includes(action)
         ) {
-          return store.waitForAutomatic(config.owner, result, config.access, signal);
+          return store.waitForAutomatic(config.owner, result, config.access, signal, waitMs);
         }
         return result;
       },
-      catch: refused,
+      catch: operationFailure,
     });
   });
 }
 const failure = Schema.is(OrchestratorMcpFailure);
 const mapFailure = (error: unknown) => (failure(error) ? error : refused());
 const decodeJob = Schema.decodeUnknownEffect(HarnessJobSummary);
-function queueDc(tool: string, goal: string | undefined, args: unknown) {
-  return invoke("request-dc", { tool, goal: goal ?? "Desktop Commander: " + tool, args }).pipe(
-    Effect.flatMap(decodeJob),
-    Effect.mapError(mapFailure),
-  );
-}
-function queueAgent(operation: string, args: unknown) {
-  return invoke("request-agent", {
-    operation,
-    argumentsJson: JSON.stringify(args),
-    goal: "Agent: " + operation,
+type AdmissionOptions = {
+  readonly clientRequestId?: string | undefined;
+  readonly waitMs?: number | undefined;
+};
+function queueDc(
+  tool: string,
+  goal: string | undefined,
+  args: AdmissionOptions & Record<string, unknown>,
+) {
+  const { clientRequestId, waitMs, ...toolArgs } = args;
+  return invoke("request-dc", {
+    tool,
+    goal: goal ?? "Desktop Commander: " + tool,
+    args: toolArgs,
+    clientRequestId,
+    waitMs,
   }).pipe(Effect.flatMap(decodeJob), Effect.mapError(mapFailure));
 }
-function parseParallel(requestsJson: string) {
+function queueAgent(operation: string, args: AdmissionOptions & Record<string, unknown>) {
+  const { clientRequestId, waitMs, ...toolArgs } = args;
+  return invoke("request-agent", {
+    operation,
+    argumentsJson: JSON.stringify(toolArgs),
+    goal: "Agent: " + operation,
+    clientRequestId,
+    waitMs,
+  }).pipe(Effect.flatMap(decodeJob), Effect.mapError(mapFailure));
+}
+function parseParallel({
+  requestsJson,
+  ...admission
+}: AdmissionOptions & { readonly requestsJson: string }) {
   return Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown))(requestsJson).pipe(
-    Effect.flatMap((requests) => queueAgent("context_parallel", { requests })),
+    Effect.flatMap((requests) => queueAgent("context_parallel", { requests, ...admission })),
     Effect.mapError(mapFailure),
   );
 }
 export const layer = McpToolAccess.toLayer(HarnessToolkit, {
+  t3_context_read: McpToolAccess.writes((input) => queueAgent("context_read", input)),
+  t3_context_compact: McpToolAccess.writes((input) => queueAgent("context_compact", input)),
+  t3_agent_loop: McpToolAccess.writes((input) => queueAgent("agent_loop", input)),
+  t3_subagents_run: McpToolAccess.writes((input) => queueAgent("subagents_run", input)),
+  t3_workflow_run: McpToolAccess.writes((input) => queueAgent("workflow_run", input)),
+  t3_plugins_list: McpToolAccess.writes((input) => queueAgent("plugins_list", input)),
+  t3_plugin_run: McpToolAccess.writes((input) => queueAgent("plugin_run", input)),
   t3_context_collect: McpToolAccess.writes((input) => queueAgent("context_collect", input)),
   t3_context_search: McpToolAccess.writes((input) => queueAgent("context_search", input)),
   t3_context_code_intelligence: McpToolAccess.writes((input) =>
     queueAgent("code_intelligence", input),
   ),
-  t3_context_parallel: McpToolAccess.writes(({ requestsJson }) => parseParallel(requestsJson)),
+  t3_context_parallel: McpToolAccess.writes((input) => parseParallel(input)),
   t3_skills_list: McpToolAccess.writes((input) => queueAgent("skills_list", input)),
   t3_skills_search: McpToolAccess.writes((input) => queueAgent("skills_search", input)),
   t3_skills_load: McpToolAccess.writes((input) => queueAgent("skills_load", input)),
   t3_skills_read_resource: McpToolAccess.writes((input) =>
     queueAgent("skills_read_resource", input),
   ),
-  t3_hooks_list: McpToolAccess.writes(() => queueAgent("hooks_list", {})),
-  t3_hooks_status: McpToolAccess.writes(() => queueAgent("hooks_status", {})),
+  t3_hooks_list: McpToolAccess.writes((input) => queueAgent("hooks_list", input)),
+  t3_hooks_status: McpToolAccess.writes((input) => queueAgent("hooks_status", input)),
   t3_task_create: McpToolAccess.writes((input) => queueAgent("task_create", input)),
-  t3_task_list: McpToolAccess.writes(() => queueAgent("task_list", {})),
+  t3_task_list: McpToolAccess.writes((input) => queueAgent("task_list", input)),
   t3_task_get: McpToolAccess.writes((input) => queueAgent("task_get", input)),
   t3_task_update: McpToolAccess.writes((input) => queueAgent("task_update", input)),
   t3_task_handoff: McpToolAccess.writes((input) => queueAgent("task_handoff", input)),
   t3_checkpoint_create: McpToolAccess.writes((input) => queueAgent("checkpoint_create", input)),
-  t3_checkpoint_list: McpToolAccess.writes(() => queueAgent("checkpoint_list", {})),
-  t3_checkpoint_restore: McpToolAccess.writes(({ id, expectedHashes }) =>
+  t3_checkpoint_list: McpToolAccess.writes((input) => queueAgent("checkpoint_list", input)),
+  t3_checkpoint_restore: McpToolAccess.writes(({ id, expectedHashes, ...admission }) =>
     queueAgent("checkpoint_restore", {
+      ...admission,
       id,
       expectedHashes: Object.fromEntries(expectedHashes.map(({ file, sha256 }) => [file, sha256])),
     }),
   ),
   t3_agent_worktree_create: McpToolAccess.writes((input) => queueAgent("worktree_create", input)),
-  t3_agent_worktree_list: McpToolAccess.writes(() => queueAgent("worktree_list", {})),
+  t3_agent_worktree_list: McpToolAccess.writes((input) => queueAgent("worktree_list", input)),
   t3_agent_get_result: McpToolAccess.reads((input) =>
     invoke("agent-get", input).pipe(Effect.flatMap(decodeJob), Effect.mapError(mapFailure)),
   ),
@@ -211,15 +274,17 @@ export const layer = McpToolAccess.toLayer(HarnessToolkit, {
       Effect.mapError(mapFailure),
     ),
   ),
-  t3_mcp_discover: McpToolAccess.writes(({ server, goal }) =>
+  t3_mcp_discover: McpToolAccess.writes(({ server, goal, ...admission }) =>
     invoke("request-external", {
+      ...admission,
       server,
       goal: goal ?? "Discover MCP tools: " + server,
       operation: "discover",
     }).pipe(Effect.flatMap(decodeJob), Effect.mapError(mapFailure)),
   ),
-  t3_mcp_call: McpToolAccess.writes(({ server, tool, argumentsJson, goal }) =>
+  t3_mcp_call: McpToolAccess.writes(({ server, tool, argumentsJson, goal, ...admission }) =>
     invoke("request-external", {
+      ...admission,
       server,
       tool,
       argumentsJson,

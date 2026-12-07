@@ -14,21 +14,41 @@ const { load } = NodeModule.createRequire(require.resolve("electron-updater"))("
 const [directory, version, repository, feedPath] = process.argv.slice(2);
 NodeAssert.ok(directory && /^\d+\.\d+\.\d+-agenthub\.\d{8}\.\d+$/.test(version ?? ""));
 NodeAssert.match(repository ?? "", /^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9_.-]+$/);
-const manifest = load(await NodeFSP.readFile(NodePath.join(directory, "latest-mac.yml"), "utf8"));
+async function regularFile(file) {
+  const stat = await NodeFSP.lstat(file);
+  NodeAssert.ok(
+    stat.isFile() && stat.nlink === 1 && stat.size > 0,
+    "Expected nonempty regular release asset",
+  );
+  return stat;
+}
+const manifestPath = NodePath.join(directory, "latest-mac.yml");
+await regularFile(manifestPath);
+const manifest = load(await NodeFSP.readFile(manifestPath, "utf8"));
 NodeAssert.equal(manifest.version, version);
 NodeAssert.ok(Array.isArray(manifest.files));
-const expected = new Set(["zip", "dmg"].map((ext) => "T3-Agent-Hub-" + version + "-arm64." + ext));
-let sawZip = false;
+const zip = "T3-Agent-Hub-" + version + "-arm64.zip";
+const dmg = "T3-Agent-Hub-" + version + "-arm64.dmg";
+const expected = new Set([zip, dmg]);
+const seen = new Map();
 for (const file of manifest.files) {
   NodeAssert.ok(expected.has(file.url), "Unexpected asset in update manifest");
+  NodeAssert.ok(!seen.has(file.url), "Duplicate asset in update manifest");
   const path = NodePath.join(directory, file.url);
-  NodeAssert.equal((await NodeFSP.stat(path)).size, file.size);
+  NodeAssert.equal((await regularFile(path)).size, file.size);
   const hash = NodeCrypto.createHash("sha512");
   for await (const chunk of NodeFS.createReadStream(path)) hash.update(chunk);
   NodeAssert.equal(hash.digest("base64"), file.sha512);
-  if (file.url.endsWith(".zip")) sawZip = true;
+  seen.set(file.url, file.sha512);
 }
-NodeAssert.ok(sawZip, "macOS updater requires a ZIP");
+NodeAssert.ok(seen.has(zip), "macOS updater requires a ZIP");
+// A DMG may be distributed separately from the ZIP-only update metadata;
+// the release still requires its exact regular file and separate signature verification.
+await regularFile(NodePath.join(directory, dmg));
+if (manifest.path !== undefined || manifest.sha512 !== undefined) {
+  NodeAssert.ok(seen.has(manifest.path), "Unverified legacy updater path");
+  NodeAssert.equal(manifest.sha512, seen.get(manifest.path), "Conflicting legacy updater hash");
+}
 if (feedPath) {
   const config = load(await NodeFSP.readFile(feedPath, "utf8"));
   NodeAssert.equal(config.provider, "github");

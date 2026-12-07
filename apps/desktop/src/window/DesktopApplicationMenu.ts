@@ -333,6 +333,7 @@ export const make = Effect.gen(function* () {
           { label: "Worktrees...", click: openHarnessSection("worktrees") },
           { label: "Audit Log...", click: openHarnessSection("audit") },
           { label: "MCP Diagnostics...", click: openHarnessSection("diagnostics") },
+          { label: "Runtime Observability...", click: openHarnessSection("observability") },
         ],
       };
       const windowIndex = template.findIndex((item) => item.role === "windowMenu");

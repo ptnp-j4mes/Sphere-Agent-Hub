@@ -6,6 +6,9 @@ import {
 } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Duration from "effect/Duration";
+import * as TestClock from "effect/testing/TestClock";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
@@ -707,5 +710,65 @@ it.layer(NodeServices.layer)("EnvironmentAuth.layer", (it) => {
       } as never);
       expect(verified.sessionId).toBe(bearer.sessionId);
     }).pipe(Effect.provide(layerEnvironmentAuth({ mode: "web", host: "192.168.1.50" }))),
+  );
+  it.effect(
+    "P2 requires a signed resource claim and refuses expired, revoked and proof-bound MCP credentials",
+    () =>
+      Effect.gen(function* () {
+        const auth = yield* EnvironmentAuth.EnvironmentAuth;
+        const sessions = yield* SessionStore.SessionStore;
+        const resource = "https://fixture.example/mcp";
+        const authenticate = (token: string, url = resource) =>
+          auth.authenticateMcpClient(
+            HttpServerRequest.fromWeb(
+              new Request(url, {
+                headers: {
+                  authorization: "Bearer " + token,
+                  host: new URL(url).host,
+                  "x-forwarded-proto": "https",
+                },
+              }),
+            ),
+          );
+        const issued = yield* auth.issueMcpClientSession({
+          label: "P2",
+          access: "read-only",
+          client: requestMetadata,
+          resource,
+        });
+        const owner = yield* authenticate(issued.token);
+        expect(owner.access).toBe("read-only");
+        expect(
+          (yield* authenticate(issued.token, "https://other.example/mcp").pipe(Effect.result))._tag,
+        ).toBe("Failure");
+        expect(
+          (yield* authenticate(issued.token, resource + "?extra=1").pipe(Effect.result))._tag,
+        ).toBe("Failure");
+        const legacy = yield* sessions.issue({
+          subject: "mcp-client",
+          method: "bearer-access-token",
+        });
+        expect((yield* authenticate(legacy.token).pipe(Effect.result))._tag).toBe("Failure");
+        const bound = yield* sessions.issue({
+          subject: "mcp-client",
+          method: "bearer-access-token",
+          mcpResource: resource,
+          proofKeyThumbprint: "fixture-key",
+        });
+        expect((yield* authenticate(bound.token).pipe(Effect.result))._tag).toBe("Failure");
+        const short = yield* sessions.issue({
+          subject: "mcp-client",
+          method: "bearer-access-token",
+          mcpResource: resource,
+          ttl: Duration.seconds(1),
+          scopes: ["orchestration:read"],
+        });
+        expect((yield* authenticate(short.token)).access).toBe("read-only");
+        yield* TestClock.adjust(Duration.seconds(2));
+        expect((yield* authenticate(short.token).pipe(Effect.result))._tag).toBe("Failure");
+        expect((yield* authenticate(issued.token)).sessionId).toBe(owner.sessionId);
+        yield* auth.revokeSession(owner.sessionId);
+        expect((yield* authenticate(issued.token).pipe(Effect.result))._tag).toBe("Failure");
+      }).pipe(Effect.provide(layerEnvironmentAuth())),
   );
 });

@@ -21,6 +21,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Option from "effect/Option";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -48,6 +49,8 @@ export interface IssuedSession {
   readonly expiresAt: DateTime.DateTime;
   readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
   readonly proofKeyThumbprint?: string;
+  readonly refreshToken?: string;
+  readonly refreshExpiresAt?: DateTime.DateTime;
 }
 
 export interface VerifiedSession {
@@ -61,6 +64,8 @@ export interface VerifiedSession {
   readonly proofKeyThumbprint?: string;
   /** The most an MCP client approved through OAuth may hand to the threads it drives. */
   readonly runtimeModeCeiling?: RuntimeMode;
+  /** Exact MCP resource authorized by the OAuth grant. */
+  readonly mcpResource?: string;
 }
 
 export type SessionCredentialChange =
@@ -378,6 +383,8 @@ export class SessionStore extends Context.Service<
       readonly client?: AuthClientMetadata;
       readonly proofKeyThumbprint?: string;
       readonly runtimeModeCeiling?: RuntimeMode;
+      readonly mcpResource?: string;
+      readonly mcpRefreshClientId?: string;
       /**
        * Atomically revoke active sessions with the same subject and method
        * before storing this session.
@@ -386,6 +393,12 @@ export class SessionStore extends Context.Service<
       /** Replace only this session, of the same method, in the issuance transaction. */
       readonly replaceSessionId?: AuthSessionId;
     }) => Effect.Effect<IssuedSession, SessionCredentialInternalError>;
+    readonly rotateMcpRefresh: (input: {
+      readonly refreshToken: string;
+      readonly clientId: string;
+      readonly resource: string;
+      readonly proofKeyThumbprint?: string;
+    }) => Effect.Effect<IssuedSession | undefined, SessionCredentialInternalError>;
     readonly verify: (token: string) => Effect.Effect<VerifiedSession, SessionCredentialError>;
     readonly issueWebSocketToken: (
       sessionId: AuthSessionId,
@@ -430,6 +443,8 @@ export class SessionStore extends Context.Service<
 
 const SIGNING_SECRET_NAME = "server-signing-key";
 const DEFAULT_SESSION_TTL = Duration.days(30);
+const MCP_ACCESS_TTL_MS = 24 * 60 * 60 * 1000;
+const MAX_REFRESH_ROTATIONS = 512;
 const DEFAULT_WEBSOCKET_TOKEN_TTL = Duration.minutes(5);
 
 const SessionClaims = Schema.Struct({
@@ -441,6 +456,8 @@ const SessionClaims = Schema.Struct({
   method: Schema.Literals(["browser-session-cookie", "bearer-access-token", "dpop-access-token"]),
   jkt: Schema.optionalKey(Schema.String),
   rtc: Schema.optionalKey(RuntimeMode),
+  mcpResource: Schema.optionalKey(Schema.String),
+  mcpNonce: Schema.optionalKey(Schema.String),
   iat: Schema.Number,
   exp: Schema.Number,
 });
@@ -495,6 +512,7 @@ export const make = Effect.gen(function* () {
   const serverEnvironment = yield* ServerEnvironment.ServerEnvironmentIdentity;
   const secretStore = yield* ServerSecretStore.ServerSecretStore;
   const authSessions = yield* AuthSessions.AuthSessionRepository;
+  const sql = yield* SqlClient.SqlClient;
   const signingSecret = yield* secretStore.getOrCreateRandom(SIGNING_SECRET_NAME, 32);
   const connectedSessionsRef = yield* Ref.make(new Map<AuthSessionId, number>());
   const changesPubSub = yield* PubSub.unbounded<SessionCredentialChange>();
@@ -657,6 +675,26 @@ export const make = Effect.gen(function* () {
     );
 
   const encodeClaims = Schema.encodeEffect(Schema.fromJsonString(SessionClaims));
+  const hashRefresh = (value: string) => signPayload("mcp-refresh." + value, signingSecret);
+  const hashClient = (value: string) => signPayload("mcp-refresh-client." + value, signingSecret);
+  const randomRefresh = crypto.randomBytes(32).pipe(
+    Effect.map(base64UrlEncode),
+    Effect.mapError((cause) => new SessionCredentialIssueError({ cause })),
+  );
+  const insertRefresh = (input: {
+    token: string;
+    sessionId: AuthSessionId;
+    clientHash: string;
+    resource: string;
+    runtimeMode: RuntimeMode | null;
+    proofKey: string | null;
+    expiresAtMs: number;
+  }) => sql`
+    INSERT INTO mcp_refresh_credentials
+      (token_hash, session_id, client_hash, resource, runtime_mode, proof_key, expires_at_ms)
+    VALUES (${hashRefresh(input.token)}, ${input.sessionId}, ${input.clientHash},
+      ${input.resource}, ${input.runtimeMode}, ${input.proofKey}, ${input.expiresAtMs})
+  `;
   const issue: SessionStore["Service"]["issue"] = Effect.fn("SessionStore.issue")(
     function* (input) {
       const sessionId = AuthSessionId.make(
@@ -668,6 +706,14 @@ export const make = Effect.gen(function* () {
       const expiresAt = DateTime.add(issuedAt, {
         milliseconds: Duration.toMillis(input?.ttl ?? DEFAULT_SESSION_TTL),
       });
+      const renewable =
+        input?.subject === "mcp-client" && !!input.mcpResource && !!input.mcpRefreshClientId;
+      const refreshToken = renewable ? yield* randomRefresh : undefined;
+      const accessExpiresAt = renewable
+        ? DateTime.makeUnsafe(
+            Math.min(expiresAt.epochMilliseconds, issuedAt.epochMilliseconds + MCP_ACCESS_TTL_MS),
+          )
+        : expiresAt;
       const claims: SessionClaims = {
         v: 1,
         kind: "session",
@@ -677,8 +723,12 @@ export const make = Effect.gen(function* () {
         method: input?.method ?? "browser-session-cookie",
         ...(input?.proofKeyThumbprint ? { jkt: input.proofKeyThumbprint } : {}),
         ...(input?.runtimeModeCeiling ? { rtc: input.runtimeModeCeiling } : {}),
+        ...(input?.mcpResource ? { mcpResource: input.mcpResource } : {}),
+        ...(refreshToken
+          ? { mcpNonce: signPayload("mcp-access-nonce." + refreshToken, signingSecret) }
+          : {}),
         iat: issuedAt.epochMilliseconds,
-        exp: expiresAt.epochMilliseconds,
+        exp: accessExpiresAt.epochMilliseconds,
       };
 
       const encodedPayload = yield* encodeClaims(claims).pipe(
@@ -714,15 +764,32 @@ export const make = Effect.gen(function* () {
         expiresAt,
       } satisfies AuthSessions.CreateAuthSessionInput;
       const replacedSessionIds = yield* (
-        input?.replaceSessionId !== undefined || input?.replaceActiveForSubjectAndMethod
-          ? authSessions.createReplacingActive({
-              session: sessionRecord,
-              revokedAt: issuedAt,
-              ...(input.replaceSessionId !== undefined
-                ? { replaceSessionId: input.replaceSessionId }
-                : {}),
-            })
-          : authSessions.create(sessionRecord).pipe(Effect.as([] as ReadonlyArray<AuthSessionId>))
+        refreshToken !== undefined && input?.mcpRefreshClientId && input.mcpResource
+          ? sql.withTransaction(
+              Effect.gen(function* () {
+                yield* sql`DELETE FROM mcp_refresh_credentials WHERE expires_at_ms <= ${issuedAt.epochMilliseconds}`;
+                yield* authSessions.create(sessionRecord);
+                yield* insertRefresh({
+                  token: refreshToken,
+                  sessionId,
+                  clientHash: hashClient(input.mcpRefreshClientId!),
+                  resource: input.mcpResource!,
+                  runtimeMode: input.runtimeModeCeiling ?? null,
+                  proofKey: input.proofKeyThumbprint ?? null,
+                  expiresAtMs: expiresAt.epochMilliseconds,
+                });
+                return [] as ReadonlyArray<AuthSessionId>;
+              }),
+            )
+          : input?.replaceSessionId !== undefined || input?.replaceActiveForSubjectAndMethod
+            ? authSessions.createReplacingActive({
+                session: sessionRecord,
+                revokedAt: issuedAt,
+                ...(input.replaceSessionId !== undefined
+                  ? { replaceSessionId: input.replaceSessionId }
+                  : {}),
+              })
+            : authSessions.create(sessionRecord).pipe(Effect.as([] as ReadonlyArray<AuthSessionId>))
       ).pipe(Effect.mapError((cause) => new SessionCredentialIssueError({ sessionId, cause })));
       if (replacedSessionIds.length > 0) {
         yield* Ref.update(connectedSessionsRef, (current) => {
@@ -756,12 +823,110 @@ export const make = Effect.gen(function* () {
         token: `${encodedPayload}.${signature}`,
         method: claims.method,
         client,
-        expiresAt: expiresAt,
+        expiresAt: accessExpiresAt,
         scopes: claims.scopes,
         ...(claims.jkt ? { proofKeyThumbprint: claims.jkt } : {}),
+        ...(refreshToken ? { refreshToken, refreshExpiresAt: expiresAt } : {}),
       } satisfies IssuedSession;
     },
   );
+
+  const rotateMcpRefresh: SessionStore["Service"]["rotateMcpRefresh"] = (input) =>
+    Effect.gen(function* () {
+      if (!/^[A-Za-z0-9_-]{43}$/.test(input.refreshToken)) return undefined;
+      const hash = hashRefresh(input.refreshToken);
+      return yield* sql.withTransaction(
+        Effect.gen(function* () {
+          const now = yield* DateTime.now;
+          const rows = yield* sql<{
+            session_id: AuthSessionId;
+            client_hash: string;
+            resource: string;
+            runtime_mode: RuntimeMode | null;
+            proof_key: string | null;
+            expires_at_ms: number;
+            consumed_at_ms: number | null;
+          }>`SELECT session_id, client_hash, resource, runtime_mode, proof_key, expires_at_ms, consumed_at_ms
+            FROM mcp_refresh_credentials WHERE token_hash = ${hash}`;
+          const family = rows[0];
+          if (
+            !family ||
+            family.client_hash !== hashClient(input.clientId) ||
+            family.resource !== input.resource ||
+            family.proof_key !== (input.proofKeyThumbprint ?? null) ||
+            family.expires_at_ms <= now.epochMilliseconds
+          )
+            return undefined;
+          const row = yield* authSessions.getById({ sessionId: family.session_id });
+          if (
+            Option.isNone(row) ||
+            row.value.subject !== "mcp-client" ||
+            row.value.revokedAt !== null ||
+            row.value.expiresAt.epochMilliseconds <= now.epochMilliseconds ||
+            row.value.method !== (family.proof_key ? "dpop-access-token" : "bearer-access-token")
+          )
+            return undefined;
+          // A verified reuse is evidence of credential duplication. Commit the
+          // revocation before returning invalid_grant; never rollback it as an error.
+          if (family.consumed_at_ms !== null) {
+            yield* revoke(family.session_id);
+            return undefined;
+          }
+          const count = yield* sql<{
+            count: number;
+          }>`SELECT count(*) AS count FROM mcp_refresh_credentials
+          WHERE session_id = ${family.session_id}`;
+          if ((count[0]?.count ?? MAX_REFRESH_ROTATIONS) >= MAX_REFRESH_ROTATIONS) return undefined;
+          const next = yield* randomRefresh;
+          const expiresAt = DateTime.makeUnsafe(
+            Math.min(
+              family.expires_at_ms,
+              row.value.expiresAt.epochMilliseconds,
+              now.epochMilliseconds + MCP_ACCESS_TTL_MS,
+            ),
+          );
+          const claims: SessionClaims = {
+            v: 1,
+            kind: "session",
+            sid: family.session_id,
+            sub: row.value.subject,
+            scopes: row.value.scopes,
+            method: row.value.method,
+            mcpResource: family.resource,
+            mcpNonce: signPayload("mcp-access-nonce." + next, signingSecret),
+            ...(family.runtime_mode ? { rtc: family.runtime_mode } : {}),
+            ...(family.proof_key ? { jkt: family.proof_key } : {}),
+            iat: now.epochMilliseconds,
+            exp: expiresAt.epochMilliseconds,
+          };
+          const encoded = yield* encodeClaims(claims).pipe(Effect.map(base64UrlEncode));
+          const consumed = yield* sql<{ token_hash: string }>`UPDATE mcp_refresh_credentials
+          SET consumed_at_ms = ${now.epochMilliseconds} WHERE token_hash = ${hash}
+          AND consumed_at_ms IS NULL RETURNING token_hash`;
+          if (consumed.length !== 1) return undefined;
+          yield* insertRefresh({
+            token: next,
+            sessionId: family.session_id,
+            clientHash: family.client_hash,
+            resource: family.resource,
+            runtimeMode: family.runtime_mode,
+            proofKey: family.proof_key,
+            expiresAtMs: family.expires_at_ms,
+          });
+          return {
+            sessionId: family.session_id,
+            token: encoded + "." + signPayload(encoded, signingSecret),
+            method: claims.method,
+            client: toClientMetadata(row.value.client),
+            scopes: claims.scopes,
+            expiresAt,
+            refreshToken: next,
+            refreshExpiresAt: DateTime.makeUnsafe(family.expires_at_ms),
+            ...(family.proof_key ? { proofKeyThumbprint: family.proof_key } : {}),
+          } satisfies IssuedSession;
+        }),
+      );
+    }).pipe(Effect.mapError((cause) => new SessionCredentialIssueError({ cause })));
 
   const verify: SessionStore["Service"]["verify"] = Effect.fn("SessionStore.verify")(
     function* (token) {
@@ -801,8 +966,15 @@ export const make = Effect.gen(function* () {
           scopes: row.value.scopes,
         } satisfies VerifiedSession;
       }
-      const [encodedPayload, signature] = token.split(".");
-      if (!encodedPayload || !signature) {
+      const [encodedPayload, signature, extra] = token.split(".");
+      if (
+        !encodedPayload ||
+        !signature ||
+        extra !== undefined ||
+        !/^[A-Za-z0-9_-]+$/.test(encodedPayload) ||
+        !/^[A-Za-z0-9_-]{43}$/.test(signature) ||
+        Buffer.from(signature, "base64url").toString("base64url") !== signature
+      ) {
         return yield* new MalformedSessionTokenError({});
       }
 
@@ -848,6 +1020,13 @@ export const make = Effect.gen(function* () {
         });
       }
 
+      if (row.value.expiresAt.epochMilliseconds <= observedAt.epochMilliseconds) {
+        return yield* new SessionTokenExpiredError({
+          sessionId: claims.sid,
+          expiresAt: row.value.expiresAt,
+          observedAt,
+        });
+      }
       return {
         sessionId: claims.sid,
         token,
@@ -858,6 +1037,7 @@ export const make = Effect.gen(function* () {
         scopes: claims.scopes,
         ...(claims.jkt ? { proofKeyThumbprint: claims.jkt } : {}),
         ...(claims.rtc ? { runtimeModeCeiling: claims.rtc } : {}),
+        ...(claims.mcpResource ? { mcpResource: claims.mcpResource } : {}),
       } satisfies VerifiedSession;
     },
   );
@@ -1083,6 +1263,7 @@ export const make = Effect.gen(function* () {
     cookieName,
     legacyCookieName,
     issue,
+    rotateMcpRefresh,
     verify,
     issueWebSocketToken,
     verifyWebSocketToken,

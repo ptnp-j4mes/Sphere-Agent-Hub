@@ -65,6 +65,7 @@ import { APP_BASE_NAME } from "~/branding";
 const TABS = [
   { id: "overview", label: "Overview", icon: LayoutDashboardIcon },
   { id: "runtime", label: "Runtime & Access", icon: CpuIcon },
+  { id: "autonomy", label: "Agent & Plugins", icon: BotIcon },
   { id: "skills", label: "Skills", icon: BookOpenIcon },
   { id: "hooks", label: "Hooks", icon: WorkflowIcon },
   { id: "mcp", label: "MCP Servers", icon: BlocksIcon },
@@ -75,6 +76,7 @@ const TABS = [
   { id: "worktrees", label: "Worktrees", icon: GitBranchIcon },
   { id: "audit", label: "Audit Log", icon: ShieldCheckIcon },
   { id: "diagnostics", label: "Diagnostics", icon: ActivityIcon },
+  { id: "observability", label: "Observability", icon: ActivityIcon },
 ] as const;
 import { type AgentTab } from "./agentManagerSettings.logic";
 type Overview = {
@@ -151,6 +153,8 @@ type Job = {
   file: string;
   kind: string;
   phase: string;
+  revision?: number;
+  recoveryState?: string;
   owner?: string;
   mode?: string;
   automationId?: string;
@@ -381,6 +385,428 @@ type Diagnostics = {
     probe: { state: string; tools: number; durationMs: number; at: string } | null;
   }[];
 };
+type ObservationMetric = {
+  samples: number;
+  p50Ms: number | null;
+  p95Ms: number | null;
+  maxMs: number | null;
+};
+type ObservationProgress = {
+  round: number;
+  operation: string;
+  ok: boolean;
+  at: string;
+  worker: boolean;
+};
+type Observation = {
+  version: 1;
+  at: string;
+  readiness: { local: string; remote: string; blockers: string[] };
+  backend: {
+    state: string;
+    checks: {
+      label: string;
+      expected: number;
+      status: number | null;
+      passed: boolean;
+      durationMs: number | null;
+    }[];
+  };
+  relay: {
+    state: string;
+    pending: number | null;
+    paired: boolean;
+    connectionAttempts?: number | null;
+    successfulConnections?: number | null;
+    disconnects?: number | null;
+    connectedSince?: string | null;
+    lastDisconnectedAt?: string | null;
+    lastProbeAt?: string | null;
+    lastProbePassed?: boolean | null;
+  };
+  oauth: {
+    state: string;
+    accessMode: string | null;
+    expiresAt: string | null;
+    activeClients: number | null;
+  };
+  runtime: {
+    state: string;
+    healthy: boolean;
+    heartbeatAt: string | null;
+    heartbeatAgeMs: number | null;
+    lastDispatchAt?: string | null;
+    lastSuccessAt?: string | null;
+    activeJobId?: string | null;
+    activeForMs?: number | null;
+  };
+  journal: {
+    available: boolean;
+    scope: string;
+    coverage: string;
+    counts?: Record<string, number> | null;
+    terminal?: number;
+    completionRate?: number | null;
+    oldestAutomaticQueueMs?: number | null;
+    latency?: { queue: ObservationMetric; elapsed: ObservationMetric };
+    capacity?: { active: number; activeLimit: number; archived: number; archiveLimit: number };
+    reasons?: Record<string, number>;
+    recent: {
+      id: string;
+      phase: string;
+      kind: string;
+      operation: string | null;
+      accessMode: string;
+      reason: string | null;
+      queueMs: number | null;
+      elapsedMs: number | null;
+      ageMs: number | null;
+      updatedAt: string | null;
+      progress: ObservationProgress[];
+    }[];
+  };
+  mcpCalls: {
+    available: boolean;
+    scope: string;
+    counts?: Record<string, number>;
+    latency?: ObservationMetric;
+    responseSuccessRate?: number | null;
+    capped?: boolean;
+    limit?: number;
+  };
+};
+const observedMs = (n: number | null | undefined) =>
+  n == null ? "Not measured" : n < 1000 ? n + " ms" : (n / 1000).toFixed(1) + " s";
+const observedDate = (v: string | null | undefined) =>
+  v ? new Date(v).toLocaleString() : "Not observed";
+const observedRate = (n: number | null | undefined) =>
+  n == null ? "No samples" : (n * 100).toFixed(1) + "%";
+const observedLabel = (v: string) => v.replaceAll("_", " ").replaceAll("-", " ");
+function ObservationProgressRows({ progress }: { progress: ObservationProgress[] }) {
+  return (
+    <div className="space-y-1">
+      {progress.map((step, i) => (
+        <div key={i} className="flex flex-wrap items-center gap-2 text-xs">
+          <Badge variant={step.ok ? "success" : "warning"}>{step.ok ? "Passed" : "Failed"}</Badge>
+          <span>
+            Round {step.round}
+            {step.worker ? " · worker" : ""} · {observedLabel(step.operation)}
+          </span>
+          <span className="text-muted-foreground">{observedDate(step.at)}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+function ObservabilityPanel(p: ContextProps) {
+  const [live, setLive] = useState(true);
+  const { data, failed } = useHistoryData<Observation>(p, "observability", {}, true, live);
+  if (failed)
+    return <Empty>Observation unavailable. Refresh before trusting previous status.</Empty>;
+  if (!data) return <Empty>Collecting runtime evidence…</Empty>;
+  const c = data.journal.counts;
+  const metrics = data.journal.latency;
+  const calls = data.mcpCalls;
+  return (
+    <>
+      <SettingsSection
+        title="Native MCP readiness"
+        headerAction={
+          <div className="flex items-center gap-2">
+            <Text>Live</Text>
+            <Switch
+              aria-label="Live observability refresh"
+              checked={live}
+              onCheckedChange={setLive}
+            />
+          </div>
+        }
+      >
+        <Box>
+          <Text>
+            Snapshot: {observedDate(data.at)} ·{" "}
+            {live ? "Refresh every 5 s while open" : "Manual refresh"}. Readiness is local evidence,
+            not a live ChatGPT connection test.
+          </Text>
+        </Box>
+        {(
+          [
+            ["Local execution", data.readiness.local],
+            ["Remote execution", data.readiness.remote],
+          ] as const
+        ).map(([label, state]) => (
+          <SettingsRow
+            key={label}
+            title={label}
+            description={
+              state === "ready"
+                ? "Observed prerequisites passed"
+                : "One or more prerequisites unavailable"
+            }
+            control={
+              <Badge variant={state === "ready" ? "success" : "warning"}>
+                {observedLabel(state)}
+              </Badge>
+            }
+          />
+        ))}
+        {data.readiness.blockers.length > 0 && (
+          <Box>
+            <Text>Check: {data.readiness.blockers.map(observedLabel).join(" · ")}</Text>
+          </Box>
+        )}
+        {data.backend.checks.map((check) => (
+          <SettingsRow
+            key={check.label}
+            title={check.label}
+            description={
+              "HTTP " +
+              (check.status ?? "—") +
+              " · expected " +
+              check.expected +
+              " · " +
+              observedMs(check.durationMs)
+            }
+            control={
+              <Badge variant={check.passed ? "success" : "warning"}>
+                {check.passed ? "Passed" : "Check required"}
+              </Badge>
+            }
+          />
+        ))}
+      </SettingsSection>
+      <SettingsSection title="Runtime and connection">
+        <SettingsRow
+          title="Scheduler"
+          description={
+            "Heartbeat " +
+            observedMs(data.runtime.heartbeatAgeMs) +
+            " ago · last dispatch " +
+            observedDate(data.runtime.lastDispatchAt)
+          }
+          control={
+            <Badge variant={data.runtime.healthy ? "success" : "warning"}>
+              {observedLabel(data.runtime.state)}
+            </Badge>
+          }
+        />
+        <SettingsRow
+          title="OAuth grant"
+          description={
+            (data.oauth.accessMode ?? "No active grant") +
+            " · expiry " +
+            observedDate(data.oauth.expiresAt)
+          }
+          control={
+            <Badge variant={data.oauth.state === "granted" ? "success" : "secondary"}>
+              {observedLabel(data.oauth.state)}
+            </Badge>
+          }
+        />
+        <SettingsRow
+          title="Native relay"
+          description={
+            "Pending " +
+            (data.relay.pending ?? "—") +
+            " · connected since " +
+            observedDate(data.relay.connectedSince)
+          }
+          control={
+            <Badge variant={data.relay.state === "connected" ? "success" : "secondary"}>
+              {observedLabel(data.relay.state)}
+            </Badge>
+          }
+        />
+        <SettingsRow
+          title="Connection attempts / successful / disconnects"
+          description={
+            (data.relay.connectionAttempts ?? "—") +
+            " / " +
+            (data.relay.successfulConnections ?? "—") +
+            " / " +
+            (data.relay.disconnects ?? "—") +
+            " since controller start"
+          }
+          control={
+            <Button variant="outline" size="sm" onClick={() => p.go("diagnostics")}>
+              Diagnostics
+            </Button>
+          }
+        />
+        <Box>
+          <Text>
+            Last disconnect: {observedDate(data.relay.lastDisconnectedAt)} · backend probe:{" "}
+            {data.relay.lastProbePassed == null
+              ? "Not observed"
+              : data.relay.lastProbePassed
+                ? "Passed"
+                : "Failed"}{" "}
+            at {observedDate(data.relay.lastProbeAt)}
+          </Text>
+        </Box>
+      </SettingsSection>
+      <SettingsSection title="Job journal">
+        <Box>
+          <Text>
+            Scope: {observedLabel(data.journal.scope)} · active journal only. Historical archives
+            are excluded from performance statistics.
+          </Text>
+        </Box>
+        {c ? (
+          <>
+            <Box>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                {(
+                  [
+                    ["Running", c.running],
+                    ["Auto queue", c.queuedAutomatic],
+                    ["Approval", c.awaitingApproval],
+                    ["Stale grant", c.staleGrant],
+                    ["Waiting remote", c.waitingRemote],
+                    ["Post-hook pending", c.postPending],
+                    ["Recovery required", c.recoveryRequired],
+                    ["Completed", c.completed],
+                    ["Failed / blocked", (c.failed ?? 0) + (c.blocked ?? 0)],
+                    ["Cancelled / rejected", (c.cancelled ?? 0) + (c.rejected ?? 0)],
+                  ] as const
+                ).map(([label, n]) => (
+                  <div key={label} className="rounded-lg border border-border/60 p-3">
+                    <Text>{label}</Text>
+                    <div className="mt-1 text-xl font-semibold tabular-nums">{n}</div>
+                  </div>
+                ))}
+              </div>
+            </Box>
+            <SettingsRow
+              title="Terminal completion rate"
+              description={(data.journal.terminal ?? 0) + " settled jobs · not model correctness"}
+              control={
+                <span className="tabular-nums">{observedRate(data.journal.completionRate)}</span>
+              }
+            />
+            <SettingsRow
+              title="Queue p95 / elapsed p95"
+              description={
+                (metrics?.queue.samples ?? 0) +
+                " queue samples · " +
+                (metrics?.elapsed.samples ?? 0) +
+                " elapsed samples"
+              }
+              control={
+                <span className="text-sm tabular-nums">
+                  {observedMs(metrics?.queue.p95Ms)} / {observedMs(metrics?.elapsed.p95Ms)}
+                </span>
+              }
+            />
+            <SettingsRow
+              title="Oldest automatic queue"
+              description={
+                data.runtime.activeJobId ? "A job is running" : "No active job in this scope"
+              }
+              control={<span>{observedMs(data.journal.oldestAutomaticQueueMs)}</span>}
+            />
+            {data.journal.capacity && (
+              <SettingsRow
+                title="Host journal capacity"
+                description="All workspace records; counts only"
+                control={
+                  <span className="text-sm tabular-nums">
+                    {data.journal.capacity.active}/{data.journal.capacity.activeLimit} active ·{" "}
+                    {data.journal.capacity.archived}/{data.journal.capacity.archiveLimit} archived
+                  </span>
+                }
+              />
+            )}
+            {Object.entries(data.journal.reasons ?? {}).map(([reason, n]) => (
+              <SettingsRow
+                key={reason}
+                title={observedLabel(reason)}
+                control={<Badge variant="outline">{n}</Badge>}
+              />
+            ))}
+          </>
+        ) : (
+          <Empty>Journal unavailable.</Empty>
+        )}
+      </SettingsSection>
+      <SettingsSection title="MCP call metrics">
+        <Box>
+          <Text>
+            Host-wide aggregate of recorded tool calls in the last 24 hours (up to{" "}
+            {calls.limit ?? 2000}). Tool response success is not job success. Transport failures
+            before recording are excluded.{calls.capped ? " Sample cap reached." : ""}
+          </Text>
+        </Box>
+        {calls.available && calls.counts ? (
+          <>
+            <SettingsRow
+              title="Responses"
+              description={
+                (calls.counts.completed ?? 0) +
+                " completed · " +
+                (calls.counts.failed ?? 0) +
+                " failed · " +
+                (calls.counts.interrupted ?? 0) +
+                " interrupted · " +
+                (calls.counts.running ?? 0) +
+                " running"
+              }
+              control={<span>{observedRate(calls.responseSuccessRate)}</span>}
+            />
+            <SettingsRow
+              title="Call p50 / p95"
+              description={(calls.latency?.samples ?? 0) + " timed responses"}
+              control={
+                <span className="text-sm tabular-nums">
+                  {observedMs(calls.latency?.p50Ms)} / {observedMs(calls.latency?.p95Ms)}
+                </span>
+              }
+            />
+          </>
+        ) : (
+          <Empty>History metrics unavailable.</Empty>
+        )}
+      </SettingsSection>
+      <SettingsSection
+        title="Recent jobs"
+        headerAction={
+          <Button variant="outline" size="sm" onClick={() => p.go("runtime")}>
+            Review jobs
+          </Button>
+        }
+      >
+        {!data.journal.recent.length && <Empty>No jobs in this scope.</Empty>}
+        {data.journal.recent.map((job) => (
+          <Box key={job.id}>
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge variant={job.reason ? "warning" : "secondary"}>
+                {observedLabel(job.phase)}
+              </Badge>
+              <span className="text-sm font-medium">
+                {observedLabel(job.operation ?? job.kind)}
+              </span>
+              <Text>{job.accessMode}</Text>
+            </div>
+            <code className="block break-all text-xs text-muted-foreground">{job.id}</code>
+            <Text>
+              {observedDate(job.updatedAt)} · queue {observedMs(job.queueMs)} · elapsed{" "}
+              {observedMs(job.elapsedMs)}
+            </Text>
+            {job.reason && <Text>Review: {observedLabel(job.reason)}</Text>}
+            {job.progress.length > 0 && (
+              <details>
+                <summary className="cursor-pointer text-sm">
+                  Agent progress ({job.progress.length})
+                </summary>
+                <ObservationProgressRows progress={job.progress} />
+              </details>
+            )}
+          </Box>
+        ))}
+      </SettingsSection>
+    </>
+  );
+}
 function DiagnosticsPanel(p: ContextProps) {
   const { data } = useData<Diagnostics>(p, "diagnostics");
   if (!data) return <Empty>Checking local MCP readiness…</Empty>;
@@ -526,6 +952,132 @@ function DiagnosticsPanel(p: ContextProps) {
           />
         ))}
         {!data.servers.length && <Empty>No configured servers.</Empty>}
+      </SettingsSection>
+    </>
+  );
+}
+type AutonomyPolicy = { version: 1; enabled: boolean; provider: "ollama" | "mlx"; model: string };
+type AutonomyData = { config: AutonomyPolicy; revision: string };
+type PluginData = {
+  builtins: { id: string; version: number; operations: string[] }[];
+  plugins: unknown[];
+  revision: string;
+};
+function AutonomyPanel(p: ContextProps) {
+  const { data: policy } = useData<AutonomyData>(p, "autonomy");
+  const { data: registry } = useData<PluginData>(p, "plugins");
+  if (!policy || !registry) return <Empty>Loading local agent policy…</Empty>;
+  return (
+    <AutonomyEditor
+      key={policy.revision + registry.revision}
+      {...p}
+      policy={policy}
+      registry={registry}
+    />
+  );
+}
+function AutonomyEditor(p: ContextProps & { policy: AutonomyData; registry: PluginData }) {
+  const [enabled, setEnabled] = useState(p.policy.config.enabled);
+  const [provider, setProvider] = useState(p.policy.config.provider);
+  const [model, setModel] = useState(p.policy.config.model);
+  const [plugins, setPlugins] = useState(() => JSON.stringify(p.registry.plugins, null, 2));
+  const locked = p.locked || !p.overview.root;
+  return (
+    <>
+      <SettingsSection title="Native agent loop">
+        <SettingsRow
+          title="Enable local model"
+          description="Optional. MCP-driven workflows and explicit workers do not need a local model."
+          control={<Switch checked={enabled} disabled={locked} onCheckedChange={setEnabled} />}
+        />
+        <Box>
+          <label htmlFor="agent-local-provider" className="block text-xs font-medium">
+            Local provider
+          </label>
+          <select
+            className="w-full rounded-md border bg-background px-3 py-2 text-sm"
+            id="agent-local-provider"
+            value={provider}
+            disabled={locked}
+            onChange={(e) => setProvider(e.target.value as AutonomyPolicy["provider"])}
+          >
+            <option value="ollama">Ollama — loopback :11434</option>
+            <option value="mlx">MLX — loopback :8080</option>
+          </select>
+          <label htmlFor="agent-local-model" className="block text-xs font-medium">
+            Model name
+          </label>
+          <Input
+            nativeInput
+            id="agent-local-model"
+            value={model}
+            placeholder="Installed model name"
+            disabled={locked}
+            onChange={(e) => setModel(e.target.value)}
+          />
+          <Text>
+            Only bounded read-only workspace context is available to the model. File writes, shell
+            commands and external calls remain separate authorized MCP jobs. A configured model
+            server must already be running locally and be trusted. Host-configured command hooks may
+            still run locally.
+          </Text>
+          <Button
+            size="sm"
+            disabled={locked || !model.trim()}
+            onClick={() =>
+              void p.change("autonomy-save", {
+                revision: p.policy.revision,
+                config: { version: 1, enabled, provider, model: model.trim() },
+              })
+            }
+          >
+            Save agent policy
+          </Button>
+          {locked && (
+            <Text>Revoke remote access and finish active work before editing local policy.</Text>
+          )}
+        </Box>
+      </SettingsSection>
+      <SettingsSection title="Built-in agent modules">
+        {p.registry.builtins.map((plugin) => (
+          <SettingsRow
+            key={plugin.id}
+            title={plugin.id}
+            description={plugin.operations.join(", ")}
+            control={<Badge variant="secondary">v{plugin.version}</Badge>}
+          />
+        ))}
+      </SettingsSection>
+      <SettingsSection title="Local workflow plugins">
+        <Box>
+          <Text>
+            Declarative JSON only. Each plugin contains a unique id, version 1, description and 1–8
+            allowlisted read-only requests. No dynamic JavaScript or embedded commands.
+            Host-configured hooks still apply.
+          </Text>
+          <Textarea
+            aria-label="Local workflow plugins JSON"
+            className="min-h-44"
+            value={plugins}
+            disabled={locked}
+            onChange={(e) => setPlugins(e.target.value)}
+          />
+          <Button
+            size="sm"
+            disabled={locked}
+            onClick={() => {
+              try {
+                const parsed: unknown = JSON.parse(plugins);
+                if (!Array.isArray(parsed)) throw Error("Enter a JSON array of workflow plugins.");
+                void p.change("plugins-save", { revision: p.registry.revision, plugins: parsed });
+              } catch (e) {
+                p.report(e);
+              }
+            }}
+          >
+            Save workflow plugins
+          </Button>
+        </Box>
       </SettingsSection>
     </>
   );
@@ -1168,6 +1720,10 @@ type HistoryEvent = {
   execution?: Record<string, unknown> & {
     phase?: string;
     checkpointId?: string;
+    observedStartedAt?: string;
+    observedFinishedAt?: string;
+    recoveryState?: string;
+    agentProgress?: ObservationProgress[];
     fileActivity?: {
       scope: string;
       limited: boolean;
@@ -1479,6 +2035,22 @@ function HistoryEventRow({ event }: { event: HistoryEvent }) {
                 </span>
               )}
             </div>
+          )}
+          {event.execution?.observedFinishedAt && (
+            <p className="mt-2 text-xs text-muted-foreground">
+              Job finished {observedDate(event.execution.observedFinishedAt)}
+              {event.execution.recoveryState
+                ? " · " + observedLabel(event.execution.recoveryState)
+                : ""}
+            </p>
+          )}
+          {Boolean(event.execution?.agentProgress?.length) && (
+            <details className="mt-2 min-w-0 rounded-md border border-border/60 p-2">
+              <summary className="cursor-pointer text-xs font-medium">
+                Agent execution progress · {event.execution?.agentProgress?.length} steps
+              </summary>
+              <ObservationProgressRows progress={event.execution?.agentProgress ?? []} />
+            </details>
           )}
           {event.execution?.fileActivity && (
             <details
@@ -3033,13 +3605,54 @@ function RuntimePanel(p: ContextProps) {
           <Box>
             <div className="flex flex-wrap items-center gap-2">
               <Badge variant="secondary">{job.phase}</Badge>
+              {job.recoveryState && (
+                <Badge variant="outline">{job.recoveryState.replaceAll("_", " ")}</Badge>
+              )}
               <span className="text-sm font-medium">{job.goal}</span>
             </div>
             <Text>
               Review exact request, source, plan and proposed changes below before approving.
             </Text>
             <Details value={job} />
+            {job.recoveryState === "needs_reconciliation" && (
+              <Text>
+                Inspect possible side effects before starting new work. This job will not replay
+                automatically.
+              </Text>
+            )}
             <Buttons>
+              {job.recoveryState === "needs_reapproval" && typeof job.revision === "number" && (
+                <Button
+                  size="sm"
+                  disabled={
+                    actionBusy ||
+                    !!state?.active ||
+                    state?.config?.accessMode !== "full-access" ||
+                    state?.config?.remoteSession !== job.owner
+                  }
+                  onClick={() =>
+                    void action("resume-unstarted", { id: job.id, expectedRevision: job.revision })
+                  }
+                >
+                  Reapprove and resume
+                </Button>
+              )}
+              {["needs_reapproval", "needs_reconciliation"].includes(job.recoveryState ?? "") &&
+                typeof job.revision === "number" && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={actionBusy || !!state?.active}
+                    onClick={() =>
+                      void action("acknowledge-recovery", {
+                        id: job.id,
+                        expectedRevision: job.revision,
+                      })
+                    }
+                  >
+                    Close review without replay
+                  </Button>
+                )}
               {step && (
                 <Button
                   size="sm"
@@ -3313,8 +3926,12 @@ function AgentTabContent(p: ContextProps & { tab: AgentTab }) {
       return <OverviewPanel {...p} />;
     case "diagnostics":
       return <DiagnosticsPanel {...p} />;
+    case "observability":
+      return <ObservabilityPanel {...p} />;
     case "runtime":
       return <RuntimePanel {...p} />;
+    case "autonomy":
+      return <AutonomyPanel {...p} />;
     case "skills":
       return <SkillsPanel {...p} />;
     case "hooks":

@@ -1,4 +1,4 @@
-name: Agent Hub signed release (macOS ARM64)
+name: Agent Hub signed release candidate (macOS ARM64)
 on:
   push:
     tags:
@@ -15,7 +15,7 @@ jobs:
   build:
     if: github.repository == 'ptnp-j4mes/T3-Agent-Hub' && github.event.repository.private == false
     runs-on: macos-15
-    timeout-minutes: 45
+    timeout-minutes: 90
     environment: agent-hub-release
     steps:
       # Match the upstream sparse checkout; vendored .repos contains orphan gitlinks.
@@ -36,6 +36,14 @@ jobs:
           git sparse-checkout set --no-cone '/*' '!/.repos/'
           git checkout --detach FETCH_HEAD
           [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+      - name: Require release commit on main
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          relation="$(gh api "repos/$GITHUB_REPOSITORY/compare/$GITHUB_SHA...main" --jq .status)"
+          [[ "$relation" == ahead || "$relation" == identical ]]
       - name: Validate version, architecture and signing prerequisites
         shell: bash
         env:
@@ -76,8 +84,14 @@ jobs:
         run: |
           npm test --prefix integrations/harness
           npm test --prefix integrations/relay
-          vp test run apps/desktop/src/updates/agentHubRelease.test.ts apps/desktop/src/updates/DesktopUpdates.test.ts apps/desktop/src/updates/DesktopRemoteUpdates.test.ts scripts/build-desktop-artifact.test.ts
-          node --test integrations/harness/conversation-history.test.mjs
+          node --test integrations/desktop-commander/*.test.mjs
+          node --test scripts/verify-agent-hub-release.test.mjs scripts/verify-agent-hub-promotion.test.mjs
+          vp test run apps/server/src/mcp apps/server/src/auth apps/desktop/src/updates scripts/build-desktop-artifact.test.ts
+      - name: Native reliability release gates
+        run: |
+          T3_P7_STRESS=1 node --test integrations/harness/p7-stress.test.mjs
+          T3_P7_STRESS=1 node --test integrations/relay/p7-load.test.mjs
+          T3_P7_STRESS=1 vp test run apps/server/src/mcp/toolkits/harness/native-http-parity.test.ts
       - name: Build signed, notarized release
         shell: bash
         env:
@@ -106,7 +120,14 @@ jobs:
           node scripts/verify-agent-hub-release.mjs "$directory" "$version" "$GITHUB_REPOSITORY"
           hdiutil verify "$dmg"
           extracted="$(mktemp -d "$RUNNER_TEMP/agent-hub-verification.XXXXXX")"
-          trap 'rm -rf "$extracted"' EXIT
+          mounted="$(mktemp -d "$RUNNER_TEMP/agent-hub-dmg.XXXXXX")"
+          attached=0
+          cleanup() {
+            if [[ "$attached" == 1 ]]; then hdiutil detach "$mounted" || true; fi
+            rm -rf "$extracted"
+            rmdir "$mounted" 2>/dev/null || true
+          }
+          trap cleanup EXIT
           ditto -x -k "$zip" "$extracted"
           app="$extracted/T3 Agent Hub.app"
           [[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Contents/Info.plist")" == local.t3.agenthub ]]
@@ -116,18 +137,38 @@ jobs:
           xcrun stapler validate "$app"
           spctl --assess --type execute --verbose "$app"
           node scripts/verify-agent-hub-release.mjs "$directory" "$version" "$GITHUB_REPOSITORY" "$app/Contents/Resources/app-update.yml"
+          hdiutil attach -readonly -nobrowse -mountpoint "$mounted" "$dmg"
+          attached=1
+          dmg_app="$mounted/T3 Agent Hub.app"
+          [[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$dmg_app/Contents/Info.plist")" == local.t3.agenthub ]]
+          [[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$dmg_app/Contents/Info.plist")" == "$version" ]]
+          codesign --verify --deep --strict "$dmg_app"
+          codesign -dv --verbose=4 "$dmg_app" 2>&1 | grep '^Authority=Developer ID Application:'
+          [[ "$(codesign -dv --verbose=4 "$app" 2>&1 | grep '^CDHash=')" == "$(codesign -dv --verbose=4 "$dmg_app" 2>&1 | grep '^CDHash=')" ]]
+          xcrun stapler validate "$dmg_app"
+          spctl --assess --type execute --verbose "$dmg_app"
+          hdiutil detach "$mounted"
+          attached=0
           T3_AGENT_HUB_TEST_APP="$app" node integrations/harness/mcp-history-shortcut-smoke.mjs
+          T3_AGENT_HUB_TEST_APP="$app" T3_SCOPED_RELAY=1 python3 integrations/harness/mcp-smoke.py
+          printf '%s\n' "$GITHUB_SHA" > "$directory/RELEASE-COMMIT"
+          printf '%s:%s\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > "$directory/RELEASE-RUN"
+          (cd "$directory" && shasum -a 256 "T3-Agent-Hub-$version-arm64.dmg" "T3-Agent-Hub-$version-arm64.zip" "T3-Agent-Hub-$version-arm64.dmg.blockmap" "T3-Agent-Hub-$version-arm64.zip.blockmap" latest-mac.yml RELEASE-COMMIT RELEASE-RUN > SHA256SUMS)
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: verified-agent-hub-release
+          name: verified-agent-hub-release-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/agent-hub-release/T3-Agent-Hub-*-arm64.dmg
             ${{ runner.temp }}/agent-hub-release/T3-Agent-Hub-*-arm64.zip
             ${{ runner.temp }}/agent-hub-release/*.blockmap
             ${{ runner.temp }}/agent-hub-release/latest-mac.yml
+            ${{ runner.temp }}/agent-hub-release/RELEASE-COMMIT
+            ${{ runner.temp }}/agent-hub-release/RELEASE-RUN
+            ${{ runner.temp }}/agent-hub-release/SHA256SUMS
           if-no-files-found: error
+          retention-days: 30
 
-  publish:
+  draft:
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -136,9 +177,9 @@ jobs:
     steps:
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
-          name: verified-agent-hub-release
+          name: verified-agent-hub-release-${{ github.run_attempt }}
           path: release
-      - name: Publish verified release from draft
+      - name: Create verified draft without changing the live update feed
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -150,9 +191,13 @@ jobs:
           test -f "release/latest-mac.yml"
           test -f "release/T3-Agent-Hub-$version-arm64.zip"
           test -f "release/T3-Agent-Hub-$version-arm64.dmg"
+          [[ "$(cat release/RELEASE-COMMIT)" == "$GITHUB_SHA" ]]
+          [[ "$(cat release/RELEASE-RUN)" == "$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT" ]]
+          (cd release && sha256sum -c SHA256SUMS)
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)" == "$GITHUB_SHA" ]]
           if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "::error::Release tag already exists; inspect it before retrying."
             exit 1
           fi
           gh release create "$GITHUB_REF_NAME" release/* --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "T3 Agent Hub $version" --generate-notes
-          gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+          echo "Candidate draft prepared; production promotion is a separate reviewed workflow." >> "$GITHUB_STEP_SUMMARY"

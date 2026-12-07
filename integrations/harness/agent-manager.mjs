@@ -30,7 +30,13 @@ import {
   validateExternalConfig,
 } from "./external-mcp.mjs";
 import { validateHookConfig } from "./agent-hooks.mjs";
+import { readAutonomyConfig, validateAutonomyConfig } from "./agent-autonomy.mjs";
+import { BUILTIN_PLUGINS, readPlugins, validatePlugins } from "./agent-plugins.mjs";
+import { normalize } from "./agent-runtime.mjs";
+import { observeRuntime } from "./runtime-observability.mjs";
 const WRITES = new Set([
+  "autonomy-save",
+  "plugins-save",
   "skill-toggle",
   "skill-root-add",
   "skill-root-remove",
@@ -73,6 +79,30 @@ export async function managerAction(controller, operation, input = {}, options =
     async (cfg, commit) => {
       const root = cfg?.root ?? null;
       const skillOptions = { home, folder };
+      if (operation === "observability") return observeRuntime(controller, cfg, options);
+      if (operation === "autonomy" || operation === "autonomy-save") {
+        const current = await readAutonomyConfig(folder, root);
+        if (operation === "autonomy") return { config: current, revision: revision(current) };
+        requireRevision(input, current);
+        if (!root) throw Error("Choose a workspace before configuring autonomy");
+        const next = validateAutonomyConfig({ ...input.config, workspace: root });
+        await commit(() => atomicJSON(path.join(folder, "agent-autonomy.json"), next));
+        return { saved: true };
+      }
+      if (operation === "plugins" || operation === "plugins-save") {
+        const current = await readPlugins(folder, normalize, root);
+        if (operation === "plugins")
+          return { builtins: BUILTIN_PLUGINS, plugins: current, revision: revision(current) };
+        requireRevision(input, current);
+        if (!root) throw Error("Choose a workspace before configuring plugins");
+        const plugins = validatePlugins({ version: 1, plugins: input.plugins }, normalize);
+        const next = { version: 1, workspace: root, plugins };
+        if (Buffer.byteLength(JSON.stringify(next)) > 64 * 1024)
+          throw Error("Plugin registry too large");
+        await commit(() => atomicJSON(path.join(folder, "agent-plugins.json"), next));
+        return { saved: true };
+      }
+
       if (operation === "diagnostics" || operation === "mcp-probe") {
         const config = await readExternalConfig(folder);
         const stored = (await readPrivateJson(folder, "mcp-diagnostics.json")) ?? {};

@@ -1,23 +1,179 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-src 'none'"><title>T3 Agent Manager</title><link rel="stylesheet" href="harness.css"></head><body>
-<header><div><small>T3 AGENT HUB / COMMANDER ENGINE</small><h1>Agent Manager</h1><p>Manage the local runtime, agent tools, skills and execution policies.</p></div><span id="runtime">MCP Driven</span></header>
-<nav id="manager-nav" aria-label="Agent Manager sections">
-<button type="button" data-section="overview">Overview</button>
-<button type="button" data-section="runtime">Runtime &amp; Access</button>
-<button type="button" data-section="skills">Skills</button>
-<button type="button" data-section="hooks">Hooks</button>
-<button type="button" data-section="mcp">MCP Servers</button>
-<button type="button" data-section="context">Context</button>
-<button type="button" data-section="tasks">Tasks</button>
-<button type="button" data-section="checkpoints">Checkpoints</button>
-<button type="button" data-section="worktrees">Worktrees</button>
-<button type="button" data-section="audit">Audit Log</button>
-</nav>
-<div id="manager-panel" hidden><div class="manager-heading"><div><h2 id="manager-title">Overview</h2><p id="manager-description" class="hint"></p></div><button id="manager-refresh" class="secondary">Refresh</button></div><div id="manager-policy" class="manager-notice" hidden></div><div id="manager-content"></div><p id="manager-message" role="status"></p></div>
-<main id="runtime-panel">
-<aside><section><h2>Runtime profile</h2><label>Workspace<div id="root" class="value">Not configured</div></label><button id="pick" class="secondary">Choose workspace</button>
-<label>Runtime<select id="provider"><option value="mcp-driven">MCP Driven (ChatGPT, no API key)</option><option value="claude-sdk">Claude Agent SDK</option><option value="openrouter">OpenRouter · direct API</option><option value="ollama">Ollama · localhost:11434</option><option value="mlx">MLX · localhost:8080</option></select></label>
-<label id="modellabel" hidden>Exact model ID<input id="model" placeholder="Provider model ID" spellcheck="false"></label><label id="keylabel" hidden>API key<input type="password" id="key" autocomplete="off" placeholder="Stored in local encrypted storage"></label><button id="save">Save profile</button><p class="hint">MCP Driven uses the MIT-derived T3 Commander Engine for exact edits, line reads, search and fuzzy suggestions. No model or login required.</p></section>
-<section><h2>Remote access</h2><p id="grant-status" class="hint">Not granted</p><p id="scheduler-status" class="hint" role="status"></p><button id="clients" class="secondary">Load MCP sessions</button><select id="session"><option value="">Select a session</option></select><div class="actions"><button id="grant">Supervised access</button><button id="grant-full-access">Full Access</button><button id="revoke" class="secondary">Revoke</button><button id="close-dc" class="secondary">Close DC session</button></div><p class="hint">Supervised access requires per-operation approval. Full Access runs requests and shares results automatically for one trusted Full Access OAuth client. Revoke at any time. Full Access resets when T3 exits or restarts.</p></section></aside>
-<article><section><h2>New task</h2><label>Task type<select id="kind"><option value="analyze">Read-only analysis</option><option value="edit">Propose file edit</option></select></label><label>Relative file<input id="file" placeholder="src/example.ts" spellcheck="false"></label><label>Goal<textarea id="goal" rows="3" placeholder="Describe the expected outcome and business rules"></textarea></label><button id="create">Queue task</button></section>
-<section><div class="top"><h2>Task journal</h2><button id="refresh" class="secondary">Refresh</button></div><select id="jobs"><option value="">Choose a task</option></select><div id="detail" hidden><div class="top"><h3 id="phase"></h3><span id="jobfile"></span></div><p id="taskgoal"></p><div id="plan" class="artifact" hidden></div><div id="summary" class="artifact" hidden></div><div id="snapshot" hidden><h3>Source snapshot to review before sharing</h3><pre id="snapshot-text"></pre><p class="hint" id="snapshot-hash"></p></div><div id="review" hidden><h3>Exact replacement review</h3><div class="comparison"><div><small>Original</small><pre id="original"></pre></div><div><small>Proposed</small><pre id="proposed"></pre></div></div><p id="hash" class="hint"></p></div><p id="evidence" class="hint"></p><p id="waiting" class="hint" hidden></p><div class="actions"><button id="next">Advance</button><button id="reject" class="secondary">Reject</button><button id="share" class="secondary" hidden>Share reviewed result</button><button id="cancel" class="secondary" hidden>Cancel running stage</button></div></div></section>
-<p id="message" role="status"></p></article></main><footer>Preview · supervised or Full Access · local OS permissions, not an OS sandbox · no model or agent CLI in MCP Driven</footer><script src="harness.js"></script><script src="agent-manager.js"></script></body></html>
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-src 'none'"
+    />
+    <title>T3 Agent Manager</title>
+    <link rel="stylesheet" href="harness.css" />
+  </head>
+  <body>
+    <header>
+      <div>
+        <small>T3 AGENT HUB / COMMANDER ENGINE</small>
+        <h1>Agent Manager</h1>
+        <p>Manage the local runtime, agent tools, skills and execution policies.</p>
+      </div>
+      <span id="runtime">MCP Driven</span>
+    </header>
+    <nav id="manager-nav" aria-label="Agent Manager sections">
+      <button type="button" data-section="overview">Overview</button>
+      <button type="button" data-section="runtime">Runtime &amp; Access</button>
+      <button type="button" data-section="autonomy">Agent &amp; Plugins</button>
+      <button type="button" data-section="skills">Skills</button>
+      <button type="button" data-section="hooks">Hooks</button>
+      <button type="button" data-section="mcp">MCP Servers</button>
+      <button type="button" data-section="context">Context</button>
+      <button type="button" data-section="tasks">Tasks</button>
+      <button type="button" data-section="checkpoints">Checkpoints</button>
+      <button type="button" data-section="worktrees">Worktrees</button>
+      <button type="button" data-section="audit">Audit Log</button>
+      <button type="button" data-section="observability">Observability</button>
+    </nav>
+    <div id="manager-panel" hidden>
+      <div class="manager-heading">
+        <div>
+          <h2 id="manager-title">Overview</h2>
+          <p id="manager-description" class="hint"></p>
+        </div>
+        <button id="manager-refresh" class="secondary">Refresh</button>
+      </div>
+      <div id="manager-policy" class="manager-notice" hidden></div>
+      <div id="manager-content"></div>
+      <p id="manager-message" role="status"></p>
+    </div>
+    <main id="runtime-panel">
+      <aside>
+        <section>
+          <h2>Runtime profile</h2>
+          <label
+            >Workspace
+            <div id="root" class="value">Not configured</div></label
+          ><button id="pick" class="secondary">Choose workspace</button>
+          <label
+            >Runtime<select id="provider">
+              <option value="mcp-driven">MCP Driven (ChatGPT, no API key)</option>
+              <option value="claude-sdk">Claude Agent SDK</option>
+              <option value="openrouter">OpenRouter · direct API</option>
+              <option value="ollama">Ollama · localhost:11434</option>
+              <option value="mlx">MLX · localhost:8080</option>
+            </select></label
+          >
+          <label id="modellabel" hidden
+            >Exact model ID<input
+              id="model"
+              placeholder="Provider model ID"
+              spellcheck="false" /></label
+          ><label id="keylabel" hidden
+            >API key<input
+              type="password"
+              id="key"
+              autocomplete="off"
+              placeholder="Stored in local encrypted storage" /></label
+          ><button id="save">Save profile</button>
+          <p class="hint">
+            MCP Driven uses the MIT-derived T3 Commander Engine for exact edits, line reads, search
+            and fuzzy suggestions. No model or login required.
+          </p>
+        </section>
+        <section>
+          <h2>Remote access</h2>
+          <p id="grant-status" class="hint">Not granted</p>
+          <p id="scheduler-status" class="hint" role="status"></p>
+          <button id="clients" class="secondary">Load MCP sessions</button
+          ><select id="session">
+            <option value="">Select a session</option>
+          </select>
+          <div class="actions">
+            <button id="grant">Supervised access</button
+            ><button id="grant-full-access">Full Access</button
+            ><button id="revoke" class="secondary">Revoke</button
+            ><button id="close-dc" class="secondary">Close DC session</button>
+          </div>
+          <p class="hint">
+            Supervised access requires per-operation approval. Full Access runs requests and shares
+            results automatically for one trusted Full Access OAuth client. Revoke at any time. Full
+            Access resets when T3 exits or restarts.
+          </p>
+        </section>
+      </aside>
+      <article>
+        <section>
+          <h2>New task</h2>
+          <label
+            >Task type<select id="kind">
+              <option value="analyze">Read-only analysis</option>
+              <option value="edit">Propose file edit</option>
+            </select></label
+          ><label
+            >Relative file<input id="file" placeholder="src/example.ts" spellcheck="false" /></label
+          ><label
+            >Goal<textarea
+              id="goal"
+              rows="3"
+              placeholder="Describe the expected outcome and business rules"
+            ></textarea></label
+          ><button id="create">Queue task</button>
+        </section>
+        <section>
+          <div class="top">
+            <h2>Task journal</h2>
+            <button id="refresh" class="secondary">Refresh</button>
+          </div>
+          <select id="jobs">
+            <option value="">Choose a task</option>
+          </select>
+          <div id="detail" hidden>
+            <div class="top">
+              <h3 id="phase"></h3>
+              <span id="jobfile"></span>
+            </div>
+            <p id="taskgoal"></p>
+            <div id="plan" class="artifact" hidden></div>
+            <div id="summary" class="artifact" hidden></div>
+            <div id="snapshot" hidden>
+              <h3>Source snapshot to review before sharing</h3>
+              <pre id="snapshot-text"></pre>
+              <p class="hint" id="snapshot-hash"></p>
+            </div>
+            <div id="review" hidden>
+              <h3>Exact replacement review</h3>
+              <div class="comparison">
+                <div>
+                  <small>Original</small>
+                  <pre id="original"></pre>
+                </div>
+                <div>
+                  <small>Proposed</small>
+                  <pre id="proposed"></pre>
+                </div>
+              </div>
+              <p id="hash" class="hint"></p>
+            </div>
+            <p id="evidence" class="hint"></p>
+            <p id="waiting" class="hint" hidden></p>
+            <div class="actions">
+              <button id="next">Advance</button
+              ><button id="resume" hidden>Reapprove and resume</button
+              ><button id="ack-recovery" class="secondary" hidden>
+                Close review without replay</button
+              ><button id="reject" class="secondary">Reject</button
+              ><button id="share" class="secondary" hidden>Share reviewed result</button
+              ><button id="cancel" class="secondary" hidden>Cancel running stage</button>
+            </div>
+          </div>
+        </section>
+        <p id="message" role="status"></p>
+      </article>
+    </main>
+    <footer>
+      Preview · supervised or Full Access · local OS permissions, not an OS sandbox · no model or
+      agent CLI in MCP Driven
+    </footer>
+    <script src="harness.js"></script>
+    <script src="agent-manager.js"></script>
+  </body>
+</html>

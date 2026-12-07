@@ -122,7 +122,15 @@ it.effect("native DC MCP aliases queue owned requests without remote execution o
     const externalStatus = yield* call("t3_mcp_get_result", { id: externalId });
     expect(externalStatus.structuredContent).not.toHaveProperty("externalResult");
     expect((yield* call("t3_mcp_get_result", { id: externalId }, other)).isError).toBe(true);
-    expect((yield* call("t3_mcp_cancel", { id: externalId })).isError).toBe(true);
+    expect((yield* call("t3_mcp_cancel", { id: externalId }, other)).isError).toBe(true);
+    expect((yield* call("t3_mcp_cancel", { id: externalId }, readOnly)).isError).toBe(true);
+    const cancelledExternalId = yield* call("t3_mcp_cancel", { id: externalId });
+    expect(cancelledExternalId.isError).not.toBe(true);
+    expect(cancelledExternalId.structuredContent).toMatchObject({
+      id: externalId,
+      phase: "cancelled",
+      recoveryState: "cancelled_before_start",
+    });
     const externalCall = yield* call("t3_mcp_call", {
       server: "firecrawl",
       tool: "firecrawl_scrape",
@@ -151,7 +159,15 @@ it.effect("native DC MCP aliases queue owned requests without remote execution o
       (yield* call("t3_agent_get_result", { id: agentId })).structuredContent,
     ).not.toHaveProperty("agentResult");
     expect((yield* call("t3_agent_get_result", { id: agentId }, other)).isError).toBe(true);
-    expect((yield* call("t3_agent_cancel", { id: agentId })).isError).toBe(true);
+    expect((yield* call("t3_agent_cancel", { id: agentId }, other)).isError).toBe(true);
+    expect((yield* call("t3_agent_cancel", { id: agentId }, readOnly)).isError).toBe(true);
+    const cancelledAgentId = yield* call("t3_agent_cancel", { id: agentId });
+    expect(cancelledAgentId.isError).not.toBe(true);
+    expect(cancelledAgentId.structuredContent).toMatchObject({
+      id: agentId,
+      phase: "cancelled",
+      recoveryState: "cancelled_before_start",
+    });
     expect((yield* call("t3_dc_read_file", { path: "note.txt" }, other)).isError).toBe(true);
     expect(
       (yield* call("t3_dc_write_file", { path: "note.txt", content: "changed" }, readOnly)).isError,

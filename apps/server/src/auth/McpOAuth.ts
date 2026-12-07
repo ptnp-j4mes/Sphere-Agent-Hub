@@ -30,6 +30,8 @@ import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as EnvironmentAuth from "./EnvironmentAuth.ts";
 import * as ServerSecretStore from "./ServerSecretStore.ts";
+import * as SessionStore from "./SessionStore.ts";
+import { verifyRequestDpopProof } from "./dpop.ts";
 import {
   base64UrlDecodeUtf8,
   base64UrlEncode,
@@ -99,8 +101,9 @@ export const authorizationServerMetadata = (
   token_endpoint: `${urls.issuer}/oauth/mcp/token`,
   registration_endpoint: `${urls.issuer}/oauth/mcp/register`,
   response_types_supported: ["code"],
-  grant_types_supported: ["authorization_code"],
+  grant_types_supported: ["authorization_code", "refresh_token"],
   code_challenge_methods_supported: ["S256"],
+  dpop_signing_alg_values_supported: ["ES256"],
   token_endpoint_auth_methods_supported: ["none"],
   scopes_supported: MCP_OAUTH_SCOPES,
   authorization_response_iss_parameter_supported: true,
@@ -140,12 +143,9 @@ export const redirectMatches = (registered: string, presented: string): boolean 
 
 const sameResource = (urls: McpOAuthUrls, presented: string | undefined): boolean => {
   if (presented === undefined) return true;
-  try {
-    const url = new URL(presented);
-    return url.hash === "" && `${url.origin}${url.pathname.replace(/\/+$/u, "")}` === urls.resource;
-  } catch {
-    return false;
-  }
+  // Resource indicators are exact identifiers, not redirect URLs. Do not
+  // normalize away query, fragment, userinfo, alternate paths or trailing slash.
+  return presented === urls.resource;
 };
 
 const ClientIdPayload = Schema.Struct({
@@ -186,6 +186,7 @@ export interface AuthorizationRequest {
   readonly client: McpOAuthClient;
   readonly redirectUri: string;
   readonly codeChallenge: string;
+  readonly proofKeyThumbprint?: string;
   readonly state: string | undefined;
   readonly resource: string;
   readonly issuer: string;
@@ -196,6 +197,7 @@ interface PendingCode {
   readonly clientName: string;
   readonly redirectUri: string;
   readonly codeChallenge: string;
+  readonly proofKeyThumbprint?: string;
   readonly resource: string;
   readonly access: AuthMcpClientAccess;
   readonly expiresAtMs: number;
@@ -260,6 +262,7 @@ export const redirectForError = (error: McpOAuthRedirectError, issuer: string) =
 
 const make = Effect.gen(function* () {
   const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
+  const sessions = yield* SessionStore.SessionStore;
   const secretStore = yield* ServerSecretStore.ServerSecretStore;
   const crypto = yield* Crypto.Crypto;
   const signingKey = yield* secretStore
@@ -307,6 +310,9 @@ const make = Effect.gen(function* () {
         authorization.client.clientId,
         authorization.redirectUri,
         authorization.codeChallenge,
+        authorization.resource,
+        authorization.state ?? null,
+        authorization.proofKeyThumbprint ?? null,
       ]),
     );
 
@@ -380,10 +386,14 @@ const make = Effect.gen(function* () {
           `This server only issues tokens for ${urls.resource}.`,
         );
       }
+      if (request.dpop_jkt !== undefined && !/^[A-Za-z0-9_-]{43}$/.test(request.dpop_jkt)) {
+        return yield* fail("invalid_request", "Invalid DPoP key thumbprint.");
+      }
       return {
         client,
         redirectUri,
         codeChallenge,
+        ...(request.dpop_jkt ? { proofKeyThumbprint: request.dpop_jkt } : {}),
         state,
         resource: urls.resource,
         issuer: urls.issuer,
@@ -420,6 +430,9 @@ const make = Effect.gen(function* () {
           clientName: authorization.client.name,
           redirectUri: authorization.redirectUri,
           codeChallenge: authorization.codeChallenge,
+          ...(authorization.proofKeyThumbprint
+            ? { proofKeyThumbprint: authorization.proofKeyThumbprint }
+            : {}),
           resource: authorization.resource,
           access,
           expiresAtMs: now + AUTHORIZATION_CODE_TTL_MS,
@@ -484,8 +497,60 @@ const make = Effect.gen(function* () {
     Effect.gen(function* () {
       const fail = (error: AuthMcpTokenError["error"], description: string) =>
         new AuthMcpTokenError({ error, error_description: description });
+      const verifyProof = (thumbprint?: string) =>
+        verifyRequestDpopProof({
+          request,
+          ...(thumbprint ? { expectedThumbprint: thumbprint } : {}),
+        }).pipe(
+          Effect.provideService(ServerSecretStore.ServerSecretStore, secretStore),
+          Effect.provideService(Crypto.Crypto, crypto),
+          Effect.catch(() =>
+            Effect.fail(fail("invalid_grant", "A valid device proof is required.")),
+          ),
+        );
+      if (token.grant_type === "refresh_token") {
+        if (
+          !token.refresh_token ||
+          !token.client_id ||
+          parseClientId(token.client_id) === undefined ||
+          !sameResource(urls, token.resource)
+        ) {
+          return yield* fail("invalid_grant", "The refresh credential is invalid or expired.");
+        }
+        const thumbprint = request.headers.dpop ? yield* verifyProof() : undefined;
+        const rotated = yield* sessions
+          .rotateMcpRefresh({
+            refreshToken: token.refresh_token,
+            clientId: token.client_id,
+            resource: urls.resource,
+            ...(thumbprint ? { proofKeyThumbprint: thumbprint } : {}),
+          })
+          .pipe(
+            Effect.catch(() =>
+              Effect.fail(fail("invalid_grant", "The refresh credential could not be renewed.")),
+            ),
+          );
+        if (!rotated?.refreshToken || !rotated.refreshExpiresAt) {
+          return yield* fail("invalid_grant", "The refresh credential is invalid or expired.");
+        }
+        const now = yield* Clock.currentTimeMillis;
+        return {
+          access_token: rotated.token,
+          token_type: rotated.proofKeyThumbprint ? "DPoP" : "Bearer",
+          refresh_token: rotated.refreshToken,
+          expires_in: Math.max(0, Math.floor((rotated.expiresAt.epochMilliseconds - now) / 1000)),
+          refresh_expires_in: Math.max(
+            0,
+            Math.floor((rotated.refreshExpiresAt.epochMilliseconds - now) / 1000),
+          ),
+          scope: encodeOAuthScope(rotated.scopes),
+        };
+      }
       if (token.grant_type !== "authorization_code") {
-        return yield* fail("unsupported_grant_type", "Only authorization_code is supported.");
+        return yield* fail(
+          "unsupported_grant_type",
+          "Only authorization_code and refresh_token are supported.",
+        );
       }
       const { code, redirect_uri: redirectUri, client_id: clientId } = token;
       const verifier = token.code_verifier;
@@ -518,10 +583,17 @@ const make = Effect.gen(function* () {
       ) {
         return yield* fail("invalid_grant", "The authorization code is invalid or expired.");
       }
+      const thumbprint =
+        pending.proofKeyThumbprint || request.headers.dpop
+          ? yield* verifyProof(pending.proofKeyThumbprint)
+          : undefined;
       const issued = yield* environmentAuth
         .issueMcpClientSession({
           label: pending.clientName,
           access: pending.access,
+          resource: pending.resource,
+          clientId,
+          ...(thumbprint ? { proofKeyThumbprint: thumbprint } : {}),
           client: deriveAuthClientMetadata({ request }),
         })
         .pipe(
@@ -535,7 +607,16 @@ const make = Effect.gen(function* () {
         );
       return {
         access_token: issued.token,
-        token_type: "Bearer",
+        token_type: thumbprint ? "DPoP" : "Bearer",
+        ...(issued.refreshToken ? { refresh_token: issued.refreshToken } : {}),
+        ...(issued.refreshExpiresAt
+          ? {
+              refresh_expires_in: Math.max(
+                0,
+                Math.floor((issued.refreshExpiresAt.epochMilliseconds - now) / 1000),
+              ),
+            }
+          : {}),
         expires_in: Math.max(0, Math.floor((issued.expiresAt.epochMilliseconds - now) / 1000)),
         scope: encodeOAuthScope(EnvironmentAuth.mcpClientScopes(pending.access)),
       };

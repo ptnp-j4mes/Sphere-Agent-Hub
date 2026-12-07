@@ -3,204 +3,515 @@ import http from "node:http";
 import https from "node:https";
 import path from "node:path";
 import { unlink } from "node:fs/promises";
-import { createNativeGateway, privateFolder, privateJSON, atomicJSON, loopbackPort } from "./native-gateway.mjs";
-import { domain, validSecret, tenantScope, publicUrls } from "./protocol.mjs";
+import {
+  createNativeGateway,
+  privateFolder,
+  privateJSON,
+  atomicJSON,
+  loopbackPort,
+} from "./native-gateway.mjs";
+import {
+  domain,
+  validSecret,
+  tenantScope,
+  publicUrls,
+  STABLE_CONNECTION_MS,
+  BACKEND_PROBE_MS,
+  reconnectDelay,
+  abortableDelay,
+} from "./protocol.mjs";
 import { connectDevice, readCredential } from "./device.mjs";
 
-const wait=(ms,signal)=>new Promise(resolve=>{
-  if(signal.aborted)return resolve();
-  const finish=()=>{clearTimeout(timer);signal.removeEventListener("abort",finish);resolve();};
-  const timer=setTimeout(finish,ms);
-  signal.addEventListener("abort",finish,{once:true});
-});
-function smallRequest(transport,options,payload) {
-  return new Promise((resolve,reject)=>{
-    const request=transport.request(options,response=>{
-      let size=0;const chunks=[];
-      response.on("error",reject);
-      response.on("data",chunk=>{
-        size+=chunk.length;if(size>256*1024){response.destroy(new Error("Response too large"));return;}
+const wait = abortableDelay;
+function smallRequest(transport, options, payload) {
+  return new Promise((resolve, reject) => {
+    const request = transport.request(options, (response) => {
+      let size = 0;
+      const chunks = [];
+      response.on("error", reject);
+      response.on("data", (chunk) => {
+        size += chunk.length;
+        if (size > 256 * 1024) {
+          response.destroy(new Error("Response too large"));
+          return;
+        }
         chunks.push(chunk);
       });
-      response.on("end",()=>{
-        try{resolve({status:response.statusCode,data:JSON.parse(Buffer.concat(chunks))});}catch{reject(new Error("Invalid server response"));}
+      response.on("end", () => {
+        try {
+          resolve({ status: response.statusCode, data: JSON.parse(Buffer.concat(chunks)) });
+        } catch {
+          reject(new Error("Invalid server response"));
+        }
       });
     });
-    request.on("error",reject);
-    const timeout=setTimeout(()=>request.destroy(new Error("Request timeout")),10000);
-    request.once("close",()=>clearTimeout(timeout));
+    request.on("error", reject);
+    const timeout = setTimeout(() => request.destroy(new Error("Request timeout")), 10000);
+    request.once("close", () => clearTimeout(timeout));
     request.end(payload);
   });
 }
-const jsonHeaders=body=>({"accept":"application/json","content-type":"application/json","content-length":String(body.length)});
-const localMeta=async(host,port,scope="")=>{
-  const r=await smallRequest(http,{hostname:"127.0.0.1",port,path:"/.well-known/oauth-authorization-server",method:"GET",headers:{host,accept:"application/json"},agent:false});
-  if(r.status!==200||r.data.issuer!==publicUrls(host,scope).issuer)throw new Error("Local OAuth gateway not ready");
+const jsonHeaders = (body) => ({
+  accept: "application/json",
+  "content-type": "application/json",
+  "content-length": String(body.length),
+});
+const localMeta = async (host, port, scope = "", signal, direct = false) => {
+  const r = await smallRequest(http, {
+    hostname: "127.0.0.1",
+    port,
+    path: "/.well-known/oauth-authorization-server",
+    method: "GET",
+    headers: {
+      host,
+      accept: "application/json",
+      ...(direct ? { "x-forwarded-host": host, "x-forwarded-proto": "https" } : {}),
+    },
+    agent: false,
+    signal,
+  });
+  if (r.status !== 200 || r.data.issuer !== publicUrls(host, scope).issuer)
+    throw new Error("Local OAuth gateway not ready");
 };
-export async function createNativeController({baseDir,backend,bearer,connect=connectDevice,makeGateway=createNativeGateway,onChange=()=>{}}) {
-  const folder=path.join(baseDir,"agent-hub","relay");
+export async function createNativeController({
+  baseDir,
+  backend,
+  bearer,
+  connect = connectDevice,
+  makeGateway = createNativeGateway,
+  onChange = () => {},
+  backendProbeMs = BACKEND_PROBE_MS,
+}) {
+  const folder = path.join(baseDir, "agent-hub", "relay");
   await privateFolder(folder);
-  const file=path.join(folder,"credential.json");
-  let credential=null;
-  try{credential=await readCredential(file);}catch(e){if(e.code!=="ENOENT")throw e;}
-  const autoFile=path.join(folder,"auto-start.json");
-  let autoStart=false,startupError="",launch=null,launchAbort=null,closing=false;
-  try{
-    const pref=await privateJSON(autoFile);
-    autoStart=!!credential&&pref?.version===1&&pref.enabled===true&&pref.host===credential.host&&pref.id===credential.id&&(pref.scope??"")===(credential.scope??"");
-  }catch(e){if(e.code!=="ENOENT")startupError="Auto-start preference unavailable; remote remains off.";}
-  let gateway=null,link=null,abort=null,loop=null,phase="stopped",busy=false;
-  const state=()=>({paired:!!credential,host:credential?.host??"",deviceId:credential?.id??"",phase,busy,autoStart,startupError,pending:gateway?.pending()??0,
-    mcpUrl:credential?publicUrls(credential.host,credential.scope??"").resource:""});
-  const changed=()=>{try{onChange(state());}catch{}};
-  const exclusive=async f=>{
-    if(busy||closing)throw new Error("A relay operation is already running or shutting down");
-    busy=true;changed();
-    try{return await f();}finally{busy=false;changed();}
+  const file = path.join(folder, "credential.json");
+  let credential = null;
+  try {
+    credential = await readCredential(file);
+  } catch (e) {
+    if (e.code !== "ENOENT") throw e;
+  }
+  const autoFile = path.join(folder, "auto-start.json");
+  let autoStart = false,
+    startupError = "",
+    launch = null,
+    launchAbort = null,
+    closing = false;
+  try {
+    const pref = await privateJSON(autoFile);
+    autoStart =
+      !!credential &&
+      pref?.version === 1 &&
+      pref.enabled === true &&
+      pref.host === credential.host &&
+      pref.id === credential.id &&
+      (pref.scope ?? "") === (credential.scope ?? "");
+  } catch (e) {
+    if (e.code !== "ENOENT")
+      startupError = "Auto-start preference unavailable; remote remains off.";
+  }
+  let gateway = null,
+    link = null,
+    abort = null,
+    loop = null,
+    phase = "stopped",
+    busy = false;
+  // Process-local counters; no credentials, endpoints, or request payloads.
+  let connectionAttempts = 0,
+    successfulConnections = 0,
+    disconnects = 0,
+    connectedSince = null,
+    lastDisconnectedAt = null,
+    lastProbeAt = null,
+    lastProbePassed = null;
+
+  const state = () => ({
+    paired: !!credential,
+    host: credential?.host ?? "",
+    deviceId: credential?.id ?? "",
+    phase,
+    busy,
+    autoStart,
+    startupError,
+    pending: gateway?.pending() ?? 0,
+    connectionAttempts,
+    successfulConnections,
+    disconnects,
+    connectedSince,
+    lastDisconnectedAt,
+    lastProbeAt,
+    lastProbePassed,
+    mcpUrl: credential ? publicUrls(credential.host, credential.scope ?? "").resource : "",
+  });
+  const changed = () => {
+    try {
+      onChange(state());
+    } catch {}
   };
-  async function stopInner(){
-    abort?.abort();link?.close();
-    if(loop)await loop.catch(()=>{});
-    link=null;loop=null;abort=null;
-    const g=gateway;gateway=null;
-    if(g)await g.close();
-    phase="stopped";changed();
+  const exclusive = async (f) => {
+    if (busy || closing) throw new Error("A relay operation is already running or shutting down");
+    busy = true;
+    changed();
+    try {
+      return await f();
+    } finally {
+      busy = false;
+      changed();
+    }
+  };
+  async function stopInner() {
+    abort?.abort();
+    link?.close();
+    if (loop) await loop.catch(() => {});
+    link = null;
+    loop = null;
+    abort = null;
+    const g = gateway;
+    gateway = null;
+    if (g) await g.close();
+    connectedSince = null;
+    phase = "stopped";
+    changed();
   }
-  async function runLoop(c,g,signal){
-    let delay=1000;
-    while(!signal.aborted){
-      phase="connecting";changed();
-      try{
-        await localMeta(c.host,g.publicPort,c.scope??"");
-        if(signal.aborted)break;
-        const current=connect({credential:c,localPort:g.publicPort,onEvent:event=>{
-          if(!signal.aborted&&event==="disconnected"){phase="reconnecting";changed();}
-        }});
-        link=current;
+  async function runLoop(c, g, signal) {
+    let attempt = 0;
+    while (!signal.aborted) {
+      phase = "connecting";
+      connectionAttempts++;
+      changed();
+      let connectedAt = 0;
+      try {
+        try {
+          await localMeta(c.host, g.publicPort, c.scope ?? "", signal);
+        } catch (error) {
+          if (!signal.aborted) {
+            lastProbeAt = new Date().toISOString();
+            lastProbePassed = false;
+          }
+          throw error;
+        }
+        if (signal.aborted) break;
+        lastProbeAt = new Date().toISOString();
+        lastProbePassed = true;
+        const current = connect({
+          credential: c,
+          localPort: g.publicPort,
+          onEvent: (event) => {
+            if (event === "disconnected" && connectedSince) {
+              if (!signal.aborted) {
+                disconnects++;
+                lastDisconnectedAt = new Date().toISOString();
+              }
+              connectedSince = null;
+              if (!signal.aborted) {
+                phase = "reconnecting";
+                changed();
+              }
+            }
+          },
+        });
+        link = current;
         await current.ready;
-        if(signal.aborted){current.close();await current.done;break;}
-        phase="connected";changed();delay=1000;
-        await current.done;
-      }catch{
-        if(link){link.close();await link.done.catch(()=>{});}
+        if (signal.aborted) {
+          current.close();
+          await current.done;
+          break;
+        }
+        phase = "connected";
+        connectedAt = Date.now();
+        connectedSince = new Date(connectedAt).toISOString();
+        successfulConnections++;
+        changed();
+        const probeAbort = new AbortController();
+        const cancelProbe = () => probeAbort.abort();
+        signal.addEventListener("abort", cancelProbe, { once: true });
+        const watch = async () => {
+          let failures = 0;
+          while (!probeAbort.signal.aborted) {
+            await wait(backendProbeMs, probeAbort.signal);
+            if (probeAbort.signal.aborted) break;
+            try {
+              // Probe the primary backend directly on loopback, not through the
+              // public gateway's bounded request slots. Saturation is not failure.
+              const backendPort = loopbackPort(await backend());
+              if (probeAbort.signal.aborted) break;
+              await localMeta(c.host, backendPort, "", probeAbort.signal, true);
+              if (!probeAbort.signal.aborted) {
+                lastProbeAt = new Date().toISOString();
+                lastProbePassed = true;
+              }
+              failures = 0;
+            } catch {
+              if (!probeAbort.signal.aborted) {
+                lastProbeAt = new Date().toISOString();
+                lastProbePassed = false;
+              }
+              if (!probeAbort.signal.aborted && ++failures >= 2) {
+                current.close();
+                break;
+              }
+            }
+          }
+        };
+        try {
+          await Promise.all([current.done.finally(cancelProbe), watch()]);
+        } finally {
+          cancelProbe();
+          signal.removeEventListener("abort", cancelProbe);
+        }
+      } catch {
+        if (link) {
+          link.close();
+          await link.done.catch(() => {});
+        }
       }
-      link=null;
-      if(signal.aborted)break;
-      phase="reconnecting";changed();
-      await wait(delay,signal);delay=Math.min(delay*2,30000);
+      link = null;
+      if (connectedSince) {
+        connectedSince = null;
+        if (!signal.aborted) {
+          disconnects++;
+          lastDisconnectedAt = new Date().toISOString();
+        }
+      }
+      if (signal.aborted) break;
+      phase = "reconnecting";
+      changed();
+      if (connectedAt && Date.now() - connectedAt >= STABLE_CONNECTION_MS) attempt = 0;
+      await wait(reconnectDelay(attempt++), signal);
     }
   }
-  async function saveAutoStart(enabled){
-    if(enabled){
-      if(!credential)throw Error("Device is not paired");
-      await atomicJSON(autoFile,{version:1,enabled:true,host:credential.host,id:credential.id,...(credential.scope?{scope:credential.scope}:{})});
-    }else{
-      await unlink(autoFile).catch(e=>{if(e.code!=="ENOENT")throw e;});
+  async function saveAutoStart(enabled) {
+    if (enabled) {
+      if (!credential) throw Error("Device is not paired");
+      await atomicJSON(autoFile, {
+        version: 1,
+        enabled: true,
+        host: credential.host,
+        id: credential.id,
+        ...(credential.scope ? { scope: credential.scope } : {}),
+      });
+    } else {
+      await unlink(autoFile).catch((e) => {
+        if (e.code !== "ENOENT") throw e;
+      });
     }
-    autoStart=enabled;startupError="";changed();
+    autoStart = enabled;
+    startupError = "";
+    changed();
   }
-  function cancelLaunch(){
+  function cancelLaunch() {
     launchAbort?.abort();
-    if(phase==="waiting-for-backend"){phase="stopped";changed();}
+    if (phase === "waiting-for-backend") {
+      phase = "stopped";
+      changed();
+    }
   }
-  async function startInner(){
-    if(gateway)return state();
-    if(!credential)throw new Error("Pair with the Dev relay first");
+  async function startInner() {
+    if (gateway) return state();
+    if (!credential) throw new Error("Pair with the Dev relay first");
     loopbackPort(await backend());
-    if(closing)throw Error("Relay is closing");
-    try{
-      gateway=await makeGateway({host:credential.host,scope:credential.scope??"",folder,backend,onApproval:changed});
-      if(closing)throw Error("Relay is closing");
-      await localMeta(credential.host,gateway.publicPort,credential.scope??"");
-      if(closing)throw Error("Relay is closing");
-      startupError="";
-      abort=new AbortController();
-      loop=runLoop(credential,gateway,abort.signal);
+    if (closing) throw Error("Relay is closing");
+    try {
+      gateway = await makeGateway({
+        host: credential.host,
+        scope: credential.scope ?? "",
+        folder,
+        backend,
+        onApproval: changed,
+      });
+      if (closing) throw Error("Relay is closing");
+      await localMeta(credential.host, gateway.publicPort, credential.scope ?? "");
+      if (closing) throw Error("Relay is closing");
+      startupError = "";
+      abort = new AbortController();
+      loop = runLoop(credential, gateway, abort.signal);
       return state();
-    }catch(e){await stopInner();throw e;}
+    } catch (e) {
+      await stopInner();
+      throw e;
+    }
   }
-  function startOnLaunch(){
-    if(launch)return launch;
-    if(closing||!autoStart||!credential||gateway||busy)return Promise.resolve(state());
-    const signal=(launchAbort=new AbortController()).signal;
-    phase="waiting-for-backend";changed();
-    launch=(async()=>{
-      try{
+  function startOnLaunch() {
+    if (launch) return launch;
+    if (closing || !autoStart || !credential || gateway || busy) return Promise.resolve(state());
+    const signal = (launchAbort = new AbortController()).signal;
+    phase = "waiting-for-backend";
+    changed();
+    launch = (async () => {
+      try {
         // Bounded startup wait. The gateway's own reconnect loop handles
         // transport failures after it has started.
-        const deadline=Date.now()+60000;
-        while(!signal.aborted&&!closing&&autoStart&&Date.now()<deadline){
-          try{loopbackPort(await backend());}
-          catch{await wait(500,signal);continue;}
-          if(signal.aborted||closing||!autoStart)return state();
-          if(busy){await wait(250,signal);continue;}
-          try{return await exclusive(startInner);}
-          catch{if(signal.aborted||closing)return state();phase="waiting-for-backend";changed();await wait(1000,signal);}
+        const deadline = Date.now() + 60000;
+        while (!signal.aborted && !closing && autoStart && Date.now() < deadline) {
+          try {
+            loopbackPort(await backend());
+          } catch {
+            await wait(500, signal);
+            continue;
+          }
+          if (signal.aborted || closing || !autoStart) return state();
+          if (busy) {
+            await wait(250, signal);
+            continue;
+          }
+          try {
+            return await exclusive(startInner);
+          } catch {
+            if (signal.aborted || closing) return state();
+            phase = "waiting-for-backend";
+            changed();
+            await wait(1000, signal);
+          }
         }
-        if(!signal.aborted&&!closing&&autoStart){
-          phase="stopped";startupError="Local backend not ready. Start remote from the panel.";changed();
+        if (!signal.aborted && !closing && autoStart) {
+          phase = "stopped";
+          startupError = "Local backend not ready. Start remote from the panel.";
+          changed();
         }
         return state();
-      }finally{launch=null;launchAbort=null;}
+      } finally {
+        launch = null;
+        launchAbort = null;
+      }
     })();
     return launch;
   }
   return {
     state,
-    pair:({host,code})=>exclusive(async()=>{
-      if(credential||gateway)throw new Error("Revoke the existing device on Dev before pairing again");
-      host=domain(String(host??"").trim().toLowerCase());
-      if(!validSecret(code))throw new Error("Enter the one-time Dev enrollment code");
-      const data=Buffer.from(JSON.stringify({code}));
-      const result=await smallRequest(https,{hostname:host,port:443,path:"/device/pair",method:"POST",headers:jsonHeaders(data),rejectUnauthorized:true,servername:host,agent:false},data);
-      const d=result.data;
-      if(result.status!==200||d.host!==host||!validSecret(d.key)||!/^[-a-f0-9]{36}$/.test(d.id??""))throw new Error("Device enrollment refused");
-      if(d.scope!==undefined)tenantScope(d.scope);
-      await saveAutoStart(false);
-      credential={host:d.host,id:d.id,key:d.key,...(d.scope?{scope:d.scope}:{})};
-      try{await atomicJSON(file,credential);}catch(e){credential=null;throw e;}
-      return state();
-    }),
-    setAutoStart:enabled=>exclusive(async()=>{
-      if(typeof enabled!=="boolean"||!credential)throw Error("Pair the device before changing auto-start");
-      await saveAutoStart(enabled);
-      if(!enabled)cancelLaunch();
-      return state();
-    }),
+    pair: ({ host, code }) =>
+      exclusive(async () => {
+        if (credential || gateway)
+          throw new Error("Revoke the existing device on Dev before pairing again");
+        host = domain(
+          String(host ?? "")
+            .trim()
+            .toLowerCase(),
+        );
+        if (!validSecret(code)) throw new Error("Enter the one-time Dev enrollment code");
+        const data = Buffer.from(JSON.stringify({ code }));
+        const result = await smallRequest(
+          https,
+          {
+            hostname: host,
+            port: 443,
+            path: "/device/pair",
+            method: "POST",
+            headers: jsonHeaders(data),
+            rejectUnauthorized: true,
+            servername: host,
+            agent: false,
+          },
+          data,
+        );
+        const d = result.data;
+        if (
+          result.status !== 200 ||
+          d.host !== host ||
+          !validSecret(d.key) ||
+          !/^[-a-f0-9]{36}$/.test(d.id ?? "")
+        )
+          throw new Error("Device enrollment refused");
+        if (d.scope !== undefined) tenantScope(d.scope);
+        await saveAutoStart(false);
+        credential = { host: d.host, id: d.id, key: d.key, ...(d.scope ? { scope: d.scope } : {}) };
+        try {
+          await atomicJSON(file, credential);
+        } catch (e) {
+          credential = null;
+          throw e;
+        }
+        return state();
+      }),
+    setAutoStart: (enabled) =>
+      exclusive(async () => {
+        if (typeof enabled !== "boolean" || !credential)
+          throw Error("Pair the device before changing auto-start");
+        await saveAutoStart(enabled);
+        if (!enabled) cancelLaunch();
+        return state();
+      }),
     startOnLaunch,
-    start:()=>exclusive(async()=>{
-      cancelLaunch();
-      return startInner();
-    }),
-    stop:()=>exclusive(async()=>{
-      // An explicit Stop also clears the next-launch preference. Quitting the
-      // app uses close() instead, so the user's opt-in survives a normal quit.
-      cancelLaunch();
-      try{await saveAutoStart(false);}
-      finally{await stopInner();}
-      return state();
-    }),
-    forget:()=>exclusive(async()=>{
-      cancelLaunch();
-      try{await saveAutoStart(false);}
-      finally{await stopInner();}
-      await unlink(file).catch(e=>{if(e.code!=="ENOENT")throw e;});
-      credential=null;return state();
-    }),
+    start: () =>
+      exclusive(async () => {
+        cancelLaunch();
+        return startInner();
+      }),
+    stop: () =>
+      exclusive(async () => {
+        // An explicit Stop also clears the next-launch preference. Quitting the
+        // app uses close() instead, so the user's opt-in survives a normal quit.
+        cancelLaunch();
+        try {
+          await saveAutoStart(false);
+        } finally {
+          await stopInner();
+        }
+        return state();
+      }),
+    forget: () =>
+      exclusive(async () => {
+        cancelLaunch();
+        try {
+          await saveAutoStart(false);
+        } finally {
+          await stopInner();
+        }
+        await unlink(file).catch((e) => {
+          if (e.code !== "ENOENT") throw e;
+        });
+        credential = null;
+        return state();
+      }),
     // The desktop bearer stays in the main process and is NEVER passed to Dev.
     // The pairing code is restricted to the explicitly selected scope.
-    createOAuthCode:access=>exclusive(async()=>{
-      if(!gateway||gateway.pending()<1)throw new Error("Start an OAuth sign-in from ChatGPT first");
-      if(!["read-only","approval-required"].includes(access))throw new Error("Unsupported access");
-      const p=loopbackPort(await backend());
-      const token=await bearer();
-      if(typeof token!=="string"||!token||/[\r\n]/.test(token))throw new Error("Local administrator session unavailable");
-      const data=Buffer.from(JSON.stringify({label:"T3 native remote approval",scopes:access==="read-only"?["orchestration:read"]:["orchestration:read","orchestration:operate"]}));
-      const result=await smallRequest(http,{hostname:"127.0.0.1",port:p,path:"/api/auth/pairing-token",method:"POST",headers:{...jsonHeaders(data),authorization:"Bearer "+token},agent:false},data);
-      if(result.status<200||result.status>=300||typeof result.data.credential!=="string"||!result.data.credential||result.data.credential.length>512)throw new Error("T3 refused to issue a pairing code");
-      return {code:result.data.credential,expiresAt:result.data.expiresAt};
-    }),
+    createOAuthCode: (access) =>
+      exclusive(async () => {
+        if (!gateway || gateway.pending() < 1)
+          throw new Error("Start an OAuth sign-in from ChatGPT first");
+        if (!["read-only", "approval-required"].includes(access))
+          throw new Error("Unsupported access");
+        const p = loopbackPort(await backend());
+        const token = await bearer();
+        if (typeof token !== "string" || !token || /[\r\n]/.test(token))
+          throw new Error("Local administrator session unavailable");
+        const data = Buffer.from(
+          JSON.stringify({
+            label: "T3 native remote approval",
+            scopes:
+              access === "read-only"
+                ? ["orchestration:read"]
+                : ["orchestration:read", "orchestration:operate"],
+          }),
+        );
+        const result = await smallRequest(
+          http,
+          {
+            hostname: "127.0.0.1",
+            port: p,
+            path: "/api/auth/pairing-token",
+            method: "POST",
+            headers: { ...jsonHeaders(data), authorization: "Bearer " + token },
+            agent: false,
+          },
+          data,
+        );
+        if (
+          result.status < 200 ||
+          result.status >= 300 ||
+          typeof result.data.credential !== "string" ||
+          !result.data.credential ||
+          result.data.credential.length > 512
+        )
+          throw new Error("T3 refused to issue a pairing code");
+        return { code: result.data.credential, expiresAt: result.data.expiresAt };
+      }),
     // Called on application shutdown; no user-level CLI involved.
-    close:async()=>{closing=true;cancelLaunch();await launch?.catch(()=>{});while(busy)await new Promise(r=>setTimeout(r,25));await stopInner();}
+    close: async () => {
+      closing = true;
+      cancelLaunch();
+      await launch?.catch(() => {});
+      while (busy) await new Promise((r) => setTimeout(r, 25));
+      await stopInner();
+    },
   };
 }

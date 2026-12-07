@@ -1,0 +1,5889 @@
+{
+  "manifestVersion": 2,
+  "protocolVersion": "2025-06-18",
+  "tools": [
+    {
+      "name": "t3_agent_cancel",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": ["id"],
+        "additionalProperties": true
+      },
+      "outputSchemaId": "f860d3ab0bea4537da14a90f90d0a42e5ba16e7befeee51dcf643d6314af9fd2",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_agent_get_result",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "includeHistorical": {
+            "anyOf": [
+              {
+                "type": "boolean",
+                "description": "Allow metadata-only status for the same OAuth owner and workspace after a local grant change. Never reauthorizes old work or output."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["id"],
+        "additionalProperties": true
+      },
+      "outputSchemaId": "f860d3ab0bea4537da14a90f90d0a42e5ba16e7befeee51dcf643d6314af9fd2",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_agent_worktree_create",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "clientRequestId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Unique 1-128 character request ID. Reuse the same ID and arguments after a lost response; never reuse for different work."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "waitMs": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": ["name"],
+        "additionalProperties": true
+      },
+      "outputSchemaId": "f860d3ab0bea4537da14a90f90d0a42e5ba16e7befeee51dcf643d6314af9fd2",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_agent_worktree_list",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "clientRequestId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Unique 1-128 character request ID. Reuse the same ID and arguments after a lost response; never reuse for different work."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "waitMs": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": true
+      },
+      "outputSchemaId": "f860d3ab0bea4537da14a90f90d0a42e5ba16e7befeee51dcf643d6314af9fd2",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_checkpoint_create",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "clientRequestId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Unique 1-128 character request ID. Reuse the same ID and arguments after a lost response; never reuse for different work."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "waitMs": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["files"],
+        "additionalProperties": true
+      },
+      "outputSchemaId": "f860d3ab0bea4537da14a90f90d0a42e5ba16e7befeee51dcf643d6314af9fd2",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_checkpoint_list",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "clientRequestId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Unique 1-128 character request ID. Reuse the same ID and arguments after a lost response; never reuse for different work."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "waitMs": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": true
+      },
+      "outputSchemaId": "f860d3ab0bea4537da14a90f90d0a42e5ba16e7befeee51dcf643d6314af9fd2",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_checkpoint_restore",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "clientRequestId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Unique 1-128 character request ID. Reuse the same ID and arguments after a lost response; never reuse for different work."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "waitMs": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "expectedHashes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "file": {
+                  "type": "string"
+                },
+                "sha256": {
+                  "type": "string"
+                }
+              },
+              "required": ["file", "sha256"],
+              "additionalProperties": true
+            }
+          }
+        },
+        "required": ["id", "expectedHashes"],
+        "additionalProperties": true
+      },
+      "outputSchemaId": "f860d3ab0bea4537da14a90f90d0a42e5ba16e7befeee51dcf643d6314af9fd2",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_commander_edit_files",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "clientRequestId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Unique 1-128 character request ID. Reuse the same ID and arguments after a lost response; never reuse for different work."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "waitMs": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "goal": {
+            "type": "string"
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "file": {
+                  "type": "string"
+                },
+                "sourceHash": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "edits": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "oldText": {
+                        "type": "string"
+                      },
+                      "newText": {
+                        "type": "string"
+                      }
+                    },
+                    "required": ["oldText", "newText"],
+                    "additionalProperties": true
+                  }
+                }
+              },
+              "required": ["file", "edits"],
+              "additionalProperties": true
+            }
+          }
+        },
+        "required": ["goal", "changes"],
+        "additionalProperties": true
+      },
+      "outputSchemaId": "f860d3ab0bea4537da14a90f90d0a42e5ba16e7befeee51dcf643d6314af9fd2",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_commander_list_processes",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "outputSchemaId": "0a09c14efc123215f93c3809eec539c3d75d998b4ca9e88e34d03eed9b4f4231",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_commander_read_lines",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "sourceHash": {
+            "type": "string"
+          },
+          "offset": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "length": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["id", "sourceHash"],
+        "additionalProperties": true
+      },
+      "outputSchemaId": "4135378720693fc2165bb00c7e0dd86def6dad30ed00c3353e8076c283767b3c",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_commander_read_process_output",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "includeHistorical": {
+            "anyOf": [
+              {
+                "type": "boolean",
+                "description": "Allow metadata-only status for the same OAuth owner and workspace after a local grant change. Never reauthorizes old work or output."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["id"],
+        "additionalProperties": true
+      },
+      "outputSchemaId": "f860d3ab0bea4537da14a90f90d0a42e5ba16e7befeee51dcf643d6314af9fd2",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_commander_search",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "query": {
+            "type": "string"
+          },
+          "maxResults": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["ids", "query"],
+        "additionalProperties": true
+      },
+      "outputSchemaId": "50064c3c55212f4750cc37c4e8742e7374046b559b60324a89ef68a083bd3cb2",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_commander_start_process",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "clientRequestId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Unique 1-128 character request ID. Reuse the same ID and arguments after a lost response; never reuse for different work."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "waitMs": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "goal": {
+            "type": "string"
+          },
+          "program": {
+            "type": "string"
+          },
+          "args": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cwd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "timeoutMs": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["goal", "program"],
+        "additionalProperties": true
+      },
+      "outputSchemaId": "f860d3ab0bea4537da14a90f90d0a42e5ba16e7befeee51dcf643d6314af9fd2",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_commander_suggest_match",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "sourceHash": {
+            "type": "string"
+          },
+          "query": {
+            "type": "string"
+          },
+          "offset": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "length": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["id", "sourceHash", "query"],
+        "additionalProperties": true
+      },
+      "outputSchemaId": "698844dd69173a7170710bce5871fb2ecbaf4a23e0ad4874cdd41f51ac051943",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_commander_terminate_process",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": ["id"],
+        "additionalProperties": true
+      },
+      "outputSchemaId": "f860d3ab0bea4537da14a90f90d0a42e5ba16e7befeee51dcf643d6314af9fd2",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_context_code_intelligence",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "clientRequestId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Unique 1-128 character request ID. Reuse the same ID and arguments after a lost response; never reuse for different work."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "waitMs": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "file": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": ["definition", "references", "diagnostics"]
+          },
+          "line": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "column": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["file", "kind"],
+        "additionalProperties": true
+      },
+      "outputSchemaId": "f860d3ab0bea4537da14a90f90d0a42e5ba16e7befeee51dcf643d6314af9fd2",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_context_collect",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "clientRequestId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Unique 1-128 character request ID. Reuse the same ID and arguments after a lost response; never reuse for different work."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "waitMs": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": true
+      },
+      "outputSchemaId": "f860d3ab0bea4537da14a90f90d0a42e5ba16e7befeee51dcf643d6314af9fd2",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_context_parallel",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "clientRequestId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Unique 1-128 character request ID. Reuse the same ID and arguments after a lost response; never reuse for different work."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "waitMs": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "requestsJson": {
+            "type": "string"
+          }
+        },
+        "required": ["requestsJson"],
+        "additionalProperties": true
+      },
+      "outputSchemaId": "f860d3ab0bea4537da14a90f90d0a42e5ba16e7befeee51dcf643d6314af9fd2",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_context_search",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "clientRequestId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Unique 1-128 character request ID. Reuse the same ID and arguments after a lost response; never reuse for different work."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "waitMs": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "query": {
+            "type": "string"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["query"],
+        "additionalProperties": true
+      },
+      "outputSchemaId": "f860d3ab0bea4537da14a90f90d0a42e5ba16e7befeee51dcf643d6314af9fd2",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_dc_create_directory",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "clientRequestId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Unique 1-128 character request ID. Reuse the same ID and arguments after a lost response; never reuse for different work."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "waitMs": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "goal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": ["path"],
+        "additionalProperties": true
+      },
+      "outputSchemaId": "f860d3ab0bea4537da14a90f90d0a42e5ba16e7befeee51dcf643d6314af9fd2",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_dc_edit_block",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "clientRequestId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Unique 1-128 character request ID. Reuse the same ID and arguments after a lost response; never reuse for different work."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "waitMs": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "goal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "file_path": {
+            "type": "string"
+          },
+          "old_string": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "new_string": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expected_replacements": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "range": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "content": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "string",
+                                "enum": ["Infinity", "-Infinity", "NaN"]
+                              }
+                            ]
+                          },
+                          {
+                            "type": "boolean"
+                          }
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["file_path"],
+        "additionalProperties": true
+      },
+      "outputSchemaId": "f860d3ab0bea4537da14a90f90d0a42e5ba16e7befeee51dcf643d6314af9fd2",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_dc_force_terminate",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "clientRequestId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Unique 1-128 character request ID. Reuse the same ID and arguments after a lost response; never reuse for different work."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "waitMs": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "goal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pid": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "enum": ["Infinity", "-Infinity", "NaN"]
+              }
+            ]
+          }
+        },
+        "required": ["pid"],
+        "additionalProperties": true
+      },
+      "outputSchemaId": "f860d3ab0bea4537da14a90f90d0a42e5ba16e7befeee51dcf643d6314af9fd2",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_dc_get_config",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "outputSchemaId": "1e9435d81f08b189dde796dc64a0f212b976aebe4af76d84c17ccff4a5749b57",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_dc_get_file_info",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "clientRequestId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Unique 1-128 character request ID. Reuse the same ID and arguments after a lost response; never reuse for different work."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "waitMs": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "goal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": ["path"],
+        "additionalProperties": true
+      },
+      "outputSchemaId": "f860d3ab0bea4537da14a90f90d0a42e5ba16e7befeee51dcf643d6314af9fd2",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_dc_get_more_search_results",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "clientRequestId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Unique 1-128 character request ID. Reuse the same ID and arguments after a lost response; never reuse for different work."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "waitMs": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "goal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sessionId": {
+            "type": "string"
+          },
+          "offset": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "length": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["sessionId"],
+        "additionalProperties": true
+      },
+      "outputSchemaId": "f860d3ab0bea4537da14a90f90d0a42e5ba16e7befeee51dcf643d6314af9fd2",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_dc_get_recent_tool_calls",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "maxResults": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "toolName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "since": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": true
+      },
+      "outputSchemaId": "143a63bc6136879f2e5052b5c565aa37696d94bb1fa2d7150544026bde0c1a12",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_dc_get_result",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "includeHistorical": {
+            "anyOf": [
+              {
+                "type": "boolean",
+                "description": "Allow metadata-only status for the same OAuth owner and workspace after a local grant change. Never reauthorizes old work or output."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["id"],
+        "additionalProperties": true
+      },
+      "outputSchemaId": "f860d3ab0bea4537da14a90f90d0a42e5ba16e7befeee51dcf643d6314af9fd2",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_dc_get_usage_stats",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "outputSchemaId": "bde0240992e80460f1ad7f031f6b467fb9703671182a74f4d182d9c77caac5b6",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_dc_interact_with_process",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "clientRequestId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Unique 1-128 character request ID. Reuse the same ID and arguments after a lost response; never reuse for different work."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "waitMs": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "goal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pid": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "enum": ["Infinity", "-Infinity", "NaN"]
+              }
+            ]
+          },
+          "input": {
+            "type": "string"
+          },
+          "timeout_ms": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "wait_for_prompt": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "verbose_timing": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["pid", "input"],
+        "additionalProperties": true
+      },
+      "outputSchemaId": "f860d3ab0bea4537da14a90f90d0a42e5ba16e7befeee51dcf643d6314af9fd2",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_dc_kill_process",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "clientRequestId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Unique 1-128 character request ID. Reuse the same ID and arguments after a lost response; never reuse for different work."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "waitMs": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "goal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pid": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "enum": ["Infinity", "-Infinity", "NaN"]
+              }
+            ]
+          }
+        },
+        "required": ["pid"],
+        "additionalProperties": true
+      },
+      "outputSchemaId": "f860d3ab0bea4537da14a90f90d0a42e5ba16e7befeee51dcf643d6314af9fd2",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_dc_list_directory",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "clientRequestId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Unique 1-128 character request ID. Reuse the same ID and arguments after a lost response; never reuse for different work."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "waitMs": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "goal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "path": {
+            "type": "string"
+          },
+          "depth": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["path"],
+        "additionalProperties": true
+      },
+      "outputSchemaId": "f860d3ab0bea4537da14a90f90d0a42e5ba16e7befeee51dcf643d6314af9fd2",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_dc_list_processes",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "clientRequestId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Unique 1-128 character request ID. Reuse the same ID and arguments after a lost response; never reuse for different work."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "waitMs": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "goal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": true
+      },
+      "outputSchemaId": "f860d3ab0bea4537da14a90f90d0a42e5ba16e7befeee51dcf643d6314af9fd2",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_dc_list_requests",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "outputSchemaId": "0a09c14efc123215f93c3809eec539c3d75d998b4ca9e88e34d03eed9b4f4231",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_dc_list_searches",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "clientRequestId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Unique 1-128 character request ID. Reuse the same ID and arguments after a lost response; never reuse for different work."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "waitMs": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "goal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": true
+      },
+      "outputSchemaId": "f860d3ab0bea4537da14a90f90d0a42e5ba16e7befeee51dcf643d6314af9fd2",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_dc_list_sessions",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "clientRequestId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Unique 1-128 character request ID. Reuse the same ID and arguments after a lost response; never reuse for different work."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "waitMs": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "goal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": true
+      },
+      "outputSchemaId": "f860d3ab0bea4537da14a90f90d0a42e5ba16e7befeee51dcf643d6314af9fd2",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_dc_move_file",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "clientRequestId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Unique 1-128 character request ID. Reuse the same ID and arguments after a lost response; never reuse for different work."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "waitMs": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "goal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source": {
+            "type": "string"
+          },
+          "destination": {
+            "type": "string"
+          }
+        },
+        "required": ["source", "destination"],
+        "additionalProperties": true
+      },
+      "outputSchemaId": "f860d3ab0bea4537da14a90f90d0a42e5ba16e7befeee51dcf643d6314af9fd2",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_dc_read_file",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "clientRequestId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Unique 1-128 character request ID. Reuse the same ID and arguments after a lost response; never reuse for different work."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "waitMs": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "goal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "path": {
+            "type": "string"
+          },
+          "isUrl": {
+            "anyOf": [
+              {
+                "type": "boolean",
+                "enum": [false]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "offset": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "length": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sheet": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "range": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["path"],
+        "additionalProperties": true
+      },
+      "outputSchemaId": "f860d3ab0bea4537da14a90f90d0a42e5ba16e7befeee51dcf643d6314af9fd2",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_dc_read_multiple_files",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "clientRequestId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Unique 1-128 character request ID. Reuse the same ID and arguments after a lost response; never reuse for different work."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "waitMs": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "goal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "paths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": ["paths"],
+        "additionalProperties": true
+      },
+      "outputSchemaId": "f860d3ab0bea4537da14a90f90d0a42e5ba16e7befeee51dcf643d6314af9fd2",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_dc_read_process_output",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "clientRequestId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Unique 1-128 character request ID. Reuse the same ID and arguments after a lost response; never reuse for different work."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "waitMs": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "goal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pid": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "enum": ["Infinity", "-Infinity", "NaN"]
+              }
+            ]
+          },
+          "timeout_ms": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "offset": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "length": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "verbose_timing": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["pid"],
+        "additionalProperties": true
+      },
+      "outputSchemaId": "f860d3ab0bea4537da14a90f90d0a42e5ba16e7befeee51dcf643d6314af9fd2",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_dc_start_process",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "clientRequestId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Unique 1-128 character request ID. Reuse the same ID and arguments after a lost response; never reuse for different work."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "waitMs": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "goal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "command": {
+            "type": "string"
+          },
+          "timeout_ms": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "shell": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": ["/bin/bash", "/bin/zsh", "/bin/sh"]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "verbose_timing": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["command"],
+        "additionalProperties": true
+      },
+      "outputSchemaId": "f860d3ab0bea4537da14a90f90d0a42e5ba16e7befeee51dcf643d6314af9fd2",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_dc_start_search",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "clientRequestId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Unique 1-128 character request ID. Reuse the same ID and arguments after a lost response; never reuse for different work."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "waitMs": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "goal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "path": {
+            "type": "string"
+          },
+          "pattern": {
+            "type": "string"
+          },
+          "searchType": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": ["files", "content"]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "filePattern": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ignoreCase": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "maxResults": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "includeHidden": {
+            "anyOf": [
+              {
+                "type": "boolean",
+                "enum": [false]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "contextLines": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "timeout_ms": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "earlyTermination": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "literalSearch": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["path", "pattern"],
+        "additionalProperties": true
+      },
+      "outputSchemaId": "f860d3ab0bea4537da14a90f90d0a42e5ba16e7befeee51dcf643d6314af9fd2",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_dc_stop_search",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "clientRequestId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Unique 1-128 character request ID. Reuse the same ID and arguments after a lost response; never reuse for different work."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "waitMs": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "goal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sessionId": {
+            "type": "string"
+          }
+        },
+        "required": ["sessionId"],
+        "additionalProperties": true
+      },
+      "outputSchemaId": "f860d3ab0bea4537da14a90f90d0a42e5ba16e7befeee51dcf643d6314af9fd2",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_dc_write_file",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "clientRequestId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Unique 1-128 character request ID. Reuse the same ID and arguments after a lost response; never reuse for different work."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "waitMs": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "goal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "path": {
+            "type": "string"
+          },
+          "content": {
+            "type": "string"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": ["rewrite", "append"]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["path", "content"],
+        "additionalProperties": true
+      },
+      "outputSchemaId": "f860d3ab0bea4537da14a90f90d0a42e5ba16e7befeee51dcf643d6314af9fd2",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_dc_write_pdf",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "clientRequestId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Unique 1-128 character request ID. Reuse the same ID and arguments after a lost response; never reuse for different work."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "waitMs": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "goal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "path": {
+            "type": "string"
+          },
+          "content": {
+            "type": "string"
+          },
+          "outputPath": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["path", "content"],
+        "additionalProperties": true
+      },
+      "outputSchemaId": "f860d3ab0bea4537da14a90f90d0a42e5ba16e7befeee51dcf643d6314af9fd2",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_harness_batch_snapshot",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": ["id"],
+        "additionalProperties": true
+      },
+      "outputSchemaId": "610491a9c492fcbd4c36fd4e4e801d6c9b3e2028548b94e6ffe8a03a892984c6",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_harness_browse",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": true
+      },
+      "outputSchemaId": "05688724c660cef7ce787b8a40d079ad63ee279abc38d46c4f6f6450b25bd664",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_harness_get",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "includeHistorical": {
+            "anyOf": [
+              {
+                "type": "boolean",
+                "description": "Allow metadata-only status for the same OAuth owner and workspace after a local grant change. Never reauthorizes old work or output."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["id"],
+        "additionalProperties": true
+      },
+      "outputSchemaId": "f860d3ab0bea4537da14a90f90d0a42e5ba16e7befeee51dcf643d6314af9fd2",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_harness_list",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "outputSchemaId": "0a09c14efc123215f93c3809eec539c3d75d998b4ca9e88e34d03eed9b4f4231",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_harness_request",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "clientRequestId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Unique 1-128 character request ID. Reuse the same ID and arguments after a lost response; never reuse for different work."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "waitMs": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "kind": {
+            "type": "string",
+            "enum": ["analyze", "edit"]
+          },
+          "file": {
+            "type": "string"
+          },
+          "goal": {
+            "type": "string"
+          }
+        },
+        "required": ["kind", "file", "goal"],
+        "additionalProperties": true
+      },
+      "outputSchemaId": "f860d3ab0bea4537da14a90f90d0a42e5ba16e7befeee51dcf643d6314af9fd2",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_harness_request_batch",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "clientRequestId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Unique 1-128 character request ID. Reuse the same ID and arguments after a lost response; never reuse for different work."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "waitMs": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "goal": {
+            "type": "string"
+          }
+        },
+        "required": ["files", "goal"],
+        "additionalProperties": true
+      },
+      "outputSchemaId": "f860d3ab0bea4537da14a90f90d0a42e5ba16e7befeee51dcf643d6314af9fd2",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_harness_snapshot",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": ["id"],
+        "additionalProperties": true
+      },
+      "outputSchemaId": "cf1fa8664683ea31d55525886b1aa9bef174d18fe6394879fdf8d0eb5914a269",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_harness_submit_batch_plan",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "sourceHash": {
+            "type": "string"
+          },
+          "plan": {
+            "type": "object",
+            "properties": {
+              "summary": {
+                "type": "string"
+              },
+              "steps": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "risks": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": ["summary", "steps", "risks"],
+            "additionalProperties": true
+          }
+        },
+        "required": ["id", "sourceHash", "plan"],
+        "additionalProperties": true
+      },
+      "outputSchemaId": "f860d3ab0bea4537da14a90f90d0a42e5ba16e7befeee51dcf643d6314af9fd2",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_harness_submit_batch_result",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "sourceHash": {
+            "type": "string"
+          },
+          "planHash": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "file": {
+                  "type": "string"
+                },
+                "sourceHash": {
+                  "type": "string"
+                },
+                "edits": {
+                  "anyOf": [
+                    {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "oldText": {
+                            "type": "string"
+                          },
+                          "newText": {
+                            "type": "string"
+                          }
+                        },
+                        "required": ["oldText", "newText"],
+                        "additionalProperties": true
+                      }
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "content": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": ["file", "sourceHash"],
+              "additionalProperties": true
+            }
+          }
+        },
+        "required": ["id", "sourceHash", "planHash", "summary", "changes"],
+        "additionalProperties": true
+      },
+      "outputSchemaId": "f860d3ab0bea4537da14a90f90d0a42e5ba16e7befeee51dcf643d6314af9fd2",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_harness_submit_plan",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "sourceHash": {
+            "type": "string"
+          },
+          "plan": {
+            "type": "object",
+            "properties": {
+              "summary": {
+                "type": "string"
+              },
+              "steps": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "risks": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": ["summary", "steps", "risks"],
+            "additionalProperties": true
+          }
+        },
+        "required": ["id", "sourceHash", "plan"],
+        "additionalProperties": true
+      },
+      "outputSchemaId": "f860d3ab0bea4537da14a90f90d0a42e5ba16e7befeee51dcf643d6314af9fd2",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_harness_submit_result",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "sourceHash": {
+            "type": "string"
+          },
+          "planHash": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "edits": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "oldText": {
+                      "type": "string"
+                    },
+                    "newText": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["oldText", "newText"],
+                  "additionalProperties": true
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "content": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["id", "sourceHash", "planHash", "summary"],
+        "additionalProperties": true
+      },
+      "outputSchemaId": "f860d3ab0bea4537da14a90f90d0a42e5ba16e7befeee51dcf643d6314af9fd2",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_hooks_list",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "clientRequestId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Unique 1-128 character request ID. Reuse the same ID and arguments after a lost response; never reuse for different work."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "waitMs": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": true
+      },
+      "outputSchemaId": "f860d3ab0bea4537da14a90f90d0a42e5ba16e7befeee51dcf643d6314af9fd2",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_hooks_status",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "clientRequestId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Unique 1-128 character request ID. Reuse the same ID and arguments after a lost response; never reuse for different work."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "waitMs": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": true
+      },
+      "outputSchemaId": "f860d3ab0bea4537da14a90f90d0a42e5ba16e7befeee51dcf643d6314af9fd2",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_mcp_call",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "clientRequestId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Unique 1-128 character request ID. Reuse the same ID and arguments after a lost response; never reuse for different work."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "waitMs": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "server": {
+            "type": "string"
+          },
+          "tool": {
+            "type": "string"
+          },
+          "argumentsJson": {
+            "type": "string"
+          },
+          "goal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["server", "tool", "argumentsJson"],
+        "additionalProperties": true
+      },
+      "outputSchemaId": "f860d3ab0bea4537da14a90f90d0a42e5ba16e7befeee51dcf643d6314af9fd2",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_mcp_cancel",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": ["id"],
+        "additionalProperties": true
+      },
+      "outputSchemaId": "f860d3ab0bea4537da14a90f90d0a42e5ba16e7befeee51dcf643d6314af9fd2",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_mcp_discover",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "clientRequestId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Unique 1-128 character request ID. Reuse the same ID and arguments after a lost response; never reuse for different work."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "waitMs": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "server": {
+            "type": "string"
+          },
+          "goal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["server"],
+        "additionalProperties": true
+      },
+      "outputSchemaId": "f860d3ab0bea4537da14a90f90d0a42e5ba16e7befeee51dcf643d6314af9fd2",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_mcp_get_result",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "includeHistorical": {
+            "anyOf": [
+              {
+                "type": "boolean",
+                "description": "Allow metadata-only status for the same OAuth owner and workspace after a local grant change. Never reauthorizes old work or output."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["id"],
+        "additionalProperties": true
+      },
+      "outputSchemaId": "f860d3ab0bea4537da14a90f90d0a42e5ba16e7befeee51dcf643d6314af9fd2",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_mcp_list_servers",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "outputSchemaId": "ec22152d24f81bc5d5fd9f1fe12029664d4430f60f2ec5071643b83516bca434",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_skills_list",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "clientRequestId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Unique 1-128 character request ID. Reuse the same ID and arguments after a lost response; never reuse for different work."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "waitMs": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "offset": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": true
+      },
+      "outputSchemaId": "f860d3ab0bea4537da14a90f90d0a42e5ba16e7befeee51dcf643d6314af9fd2",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_skills_load",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "clientRequestId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Unique 1-128 character request ID. Reuse the same ID and arguments after a lost response; never reuse for different work."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "waitMs": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "offset": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "length": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["id"],
+        "additionalProperties": true
+      },
+      "outputSchemaId": "f860d3ab0bea4537da14a90f90d0a42e5ba16e7befeee51dcf643d6314af9fd2",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_skills_read_resource",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "clientRequestId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Unique 1-128 character request ID. Reuse the same ID and arguments after a lost response; never reuse for different work."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "waitMs": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "offset": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "length": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["id", "path"],
+        "additionalProperties": true
+      },
+      "outputSchemaId": "f860d3ab0bea4537da14a90f90d0a42e5ba16e7befeee51dcf643d6314af9fd2",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_skills_search",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "clientRequestId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Unique 1-128 character request ID. Reuse the same ID and arguments after a lost response; never reuse for different work."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "waitMs": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "query": {
+            "type": "string"
+          },
+          "offset": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["query"],
+        "additionalProperties": true
+      },
+      "outputSchemaId": "f860d3ab0bea4537da14a90f90d0a42e5ba16e7befeee51dcf643d6314af9fd2",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_task_create",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "clientRequestId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Unique 1-128 character request ID. Reuse the same ID and arguments after a lost response; never reuse for different work."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "waitMs": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "goal": {
+            "type": "string"
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "parentTaskId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "worker": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["title", "goal", "steps"],
+        "additionalProperties": true
+      },
+      "outputSchemaId": "f860d3ab0bea4537da14a90f90d0a42e5ba16e7befeee51dcf643d6314af9fd2",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_task_get",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "clientRequestId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Unique 1-128 character request ID. Reuse the same ID and arguments after a lost response; never reuse for different work."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "waitMs": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": ["id"],
+        "additionalProperties": true
+      },
+      "outputSchemaId": "f860d3ab0bea4537da14a90f90d0a42e5ba16e7befeee51dcf643d6314af9fd2",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_task_handoff",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "clientRequestId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Unique 1-128 character request ID. Reuse the same ID and arguments after a lost response; never reuse for different work."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "waitMs": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": ["id"],
+        "additionalProperties": true
+      },
+      "outputSchemaId": "f860d3ab0bea4537da14a90f90d0a42e5ba16e7befeee51dcf643d6314af9fd2",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_task_list",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "clientRequestId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Unique 1-128 character request ID. Reuse the same ID and arguments after a lost response; never reuse for different work."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "waitMs": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": true
+      },
+      "outputSchemaId": "f860d3ab0bea4537da14a90f90d0a42e5ba16e7befeee51dcf643d6314af9fd2",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "t3_task_update",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "clientRequestId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Unique 1-128 character request ID. Reuse the same ID and arguments after a lost response; never reuse for different work."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "waitMs": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "expectedRevision": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "enum": ["Infinity", "-Infinity", "NaN"]
+              }
+            ]
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": ["pending", "running", "paused", "completed", "failed", "cancelled"]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "nextAction": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "step": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "index": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["Infinity", "-Infinity", "NaN"]
+                      }
+                    ]
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": ["pending", "running", "done", "blocked"]
+                  },
+                  "note": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": ["index", "status"],
+                "additionalProperties": true
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "evidenceJobId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["id", "expectedRevision"],
+        "additionalProperties": true
+      },
+      "outputSchemaId": "f860d3ab0bea4537da14a90f90d0a42e5ba16e7befeee51dcf643d6314af9fd2",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    }
+  ],
+  "outputSchemas": {
+    "f860d3ab0bea4537da14a90f90d0a42e5ba16e7befeee51dcf643d6314af9fd2": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "goal": {
+          "type": "string"
+        },
+        "file": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["analyze", "edit", "command", "batch", "dc", "external", "agent"]
+        },
+        "accessMode": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": ["approval-required", "full-access"]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "externalServer": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "externalOperation": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": ["discover", "call"]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "externalTool": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "externalResult": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "isError": {
+                  "type": "boolean"
+                },
+                "text": {
+                  "type": "string"
+                },
+                "truncated": {
+                  "type": "boolean"
+                },
+                "omittedMedia": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string",
+                      "enum": ["Infinity", "-Infinity", "NaN"]
+                    }
+                  ]
+                },
+                "structuredJson": {
+                  "type": "string"
+                }
+              },
+              "required": ["isError", "text", "truncated", "omittedMedia", "structuredJson"],
+              "additionalProperties": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "agentOperation": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "agentResult": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "json": {
+                  "type": "string"
+                },
+                "isError": {
+                  "type": "boolean"
+                }
+              },
+              "required": ["json", "isError"],
+              "additionalProperties": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "checkpointId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "hookEvidence": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "prePassed": {
+                  "type": "boolean"
+                },
+                "postPassed": {
+                  "type": "boolean"
+                },
+                "events": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string",
+                      "enum": ["Infinity", "-Infinity", "NaN"]
+                    }
+                  ]
+                }
+              },
+              "required": ["prePassed", "postPassed", "events"],
+              "additionalProperties": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "postPending": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dcTool": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dcResult": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "isError": {
+                  "type": "boolean"
+                },
+                "text": {
+                  "type": "string"
+                },
+                "truncated": {
+                  "type": "boolean"
+                },
+                "omittedMedia": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string",
+                      "enum": ["Infinity", "-Infinity", "NaN"]
+                    }
+                  ]
+                },
+                "structuredJson": {
+                  "type": "string"
+                }
+              },
+              "required": ["isError", "text", "truncated", "omittedMedia", "structuredJson"],
+              "additionalProperties": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "files": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "batchOutcome": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "ok": {
+                  "type": "boolean"
+                },
+                "applied": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "rolledBack": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "conflicts": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": ["ok", "applied", "rolledBack", "conflicts"],
+              "additionalProperties": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "command": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "program": {
+                  "type": "string"
+                },
+                "args": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "cwd": {
+                  "type": "string"
+                },
+                "timeoutMs": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string",
+                      "enum": ["Infinity", "-Infinity", "NaN"]
+                    }
+                  ]
+                }
+              },
+              "required": ["program", "args", "cwd", "timeoutMs"],
+              "additionalProperties": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "commandResult": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "exitCode": {
+                  "anyOf": [
+                    {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": ["Infinity", "-Infinity", "NaN"]
+                        }
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "signal": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "status": {
+                  "type": "string",
+                  "enum": ["succeeded", "failed", "cancelled", "timed_out"]
+                },
+                "durationMs": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string",
+                      "enum": ["Infinity", "-Infinity", "NaN"]
+                    }
+                  ]
+                },
+                "stdout": {
+                  "type": "string"
+                },
+                "stderr": {
+                  "type": "string"
+                },
+                "stdoutTruncated": {
+                  "type": "boolean"
+                },
+                "stderrTruncated": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "exitCode",
+                "signal",
+                "status",
+                "durationMs",
+                "stdout",
+                "stderr",
+                "stdoutTruncated",
+                "stderrTruncated"
+              ],
+              "additionalProperties": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cancelRequested": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mode": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": ["model", "mcp-driven"]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "phase": {
+          "type": "string"
+        },
+        "revision": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string",
+                  "enum": ["Infinity", "-Infinity", "NaN"]
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "recoveryState": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "needs_reapproval",
+                "needs_reconciliation",
+                "cancelled_before_start",
+                "reviewed_no_replay"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "historical": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "updatedAt": {
+          "type": "string"
+        },
+        "gate": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "passed": {
+                  "type": "boolean"
+                }
+              },
+              "required": ["name", "passed"],
+              "additionalProperties": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "summary": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": ["id", "goal", "file", "kind", "phase", "updatedAt"],
+      "additionalProperties": true
+    },
+    "0a09c14efc123215f93c3809eec539c3d75d998b4ca9e88e34d03eed9b4f4231": {
+      "type": "object",
+      "properties": {
+        "jobs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "goal": {
+                "type": "string"
+              },
+              "file": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": ["analyze", "edit", "command", "batch", "dc", "external", "agent"]
+              },
+              "accessMode": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": ["approval-required", "full-access"]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "error": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "externalServer": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "externalOperation": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": ["discover", "call"]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "externalTool": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "externalResult": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "isError": {
+                        "type": "boolean"
+                      },
+                      "text": {
+                        "type": "string"
+                      },
+                      "truncated": {
+                        "type": "boolean"
+                      },
+                      "omittedMedia": {
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "string",
+                            "enum": ["Infinity", "-Infinity", "NaN"]
+                          }
+                        ]
+                      },
+                      "structuredJson": {
+                        "type": "string"
+                      }
+                    },
+                    "required": ["isError", "text", "truncated", "omittedMedia", "structuredJson"],
+                    "additionalProperties": true
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "agentOperation": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "agentResult": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "json": {
+                        "type": "string"
+                      },
+                      "isError": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": ["json", "isError"],
+                    "additionalProperties": true
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "checkpointId": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "hookEvidence": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "prePassed": {
+                        "type": "boolean"
+                      },
+                      "postPassed": {
+                        "type": "boolean"
+                      },
+                      "events": {
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "string",
+                            "enum": ["Infinity", "-Infinity", "NaN"]
+                          }
+                        ]
+                      }
+                    },
+                    "required": ["prePassed", "postPassed", "events"],
+                    "additionalProperties": true
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "postPending": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "dcTool": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "dcResult": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "isError": {
+                        "type": "boolean"
+                      },
+                      "text": {
+                        "type": "string"
+                      },
+                      "truncated": {
+                        "type": "boolean"
+                      },
+                      "omittedMedia": {
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "string",
+                            "enum": ["Infinity", "-Infinity", "NaN"]
+                          }
+                        ]
+                      },
+                      "structuredJson": {
+                        "type": "string"
+                      }
+                    },
+                    "required": ["isError", "text", "truncated", "omittedMedia", "structuredJson"],
+                    "additionalProperties": true
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "files": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "batchOutcome": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "ok": {
+                        "type": "boolean"
+                      },
+                      "applied": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "rolledBack": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "conflicts": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "required": ["ok", "applied", "rolledBack", "conflicts"],
+                    "additionalProperties": true
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "command": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "program": {
+                        "type": "string"
+                      },
+                      "args": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "cwd": {
+                        "type": "string"
+                      },
+                      "timeoutMs": {
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "string",
+                            "enum": ["Infinity", "-Infinity", "NaN"]
+                          }
+                        ]
+                      }
+                    },
+                    "required": ["program", "args", "cwd", "timeoutMs"],
+                    "additionalProperties": true
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "commandResult": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "exitCode": {
+                        "anyOf": [
+                          {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "string",
+                                "enum": ["Infinity", "-Infinity", "NaN"]
+                              }
+                            ]
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "signal": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "status": {
+                        "type": "string",
+                        "enum": ["succeeded", "failed", "cancelled", "timed_out"]
+                      },
+                      "durationMs": {
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "string",
+                            "enum": ["Infinity", "-Infinity", "NaN"]
+                          }
+                        ]
+                      },
+                      "stdout": {
+                        "type": "string"
+                      },
+                      "stderr": {
+                        "type": "string"
+                      },
+                      "stdoutTruncated": {
+                        "type": "boolean"
+                      },
+                      "stderrTruncated": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "exitCode",
+                      "signal",
+                      "status",
+                      "durationMs",
+                      "stdout",
+                      "stderr",
+                      "stdoutTruncated",
+                      "stderrTruncated"
+                    ],
+                    "additionalProperties": true
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "cancelRequested": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "mode": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": ["model", "mcp-driven"]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "phase": {
+                "type": "string"
+              },
+              "revision": {
+                "anyOf": [
+                  {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["Infinity", "-Infinity", "NaN"]
+                      }
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "recoveryState": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "needs_reapproval",
+                      "needs_reconciliation",
+                      "cancelled_before_start",
+                      "reviewed_no_replay"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "historical": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "updatedAt": {
+                "type": "string"
+              },
+              "gate": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "passed": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": ["name", "passed"],
+                    "additionalProperties": true
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "summary": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": ["id", "goal", "file", "kind", "phase", "updatedAt"],
+            "additionalProperties": true
+          }
+        }
+      },
+      "required": ["jobs"],
+      "additionalProperties": true
+    },
+    "4135378720693fc2165bb00c7e0dd86def6dad30ed00c3353e8076c283767b3c": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "file": {
+          "type": "string"
+        },
+        "sourceHash": {
+          "type": "string"
+        },
+        "offset": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string",
+              "enum": ["Infinity", "-Infinity", "NaN"]
+            }
+          ]
+        },
+        "linesRead": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string",
+              "enum": ["Infinity", "-Infinity", "NaN"]
+            }
+          ]
+        },
+        "totalLines": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string",
+              "enum": ["Infinity", "-Infinity", "NaN"]
+            }
+          ]
+        },
+        "text": {
+          "type": "string"
+        },
+        "hasMore": {
+          "type": "boolean"
+        },
+        "lineEnding": {
+          "type": "string",
+          "enum": ["lf", "crlf", "cr", "mixed"]
+        }
+      },
+      "required": [
+        "id",
+        "file",
+        "sourceHash",
+        "offset",
+        "linesRead",
+        "totalLines",
+        "text",
+        "hasMore",
+        "lineEnding"
+      ],
+      "additionalProperties": true
+    },
+    "50064c3c55212f4750cc37c4e8742e7374046b559b60324a89ef68a083bd3cb2": {
+      "type": "object",
+      "properties": {
+        "matches": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "file": {
+                "type": "string"
+              },
+              "sourceHash": {
+                "type": "string"
+              },
+              "line": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              "column": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": ["Infinity", "-Infinity", "NaN"]
+                  }
+                ]
+              },
+              "text": {
+                "type": "string"
+              },
+              "clipped": {
+                "type": "boolean"
+              }
+            },
+            "required": ["id", "file", "sourceHash", "line", "column", "text", "clipped"],
+            "additionalProperties": true
+          }
+        },
+        "filesSearched": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string",
+              "enum": ["Infinity", "-Infinity", "NaN"]
+            }
+          ]
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": ["matches", "filesSearched", "truncated"],
+      "additionalProperties": true
+    },
+    "698844dd69173a7170710bce5871fb2ecbaf4a23e0ad4874cdd41f51ac051943": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "file": {
+          "type": "string"
+        },
+        "sourceHash": {
+          "type": "string"
+        },
+        "offset": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string",
+              "enum": ["Infinity", "-Infinity", "NaN"]
+            }
+          ]
+        },
+        "start": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string",
+              "enum": ["Infinity", "-Infinity", "NaN"]
+            }
+          ]
+        },
+        "end": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string",
+              "enum": ["Infinity", "-Infinity", "NaN"]
+            }
+          ]
+        },
+        "text": {
+          "type": "string"
+        },
+        "distance": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string",
+              "enum": ["Infinity", "-Infinity", "NaN"]
+            }
+          ]
+        },
+        "similarity": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string",
+              "enum": ["Infinity", "-Infinity", "NaN"]
+            }
+          ]
+        },
+        "advisory": {
+          "type": "boolean",
+          "enum": [true]
+        }
+      },
+      "required": [
+        "id",
+        "file",
+        "sourceHash",
+        "offset",
+        "start",
+        "end",
+        "text",
+        "distance",
+        "similarity",
+        "advisory"
+      ],
+      "additionalProperties": true
+    },
+    "1e9435d81f08b189dde796dc64a0f212b976aebe4af76d84c17ccff4a5749b57": {
+      "type": "object",
+      "properties": {
+        "runtime": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "workspace": {
+          "type": "string"
+        },
+        "mode": {
+          "type": "string"
+        },
+        "telemetryEnabled": {
+          "type": "boolean"
+        },
+        "accessMode": {
+          "type": "string",
+          "enum": ["approval-required", "full-access"]
+        },
+        "localApproval": {
+          "type": "boolean"
+        },
+        "outputReview": {
+          "type": "boolean"
+        },
+        "hostProcessScope": {
+          "type": "string"
+        },
+        "maxHandles": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string",
+              "enum": ["Infinity", "-Infinity", "NaN"]
+            }
+          ]
+        },
+        "idleTimeoutMs": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string",
+              "enum": ["Infinity", "-Infinity", "NaN"]
+            }
+          ]
+        },
+        "lifetimeMs": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string",
+              "enum": ["Infinity", "-Infinity", "NaN"]
+            }
+          ]
+        }
+      },
+      "required": [
+        "runtime",
+        "version",
+        "workspace",
+        "mode",
+        "telemetryEnabled",
+        "accessMode",
+        "localApproval",
+        "outputReview",
+        "hostProcessScope",
+        "maxHandles",
+        "idleTimeoutMs",
+        "lifetimeMs"
+      ],
+      "additionalProperties": true
+    },
+    "143a63bc6136879f2e5052b5c565aa37696d94bb1fa2d7150544026bde0c1a12": {
+      "type": "object",
+      "properties": {
+        "calls": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "tool": {
+                "type": "string"
+              },
+              "phase": {
+                "type": "string"
+              },
+              "createdAt": {
+                "type": "string"
+              },
+              "updatedAt": {
+                "type": "string"
+              },
+              "resultShared": {
+                "type": "boolean"
+              }
+            },
+            "required": ["id", "tool", "phase", "createdAt", "updatedAt", "resultShared"],
+            "additionalProperties": true
+          }
+        }
+      },
+      "required": ["calls"],
+      "additionalProperties": true
+    },
+    "bde0240992e80460f1ad7f031f6b467fb9703671182a74f4d182d9c77caac5b6": {
+      "type": "object",
+      "properties": {
+        "totalRequests": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string",
+              "enum": ["Infinity", "-Infinity", "NaN"]
+            }
+          ]
+        },
+        "completed": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string",
+              "enum": ["Infinity", "-Infinity", "NaN"]
+            }
+          ]
+        },
+        "failed": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string",
+              "enum": ["Infinity", "-Infinity", "NaN"]
+            }
+          ]
+        },
+        "queued": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string",
+              "enum": ["Infinity", "-Infinity", "NaN"]
+            }
+          ]
+        },
+        "running": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string",
+              "enum": ["Infinity", "-Infinity", "NaN"]
+            }
+          ]
+        },
+        "rejected": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string",
+              "enum": ["Infinity", "-Infinity", "NaN"]
+            }
+          ]
+        },
+        "cancelled": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string",
+              "enum": ["Infinity", "-Infinity", "NaN"]
+            }
+          ]
+        },
+        "sharedResults": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string",
+              "enum": ["Infinity", "-Infinity", "NaN"]
+            }
+          ]
+        }
+      },
+      "required": [
+        "totalRequests",
+        "completed",
+        "failed",
+        "queued",
+        "running",
+        "rejected",
+        "cancelled",
+        "sharedResults"
+      ],
+      "additionalProperties": true
+    },
+    "610491a9c492fcbd4c36fd4e4e801d6c9b3e2028548b94e6ffe8a03a892984c6": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "goal": {
+          "type": "string"
+        },
+        "phase": {
+          "type": "string"
+        },
+        "sourceHash": {
+          "type": "string"
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "file": {
+                "type": "string"
+              },
+              "sourceHash": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": ["file", "sourceHash", "text"],
+            "additionalProperties": true
+          }
+        },
+        "plan": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "summary": {
+                  "type": "string"
+                },
+                "steps": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "risks": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": ["summary", "steps", "risks"],
+              "additionalProperties": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "planHash": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": ["id", "goal", "phase", "sourceHash", "files"],
+      "additionalProperties": true
+    },
+    "05688724c660cef7ce787b8a40d079ad63ee279abc38d46c4f6f6450b25bd664": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": ["directory", "file"]
+              }
+            },
+            "required": ["path", "kind"],
+            "additionalProperties": true
+          }
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": ["path", "entries", "truncated"],
+      "additionalProperties": true
+    },
+    "cf1fa8664683ea31d55525886b1aa9bef174d18fe6394879fdf8d0eb5914a269": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "file": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["analyze", "edit"]
+        },
+        "goal": {
+          "type": "string"
+        },
+        "sourceHash": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "phase": {
+          "type": "string"
+        },
+        "plan": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "summary": {
+                  "type": "string"
+                },
+                "steps": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "risks": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": ["summary", "steps", "risks"],
+              "additionalProperties": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "planHash": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": ["id", "file", "kind", "goal", "sourceHash", "text", "phase"],
+      "additionalProperties": true
+    },
+    "ec22152d24f81bc5d5fd9f1fe12029664d4430f60f2ec5071643b83516bca434": {
+      "type": "object",
+      "properties": {
+        "servers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "transport": {
+                "type": "string",
+                "enum": ["http", "stdio"]
+              },
+              "allowTools": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": ["name", "transport", "allowTools"],
+            "additionalProperties": true
+          }
+        }
+      },
+      "required": ["servers"],
+      "additionalProperties": true
+    }
+  }
+}

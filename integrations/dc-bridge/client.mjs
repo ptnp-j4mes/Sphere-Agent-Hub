@@ -2,6 +2,10 @@
 import { endpoint } from "./state.mjs";
 const VERSION = "2025-06-18";
 const MAX_RESPONSE = 8 * 1024 * 1024;
+const TOOL_NAME = /^[a-zA-Z0-9_.-]{1,128}$/;
+const SESSION_ID = /^[\x21-\x7e]{1,256}$/;
+const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+const isObjectSchema = (value) => isObject(value) && value.type === "object";
 export async function jsonResponse(response, limit = MAX_RESPONSE) {
   let total = 0,
     chunks = [];
@@ -63,13 +67,46 @@ export class BridgeClient {
       throw Error("T3 MCP HTTP " + response.status);
     }
     const session = response.headers.get("mcp-session-id");
-    if (session) this.session = session;
-    if (notification) {
+    if (method === "initialize") {
+      if (!session || !SESSION_ID.test(session)) {
+        await response.body?.cancel();
+        throw Error("Missing or invalid MCP session");
+      }
+    } else if (session !== null && session !== this.session) {
       await response.body?.cancel();
+      throw Error("Unexpected MCP session in response");
+    }
+    if (notification) {
+      if (response.status !== 202) {
+        await response.body?.cancel();
+        throw Error("Invalid MCP notification acknowledgement");
+      }
+      // A valid HTTP 202 may be chunked with no Content-Length header.
+      // Read only until the first nonempty chunk; never buffer an ack body.
+      if (response.body) {
+        const reader = response.body.getReader();
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (value.byteLength > 0) throw Error("Invalid MCP notification acknowledgement");
+          }
+        } finally {
+          await reader.cancel().catch(() => {});
+        }
+      }
       return;
     }
+    const mediaType = response.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase();
+    if (
+      response.status !== 200 ||
+      (mediaType !== "application/json" && mediaType !== "text/event-stream")
+    ) {
+      await response.body?.cancel();
+      throw Error("Invalid MCP response media type or status");
+    }
     let data;
-    if (response.headers.get("content-type")?.includes("text/event-stream")) {
+    if (mediaType === "text/event-stream") {
       const reader = response.body.getReader(),
         decoder = new TextDecoder();
       let pending = "",
@@ -101,32 +138,64 @@ export class BridgeClient {
         await reader.cancel().catch(() => {});
       }
     } else data = await jsonResponse(response);
-    if (!data || data.jsonrpc !== "2.0" || data.id !== id) throw Error("Invalid T3 MCP response");
-    if (data.error) throw Error("T3 MCP error " + String(data.error.code ?? "unknown"));
-    if (!Object.hasOwn(data, "result")) throw Error("Missing T3 MCP result");
+    if (
+      !isObject(data) ||
+      data.jsonrpc !== "2.0" ||
+      data.id !== id ||
+      Object.hasOwn(data, "method") ||
+      Object.hasOwn(data, "result") === Object.hasOwn(data, "error")
+    )
+      throw Error("Invalid T3 MCP response");
+    if (Object.hasOwn(data, "error"))
+      throw Error("T3 MCP error " + String(data.error?.code ?? "unknown"));
+    if (!isObject(data.result)) throw Error("Invalid T3 MCP result");
+    if (method === "initialize") this.session = session;
     return data.result;
   }
   async connect() {
-    const r = await this.exchange("initialize", {
-      protocolVersion: VERSION,
-      capabilities: {},
-      clientInfo: { name: "T3 Desktop Commander Bridge", version: "1.0.0" },
-    });
-    if (r.protocolVersion !== VERSION || !r.capabilities?.tools)
-      throw Error("Unsupported T3 MCP protocol");
-    await this.exchange("notifications/initialized", undefined, true);
-    return r;
+    if (this.session) throw Error("MCP session is already connected");
+    try {
+      const r = await this.exchange("initialize", {
+        protocolVersion: VERSION,
+        capabilities: {},
+        clientInfo: { name: "T3 Desktop Commander Bridge", version: "1.0.0" },
+      });
+      if (r.protocolVersion !== VERSION || !isObject(r.capabilities?.tools))
+        throw Error("Unsupported T3 MCP protocol");
+      await this.exchange("notifications/initialized", undefined, true);
+      return r;
+    } catch (error) {
+      await this.close();
+      throw error;
+    }
   }
   async list() {
     const tools = [],
+      names = new Set(),
       cursors = new Set();
     let cursor;
     for (let i = 0; i < 50; i++) {
       const result = await this.exchange("tools/list", cursor ? { cursor } : {});
       if (!Array.isArray(result.tools)) throw Error("Invalid MCP tool catalog");
-      tools.push(...result.tools);
-      if (!result.nextCursor) return tools;
-      if (typeof result.nextCursor !== "string" || cursors.has(result.nextCursor))
+      for (const tool of result.tools) {
+        if (
+          !isObject(tool) ||
+          typeof tool.name !== "string" ||
+          !TOOL_NAME.test(tool.name) ||
+          !isObjectSchema(tool.inputSchema) ||
+          (tool.outputSchema !== undefined && !isObjectSchema(tool.outputSchema)) ||
+          names.has(tool.name)
+        )
+          throw Error("Invalid MCP tool catalog");
+        names.add(tool.name);
+        tools.push(tool);
+      }
+      if (result.nextCursor === undefined) return tools;
+      if (
+        typeof result.nextCursor !== "string" ||
+        !result.nextCursor ||
+        cursors.has(result.nextCursor)
+      )
         throw Error("Invalid MCP cursor");
       cursor = result.nextCursor;
       cursors.add(cursor);
@@ -136,7 +205,7 @@ export class BridgeClient {
   async call(name, args, conversation) {
     if (
       typeof name !== "string" ||
-      !/^[a-zA-Z0-9_.-]{1,128}$/.test(name) ||
+      !TOOL_NAME.test(name) ||
       !args ||
       typeof args !== "object" ||
       Array.isArray(args) ||

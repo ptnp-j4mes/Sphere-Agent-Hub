@@ -39,6 +39,7 @@ export function createHarnessPanel(options) {
           dcRuntimeDir: path.join(options.baseDir, "agent-hub", "runtime-v3"),
           dcArchive: path.join(here, "..", "runtime.tar.gz"),
           authorizeFullAccess: hasLiveFullAccess,
+          authorizeRemoteSession: (id) => hasLiveClient(id, false),
           seal: (key) => {
             if (
               typeof key !== "string" ||
@@ -111,8 +112,9 @@ export function createHarnessPanel(options) {
         });
     }, 8000);
   }
-  async function localHealth() {
+  async function localHealth(signal) {
     const port = loopbackPort(await options.backend());
+    signal?.throwIfAborted();
     const base = "http://127.0.0.1:" + port;
     const spec = [
       ["Health", "/healthz", 200],
@@ -123,10 +125,11 @@ export function createHarnessPanel(options) {
     const checks = await Promise.all(
       spec.map(async ([label, route, expected]) => {
         let status = null;
+        const started = performance.now();
         try {
           const res = await fetch(base + route, {
             redirect: "error",
-            signal: AbortSignal.timeout(3000),
+            signal: AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(3000)]),
             ...(route === "/mcp"
               ? {
                   method: "POST",
@@ -150,12 +153,21 @@ export function createHarnessPanel(options) {
           status = res.status;
           await res.body?.cancel();
         } catch {}
-        return { label, status, expected, passed: status === expected };
+        return {
+          label,
+          status,
+          expected,
+          passed: status === expected,
+          durationMs: Math.round(performance.now() - started),
+        };
       }),
     );
     return { available: checks[0].passed, checks };
   }
   async function hasLiveFullAccess(id) {
+    return hasLiveClient(id, true);
+  }
+  async function hasLiveClient(id, requireFullAccess) {
     if (!cachedClients || Date.now() - cachedClients.at >= 1000) {
       if (!clientCheck)
         clientCheck = clients()
@@ -170,11 +182,15 @@ export function createHarnessPanel(options) {
           });
       const snapshot = await clientCheck;
       return snapshot.rows.some(
-        (s) => s.id === id && s.fullAccess && Date.parse(s.expiresAt) > Date.now(),
+        (s) =>
+          s.id === id &&
+          (!requireFullAccess || s.fullAccess) &&
+          Date.parse(s.expiresAt) > Date.now(),
       );
     }
     return cachedClients.rows.some(
-      (s) => s.id === id && s.fullAccess && Date.parse(s.expiresAt) > Date.now(),
+      (s) =>
+        s.id === id && (!requireFullAccess || s.fullAccess) && Date.parse(s.expiresAt) > Date.now(),
     );
   }
   // The same controller and approvals serve the integrated React settings
@@ -327,9 +343,13 @@ export function createHarnessPanel(options) {
                 ? "Configured command hooks run local project code as your OS user. Only enable commands you trust.\n\n"
                 : operation === "mcp-save"
                   ? "External tools can send data to third parties or execute a locally configured process. Confirm the endpoint, executable and allowlist.\n\n"
-                  : operation === "mcp-reset"
-                    ? "This replaces all custom MCP entries with the four bundled defaults.\n\n"
-                    : "") +
+                  : operation === "autonomy-save"
+                    ? "The trusted local model receives bounded workspace context on loopback. Host-configured command hooks may still run locally.\n\n"
+                    : operation === "plugins-save"
+                      ? "Declarative workflows execute allowlisted read-only operations. Host-configured hooks still apply.\n\n"
+                      : operation === "mcp-reset"
+                        ? "This replaces all custom MCP entries with the four bundled defaults.\n\n"
+                        : "") +
             "Local policy changes invalidate previously queued approvals. Re-grant the MCP session when ready.";
           if (operation === "mcp-probe") {
             if (
@@ -460,7 +480,51 @@ export function createHarnessPanel(options) {
         const j = await c.create(input);
         return { ok: true, job: j, state: await c.status() };
       } else if (action === "get") return { ok: true, job: await c.store.get(input.id) };
-      else if (action === "cancel") {
+      else if (action === "resume-unstarted" || action === "acknowledge-recovery") {
+        const j = await c.store.get(input.id);
+        if (j.revision !== input.expectedRevision) throw Error("Review changed; refresh the job");
+        const resume = action === "resume-unstarted";
+        if (
+          resume
+            ? j.recoveryState !== "needs_reapproval"
+            : !["needs_reapproval", "needs_reconciliation"].includes(j.recoveryState)
+        )
+          throw Error("Job is not eligible for this recovery action");
+        const detail = JSON.stringify(
+          {
+            id: j.id,
+            workspace: j.root,
+            goal: j.goal,
+            kind: j.kind,
+            file: j.file,
+            command: j.command,
+            agent: j.agentRequest,
+            external: j.externalRequest,
+            dc: j.dcRequest,
+            directChanges: j.directChanges,
+            files: j.files,
+          },
+          null,
+          2,
+        );
+        if (
+          await confirm(
+            resume
+              ? "Reapprove and resume this never-started job?"
+              : "Close recovery review without replay?",
+            (resume
+              ? "The same Job ID will be queued under the current local Full Access grant."
+              : "Review workspace effects first. This records your decision not to replay; it does not claim that the original operation succeeded.") +
+              "\n\n" +
+              detail,
+            resume ? "Resume job" : "Close review",
+          )
+        ) {
+          if (resume) await c.resumeUnstarted(j.id, j.revision);
+          else await c.acknowledgeRecovery(j.id, j.revision);
+        }
+        return { ok: true, job: await c.store.get(j.id), state: await c.status() };
+      } else if (action === "cancel") {
         c.cancel();
       } else if (action === "share") {
         const j = await c.store.get(input.id);
@@ -708,6 +772,8 @@ export function createHarnessPanel(options) {
     "checkpoints",
     "worktrees",
     "audit",
+    "autonomy",
+    "observability",
   ]);
   async function open(section = "runtime") {
     if (!sections.has(section)) section = "runtime";

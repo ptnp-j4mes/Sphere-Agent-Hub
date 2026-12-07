@@ -3,7 +3,14 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "engines": {"node": ">=22.13.0"},
-  "scripts": {"start":"node relay.mjs","test":"node --test relay.test.mjs native-startup.test.mjs multiuser.test.mjs"},
-  "dependencies": {"ws":"8.23.0"}
+  "scripts": {
+    "start": "node relay.mjs",
+    "test": "node --test relay.test.mjs native-startup.test.mjs multiuser.test.mjs reliability.test.mjs p7-load.test.mjs ops.test.mjs ops-check.test.mjs registry-recovery.test.mjs ops-public-probe.test.mjs"
+  },
+  "dependencies": {
+    "ws": "8.23.0"
+  },
+  "engines": {
+    "node": ">=22.13.0"
+  }
 }

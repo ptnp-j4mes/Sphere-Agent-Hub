@@ -39,7 +39,7 @@ jobs:
           [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
       - uses: actions/setup-node@v4
         with:
-          node-version: '24.13.1'
+          node-version: "24.13.1"
       - name: Test relay
         run: |
           npm ci --prefix integrations/relay
@@ -48,6 +48,10 @@ jobs:
         env:
           RELAY_SMOKE_IMAGE: t3-agent-hub-relay:${{ github.sha }}
         run: bash integrations/relay/deploy/smoke-image.sh
+      - name: Verify TLS ingress and persisted enrollment on isolated Docker network
+        env:
+          RELAY_SMOKE_IMAGE: t3-agent-hub-relay:${{ github.sha }}
+        run: bash integrations/relay/deploy/smoke-tls.sh
       - name: Package verified image and exact source
         shell: bash
         run: |
@@ -63,7 +67,7 @@ jobs:
           name: agent-hub-relay-${{ github.sha }}
           path: ${{ runner.temp }}/agent-hub-relay/
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 30
       - name: Record deployment boundary
         run: |
           echo '### Relay image prepared (not deployed)' >> "$GITHUB_STEP_SUMMARY"

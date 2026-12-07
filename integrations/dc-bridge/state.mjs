@@ -2,7 +2,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { constants } from "node:fs";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 export function endpoint(value) {
   if (typeof value !== "string") throw Error("Local MCP URL required");
@@ -93,7 +93,7 @@ export async function configure(dir, enabled, url) {
   });
   return status(dir);
 }
-export async function credential(dir, c = null) {
+export async function credential(dir, c = null, { allowExpired = false } = {}) {
   const active = await config(dir);
   if (!active.enabled || (c && c.generation !== active.generation)) return null;
   const saved = await read(dir, "credential.json");
@@ -105,13 +105,13 @@ export async function credential(dir, c = null) {
     !saved.token ||
     saved.token.length > 16384 ||
     !Number.isFinite(saved.expiresAt) ||
-    saved.expiresAt <= Date.now()
+    (!allowExpired && saved.expiresAt <= Date.now())
   )
     return null;
   if ((await config(dir)).generation !== active.generation) return null;
   return saved;
 }
-export async function saveCredential(dir, c, token, expiresIn) {
+export async function saveCredential(dir, c, token, expiresIn, renewal) {
   const active = await config(dir);
   if (!active.enabled || active.generation !== c.generation || active.url !== c.url)
     throw Error("Bridge enrollment changed; sign in again");
@@ -124,13 +124,54 @@ export async function saveCredential(dir, c, token, expiresIn) {
     expiresIn <= 0
   )
     throw Error("Invalid OAuth token response");
+  if (
+    renewal &&
+    (typeof renewal.clientId !== "string" ||
+      !renewal.clientId ||
+      renewal.clientId.length > 8192 ||
+      typeof renewal.refreshToken !== "string" ||
+      !/^[A-Za-z0-9_-]{43}$/.test(renewal.refreshToken) ||
+      !Number.isFinite(renewal.refreshExpiresIn) ||
+      renewal.refreshExpiresIn <= 0)
+  )
+    throw Error("Invalid OAuth refresh credential");
   await write(dir, "credential.json", {
     generation: c.generation,
     url: c.url,
     token,
     expiresAt: Date.now() + expiresIn * 1000,
+    ...(renewal
+      ? {
+          clientId: renewal.clientId,
+          refreshToken: renewal.refreshToken,
+          refreshExpiresAt: Date.now() + renewal.refreshExpiresIn * 1000,
+        }
+      : {}),
   });
   if ((await config(dir)).generation !== c.generation) throw Error("Bridge enrollment changed");
+}
+// Cross-process reservation: never send the same refresh credential twice.
+// An uncertain network outcome leaves the marker; a new login replaces the
+// credential and therefore uses a different marker. A confirmed new token
+// is persisted before removing the old marker.
+export async function withRefreshReservation(dir, saved, operation) {
+  await folder(dir);
+  const digest = createHash("sha256").update(saved.refreshToken).digest("hex");
+  const lock = path.join(dir, "refresh-" + digest + ".lock");
+  let fd;
+  try {
+    fd = await fs.open(lock, "wx", 0o600);
+  } catch (error) {
+    if (error.code === "EEXIST")
+      throw Error("Refresh already attempted or in progress; retry admission or sign in again", {
+        cause: error,
+      });
+    throw error;
+  }
+  await fd.close();
+  const result = await operation();
+  await fs.unlink(lock);
+  return result;
 }
 export async function status(dir) {
   const c = await config(dir),
