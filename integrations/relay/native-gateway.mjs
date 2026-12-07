@@ -171,7 +171,7 @@ function send(res, status, data = "", headers = {}) {
 }
 const json = (res, status, obj) =>
   send(res, status, JSON.stringify(obj), { "content-type": "application/json" });
-const page = (res, title, content, status = 200) =>
+const page = (res, title, content, status = 200, headers = {}) =>
   send(
     res,
     status,
@@ -180,7 +180,7 @@ const page = (res, title, content, status = 200) =>
       "</h1>" +
       content +
       "</html>",
-    { "content-type": "text/html; charset=utf-8" },
+    { "content-type": "text/html; charset=utf-8", ...headers },
   );
 function equal(a, b) {
   if (typeof a !== "string" || typeof b !== "string") return false;
@@ -555,6 +555,10 @@ export async function createNativeGateway({
           "'><input type='hidden' name='csrf' value='" +
           esc(p.csrf) +
           "'><label>Access <select name='access'><option value='read-only'>Read only</option><option value='approval-required'>Supervised (requires approval)</option></select></label><label>Local pairing code <input type='password' name='code' autocomplete='off' required maxlength='512'></label><button name='decision' value='approve'>Approve</button> <button name='decision' value='deny' formnovalidate>Reject</button></form>",
+        200,
+        // Preserve Origin on same-origin browser form POSTs, without sending
+        // the local approval URL (ticket) to any external origin.
+        { "referrer-policy": "same-origin" },
       );
     }
     if (req.method !== "POST" || parsed.search || headerOnce(req, "origin") !== localOrigin)

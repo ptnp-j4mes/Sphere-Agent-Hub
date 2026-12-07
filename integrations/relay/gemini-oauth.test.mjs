@@ -1,4 +1,5 @@
 import * as NodeTest from "node:test";
+import * as NodeModule from "node:module";
 import * as NodeAssert from "node:assert/strict";
 import * as NodeHttp from "node:http";
 import * as NodeFSP from "node:fs/promises";
@@ -162,8 +163,50 @@ NodeTest.test(
       decision: "approve",
       code: "fixture-code",
     }).toString();
-    const approved = await request(g.approvalPort, "/approve", form, true);
+    let approved;
+    if (process.env.T3_GEMINI_BROWSER_SMOKE === "1") {
+      const require = NodeModule.createRequire(
+        new URL("../../apps/desktop/package.json", import.meta.url),
+      );
+      const { chromium } = require("playwright-core");
+      const browser = await chromium.launch({
+        executablePath:
+          process.env.T3_MANAGER_CHROME ??
+          "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        headless: true,
+      });
+      try {
+        const tab = await browser.newPage();
+        await tab.goto("http://127.0.0.1:" + g.approvalPort + "/approve?ticket=" + ticket);
+        await tab.locator("select[name=access]").selectOption("approval-required");
+        await tab.locator("input[name=code]").fill("fixture-code");
+        const [post] = await Promise.all([
+          tab.waitForResponse(
+            (r) => r.request().method() === "POST" && r.url().endsWith("/approve"),
+          ),
+          tab.getByRole("button", { name: "Approve", exact: true }).click(),
+        ]);
+        console.info(
+          "Browser consent Origin:",
+          await post.request().headerValue("origin"),
+          "HTTP",
+          post.status(),
+        );
+        approved = {
+          status: post.status(),
+          body: await post.text(),
+          headers: await post.allHeaders(),
+        };
+      } finally {
+        await browser.close();
+      }
+    } else {
+      approved = await request(g.approvalPort, "/approve", form, true);
+    }
     NodeAssert.equal(approved.status, 200);
+    // A same-origin form must retain its Origin in real browsers without
+    // exposing its ticket as a cross-origin Referer.
+    NodeAssert.equal(local.headers["referrer-policy"], "same-origin");
     NodeAssert.match(approved.body, /Continue to Gemini/);
     const link = /href='([^']+)'/.exec(approved.body)[1].replaceAll("&amp;", "&");
     const callback = new URL(link);
