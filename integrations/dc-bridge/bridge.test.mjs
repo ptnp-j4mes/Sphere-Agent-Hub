@@ -1,25 +1,27 @@
-import { test } from "node:test";
-import assert from "node:assert/strict";
-import fs from "node:fs/promises";
-import os from "node:os";
-import path from "node:path";
-import http from "node:http";
-import { createHash } from "node:crypto";
-import { spawn } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import * as NodeTest from "node:test";
+import * as NodeAssert from "node:assert/strict";
+import * as NodeFSP from "node:fs/promises";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import * as NodeHttp from "node:http";
+import * as NodeCrypto from "node:crypto";
+import * as NodeChildProcess from "node:child_process";
+import * as NodeURL from "node:url";
 import { configure, config, credential, endpoint, saveCredential, status } from "./state.mjs";
 import { BridgeClient } from "./client.mjs";
 import { login } from "./oauth.mjs";
 
-const cli = fileURLToPath(new URL("./cli.mjs", import.meta.url));
+const cli = NodeURL.fileURLToPath(new URL("./cli.mjs", import.meta.url));
 async function fixture(t) {
-  const tmp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "t3-dc-bridge-")));
-  t.after(() => fs.rm(tmp, { recursive: true, force: true }));
-  return path.join(tmp, "private");
+  const tmp = await NodeFSP.realpath(
+    await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-dc-bridge-")),
+  );
+  t.after(() => NodeFSP.rm(tmp, { recursive: true, force: true }));
+  return NodePath.join(tmp, "private");
 }
 const runCli = (dir, ...args) =>
   new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [cli, "--state-dir", dir, ...args], {
+    const child = NodeChildProcess.spawn(process.execPath, [cli, "--state-dir", dir, ...args], {
       stdio: ["ignore", "pipe", "pipe"],
     });
     let stdout = "",
@@ -29,7 +31,7 @@ const runCli = (dir, ...args) =>
     child.on("error", reject);
     child.on("close", (code) => resolve({ code, stdout, stderr }));
   });
-async function mock(t, { badMetadata = false } = {}) {
+async function mock(t, { badMetadata = false, fault } = {}) {
   const calls = [],
     tokens = new Set(["native-fixture-token"]),
     sessions = new Map();
@@ -37,7 +39,7 @@ async function mock(t, { badMetadata = false } = {}) {
     auth,
     issued = 0,
     sideEffects = 0;
-  const server = http.createServer(async (req, res) => {
+  const server = NodeHttp.createServer(async (req, res) => {
     const body = [];
     for await (const chunk of req) body.push(chunk);
     const text = Buffer.concat(body).toString();
@@ -57,7 +59,7 @@ async function mock(t, { badMetadata = false } = {}) {
       });
     if (route === "/oauth/mcp/register") {
       const registration = JSON.parse(text);
-      assert.equal(registration.client_name, "T3 Desktop Commander Bridge");
+      NodeAssert.equal(registration.client_name, "T3 Desktop Commander Bridge");
       return json(201, { client_id: "fixture-registered-client" });
     }
     if (route === "/oauth/mcp/token") {
@@ -68,7 +70,7 @@ async function mock(t, { badMetadata = false } = {}) {
         form.get("client_id") !== auth.searchParams.get("client_id") ||
         form.get("redirect_uri") !== auth.searchParams.get("redirect_uri") ||
         form.get("resource") !== origin + "/mcp" ||
-        createHash("sha256").update(form.get("code_verifier")).digest("base64url") !==
+        NodeCrypto.createHash("sha256").update(form.get("code_verifier")).digest("base64url") !==
           auth.searchParams.get("code_challenge")
       )
         return json(400, { error: "invalid_grant" });
@@ -96,15 +98,30 @@ async function mock(t, { badMetadata = false } = {}) {
       sessions.set(session, token);
       return reply(
         { protocolVersion: "2025-06-18", capabilities: { tools: {} } },
-        { "mcp-session-id": session },
+        fault === "missing-session" ? {} : { "mcp-session-id": session },
       );
     }
     if (sessions.get(id) !== token) return json(403, {});
     if (m.method === "notifications/initialized") {
+      if (fault === "bad-ack") return json(200, { unexpected: true });
       res.writeHead(202);
       return res.end();
     }
     if (m.method === "tools/list") {
+      if (fault === "rotated-session") {
+        return reply({ tools: [] }, { "mcp-session-id": "unexpected-session" });
+      }
+      if (fault === "wrong-media") {
+        return json(
+          200,
+          { jsonrpc: "2.0", id: m.id, result: { tools: [] } },
+          { "content-type": "text/plain" },
+        );
+      }
+      if (fault === "bad-schema") return reply({ tools: [{ name: "broken", inputSchema: {} }] });
+      if (fault === "duplicate-tools" && m.params.cursor) {
+        return reply({ tools: [{ name: "t3_harness_list", inputSchema: { type: "object" } }] });
+      }
       if (!m.params.cursor)
         return reply({
           tools: [{ name: "t3_harness_list", inputSchema: { type: "object" } }],
@@ -148,7 +165,7 @@ async function mock(t, { badMetadata = false } = {}) {
     },
     async approve(url, { badState = false } = {}) {
       auth = new URL(url);
-      assert.equal(auth.searchParams.get("code_challenge_method"), "S256");
+      NodeAssert.equal(auth.searchParams.get("code_challenge_method"), "S256");
       const cb = new URL(auth.searchParams.get("redirect_uri"));
       cb.search = new URLSearchParams({
         code: "fixture-code",
@@ -156,86 +173,102 @@ async function mock(t, { badMetadata = false } = {}) {
         state: badState ? "wrong" : auth.searchParams.get("state"),
       });
       const r = await fetch(cb);
-      assert.equal(r.status, badState ? 400 : 200);
+      NodeAssert.equal(r.status, badState ? 400 : 200);
       await r.body.cancel();
     },
   };
 }
-test("bridge disabled by default; only a canonical loopback MCP endpoint may be enrolled", async (t) => {
-  const dir = await fixture(t);
-  assert.equal((await status(dir)).enabled, false);
-  for (const bad of [
-    "https://127.0.0.1:1234/mcp",
-    "http://localhost:1234/mcp",
-    "http://127.0.0.1:1234/mcp?token=x",
-    "http://127.0.0.1:1234/mcp/other",
-    "http://user@127.0.0.1:1234/mcp",
-    "http://example.com:1234/mcp",
-  ])
-    assert.throws(() => endpoint(bad));
-  const r = await runCli(dir, "tools", "list");
-  assert.equal(r.code, 1);
-  assert.match(r.stderr, /disabled or not signed in/);
-});
-test("OAuth state and issuer, PKCE, and private credentials; CLI returns catalog and tool results", async (t) => {
-  const dir = await fixture(t),
-    m = await mock(t);
-  await configure(dir, true, m.url);
-  await login(dir, {
-    onAuthorize: async (url) => {
-      await m.approve(url, { badState: true });
-      await m.approve(url);
-    },
-  });
-  const publicStatus = await status(dir);
-  assert.equal(publicStatus.signedIn, true);
-  assert.equal(Object.hasOwn(publicStatus, "token"), false);
-  assert.equal((await fs.stat(path.join(dir, "credential.json"))).mode & 0o077, 0);
-  assert.equal((await fs.stat(dir)).mode & 0o077, 0);
-  const list = await runCli(dir, "tools", "list");
-  assert.equal(list.code, 0, list.stderr);
-  assert.deepEqual(
-    JSON.parse(list.stdout).tools.map((t) => t.name),
-    ["t3_harness_list", "t3_task_create"],
-  );
-  const result = await runCli(dir, "call", "t3_harness_list", "{}");
-  assert.equal(result.code, 0, result.stderr);
-  assert.equal(JSON.parse(JSON.parse(result.stdout).content[0].text).owner, "bridge");
-  assert.equal(result.stdout.includes("bridge-fixture-token"), false);
-  const grouped = await runCli(dir, "--conversation", "chat-123", "call", "t3_harness_list", "{}");
-  assert.equal(grouped.code, 0, grouped.stderr);
-  assert.deepEqual(m.calls.filter((c) => c.method === "tools/call").at(-1).params._meta, {
-    "t3/conversation": "chat-123",
-  });
-  const invalid = await runCli(dir, "--conversation", "bad key", "call", "t3_harness_list", "{}");
-  assert.equal(invalid.code, 1);
-  assert.match(invalid.stderr, /Invalid conversation key/);
-  assert.equal(m.sessions.size, 0);
-});
-test("native and bridge use separate sessions; revoked credentials fail without retry", async (t) => {
-  const dir = await fixture(t),
-    m = await mock(t);
-  await configure(dir, true, m.url);
-  await login(dir, { onAuthorize: (url) => m.approve(url) });
-  const saved = await credential(dir);
-  const native = new BridgeClient(m.url, "native-fixture-token");
-  const bridge = new BridgeClient(m.url, saved.token);
-  await Promise.all([native.connect(), bridge.connect()]);
-  assert.notEqual(native.session, bridge.session);
-  await Promise.all([native.call("t3_harness_list", {}), bridge.call("t3_harness_list", {})]);
-  m.tokens.delete(saved.token);
-  await assert.rejects(bridge.call("t3_task_create", {}), /expired or revoked/);
-  assert.equal(m.sideEffects, 0);
-  await native.call("t3_task_create", {});
-  assert.equal(m.sideEffects, 1);
-  await Promise.all([native.close(), bridge.close()]);
-});
-test("disable invalidates old credentials and blocks in-flight enrollment", async (t) => {
+NodeTest.test(
+  "bridge disabled by default; only a canonical loopback MCP endpoint may be enrolled",
+  async (t) => {
+    const dir = await fixture(t);
+    NodeAssert.equal((await status(dir)).enabled, false);
+    for (const bad of [
+      "https://127.0.0.1:1234/mcp",
+      "http://localhost:1234/mcp",
+      "http://127.0.0.1:1234/mcp?token=x",
+      "http://127.0.0.1:1234/mcp/other",
+      "http://user@127.0.0.1:1234/mcp",
+      "http://example.com:1234/mcp",
+    ])
+      NodeAssert.throws(() => endpoint(bad));
+    const r = await runCli(dir, "tools", "list");
+    NodeAssert.equal(r.code, 1);
+    NodeAssert.match(r.stderr, /disabled or not signed in/);
+  },
+);
+NodeTest.test(
+  "OAuth state and issuer, PKCE, and private credentials; CLI returns catalog and tool results",
+  async (t) => {
+    const dir = await fixture(t),
+      m = await mock(t);
+    await configure(dir, true, m.url);
+    await login(dir, {
+      onAuthorize: async (url) => {
+        await m.approve(url, { badState: true });
+        await m.approve(url);
+      },
+    });
+    const publicStatus = await status(dir);
+    NodeAssert.equal(publicStatus.signedIn, true);
+    NodeAssert.equal(Object.hasOwn(publicStatus, "token"), false);
+    NodeAssert.equal((await NodeFSP.stat(NodePath.join(dir, "credential.json"))).mode & 0o077, 0);
+    NodeAssert.equal((await NodeFSP.stat(dir)).mode & 0o077, 0);
+    const list = await runCli(dir, "tools", "list");
+    NodeAssert.equal(list.code, 0, list.stderr);
+    NodeAssert.deepEqual(
+      JSON.parse(list.stdout).tools.map((t) => t.name),
+      ["t3_harness_list", "t3_task_create"],
+    );
+    const result = await runCli(dir, "call", "t3_harness_list", "{}");
+    NodeAssert.equal(result.code, 0, result.stderr);
+    NodeAssert.equal(JSON.parse(JSON.parse(result.stdout).content[0].text).owner, "bridge");
+    NodeAssert.equal(result.stdout.includes("bridge-fixture-token"), false);
+    const grouped = await runCli(
+      dir,
+      "--conversation",
+      "chat-123",
+      "call",
+      "t3_harness_list",
+      "{}",
+    );
+    NodeAssert.equal(grouped.code, 0, grouped.stderr);
+    NodeAssert.deepEqual(m.calls.findLast((c) => c.method === "tools/call").params._meta, {
+      "t3/conversation": "chat-123",
+    });
+    const invalid = await runCli(dir, "--conversation", "bad key", "call", "t3_harness_list", "{}");
+    NodeAssert.equal(invalid.code, 1);
+    NodeAssert.match(invalid.stderr, /Invalid conversation key/);
+    NodeAssert.equal(m.sessions.size, 0);
+  },
+);
+NodeTest.test(
+  "native and bridge use separate sessions; revoked credentials fail without retry",
+  async (t) => {
+    const dir = await fixture(t),
+      m = await mock(t);
+    await configure(dir, true, m.url);
+    await login(dir, { onAuthorize: (url) => m.approve(url) });
+    const saved = await credential(dir);
+    const native = new BridgeClient(m.url, "native-fixture-token");
+    const bridge = new BridgeClient(m.url, saved.token);
+    await Promise.all([native.connect(), bridge.connect()]);
+    NodeAssert.notEqual(native.session, bridge.session);
+    await Promise.all([native.call("t3_harness_list", {}), bridge.call("t3_harness_list", {})]);
+    m.tokens.delete(saved.token);
+    await NodeAssert.rejects(bridge.call("t3_task_create", {}), /expired or revoked/);
+    NodeAssert.equal(m.sideEffects, 0);
+    await native.call("t3_task_create", {});
+    NodeAssert.equal(m.sideEffects, 1);
+    await Promise.all([native.close(), bridge.close()]);
+  },
+);
+NodeTest.test("disable invalidates old credentials and blocks in-flight enrollment", async (t) => {
   const dir = await fixture(t),
     m = await mock(t);
   await configure(dir, true, m.url);
   const old = await config(dir);
-  await assert.rejects(
+  await NodeAssert.rejects(
     login(dir, {
       onAuthorize: async (url) => {
         await configure(dir, false);
@@ -244,26 +277,95 @@ test("disable invalidates old credentials and blocks in-flight enrollment", asyn
     }),
     /enrollment changed/,
   );
-  assert.equal((await status(dir)).enabled, false);
+  NodeAssert.equal((await status(dir)).enabled, false);
   await configure(dir, true, m.url);
-  await assert.rejects(saveCredential(dir, old, "obsolete", 3600), /enrollment changed/);
-  assert.equal(await credential(dir), null);
+  await NodeAssert.rejects(saveCredential(dir, old, "obsolete", 3600), /enrollment changed/);
+  NodeAssert.equal(await credential(dir), null);
   await login(dir, { onAuthorize: (url) => m.approve(url) });
   await configure(dir, false);
-  assert.equal(await credential(dir), null);
-  await assert.rejects(fs.stat(path.join(dir, "credential.json")), { code: "ENOENT" });
+  NodeAssert.equal(await credential(dir), null);
+  await NodeAssert.rejects(NodeFSP.stat(NodePath.join(dir, "credential.json")), { code: "ENOENT" });
 });
-test("untrusted metadata, unsafe record modes and symlink directories fail closed", async (t) => {
-  const dir = await fixture(t),
-    m = await mock(t, { badMetadata: true });
-  await configure(dir, true, m.url);
-  await assert.rejects(
-    login(dir, { onAuthorize: () => assert.fail("Untrusted metadata") }),
-    /metadata mismatch/,
-  );
-  await fs.chmod(path.join(dir, "config.json"), 0o644);
-  await assert.rejects(status(dir), /Unsafe bridge record/);
-  const link = dir + "-link";
-  await fs.symlink(dir, link);
-  await assert.rejects(status(link), /Unsafe bridge state directory/);
+NodeTest.test(
+  "untrusted metadata, unsafe record modes and symlink directories fail closed",
+  async (t) => {
+    const dir = await fixture(t),
+      m = await mock(t, { badMetadata: true });
+    await configure(dir, true, m.url);
+    await NodeAssert.rejects(
+      login(dir, { onAuthorize: () => NodeAssert.fail("Untrusted metadata") }),
+      /metadata mismatch/,
+    );
+    await NodeFSP.chmod(NodePath.join(dir, "config.json"), 0o644);
+    await NodeAssert.rejects(status(dir), /Unsafe bridge record/);
+    const link = dir + "-link";
+    await NodeFSP.symlink(dir, link);
+    await NodeAssert.rejects(status(link), /Unsafe bridge state directory/);
+  },
+);
+
+NodeTest.test(
+  "P1 bridge rejects malformed tool input schemas and duplicate names across pages",
+  async (t) => {
+    for (const fault of ["bad-schema", "duplicate-tools"]) {
+      const m = await mock(t, { fault });
+      const bridge = new BridgeClient(m.url, "native-fixture-token");
+      try {
+        await bridge.connect();
+        await NodeAssert.rejects(bridge.list(), /Invalid MCP tool catalog/);
+      } finally {
+        await bridge.close();
+      }
+    }
+  },
+);
+
+NodeTest.test(
+  "P1 bridge never adopts an unsolicited session ID from a tool response",
+  async (t) => {
+    const m = await mock(t, { fault: "rotated-session" });
+    const bridge = new BridgeClient(m.url, "native-fixture-token");
+    try {
+      await bridge.connect();
+      const original = bridge.session;
+      await NodeAssert.rejects(bridge.list(), /Unexpected MCP session/);
+      NodeAssert.equal(bridge.session, original);
+    } finally {
+      await bridge.close();
+    }
+    NodeAssert.equal(m.sessions.size, 0);
+  },
+);
+
+NodeTest.test("P1 bridge refuses an invalid response media type", async (t) => {
+  const m = await mock(t, { fault: "wrong-media" });
+  const bridge = new BridgeClient(m.url, "native-fixture-token");
+  try {
+    await bridge.connect();
+    await NodeAssert.rejects(bridge.list(), /Invalid MCP response media type/);
+  } finally {
+    await bridge.close();
+  }
 });
+
+NodeTest.test(
+  "P1 bridge requires a stateful session and a valid initialization acknowledgement",
+  async (t) => {
+    for (const fault of ["missing-session", "bad-ack"]) {
+      const m = await mock(t, { fault });
+      const bridge = new BridgeClient(m.url, "native-fixture-token");
+      try {
+        await NodeAssert.rejects(
+          bridge.connect(),
+          fault === "missing-session"
+            ? /Missing or invalid MCP session/
+            : /Invalid MCP notification acknowledgement/,
+        );
+        NodeAssert.equal(bridge.session, null);
+        if (fault === "bad-ack") NodeAssert.equal(m.sessions.size, 0);
+      } finally {
+        await bridge.close();
+      }
+    }
+  },
+);

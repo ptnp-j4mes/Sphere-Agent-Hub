@@ -1,8 +1,9 @@
-import { readFile, writeFile } from "node:fs/promises";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- The external SDK/controller fixture verifies actual files from a plain Promise boundary.
+import * as NodeFSP from "node:fs/promises";
 import * as NodeURL from "node:url";
-import * as NodePath from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { NodeHttpServer } from "@effect/platform-node";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { EnvironmentId } from "@t3tools/contracts";
@@ -10,6 +11,7 @@ import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import { HttpRouter, HttpServer } from "effect/http";
 import * as McpHttpServer from "../../McpHttpServer.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
@@ -46,14 +48,15 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
       const temp = yield* fs.makeTempDirectoryScoped({ prefix: "t3-native-parity-p0-" });
       const base = yield* fs.realPath(temp);
-      const root = NodePath.join(base, "workspace");
-      const state = NodePath.join(base, "harness");
+      const root = path.join(base, "workspace");
+      const state = path.join(base, "harness");
       yield* fs.makeDirectory(root, { mode: 0o700 });
       yield* fs.makeDirectory(state, { mode: 0o700 });
       yield* fs.writeFileString(
-        NodePath.join(state, "config.json"),
+        path.join(state, "config.json"),
         JSON.stringify({
           root,
           provider: "mcp-driven",
@@ -63,9 +66,9 @@ it.effect(
         }),
         { mode: 0o600 },
       );
-      const integrations = NodePath.resolve(import.meta.dirname, "../../../../../../integrations");
+      const integrations = path.resolve(import.meta.dirname, "../../../../../../integrations");
       const env = {
-        T3_HARNESS_MODULE: NodePath.join(integrations, "harness/store.mjs"),
+        T3_HARNESS_MODULE: path.join(integrations, "harness/store.mjs"),
         T3_HARNESS_STATE: state,
       };
       const previous = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
@@ -83,12 +86,12 @@ it.effect(
         Effect.promise(async () => {
           const mod: { createHarness(options: Record<string, unknown>): Promise<Controller> } =
             await import(
-              NodeURL.pathToFileURL(NodePath.join(integrations, "harness/controller.mjs")).href
+              NodeURL.pathToFileURL(path.join(integrations, "harness/controller.mjs")).href
             );
           return mod.createHarness({
             folder: state,
-            runtimeDir: NodePath.join(base, "sdk"),
-            dcRuntimeDir: NodePath.join(integrations, "desktop-commander"),
+            runtimeDir: path.join(base, "sdk"),
+            dcRuntimeDir: path.join(integrations, "desktop-commander"),
             authorizeFullAccess: async (owner: string) => owner === "native" || owner === "bridge",
           });
         }),
@@ -125,7 +128,14 @@ it.effect(
       if (!("port" in address)) throw Error("Expected TCP test server");
       const url = new URL("http://127.0.0.1:" + address.port + "/mcp");
 
+      const logs: Array<Array<unknown>> = [];
       yield* Effect.promise(async () => {
+        const log = (...values: Array<unknown>) => {
+          logs.push(values);
+        };
+        // SDK 1.x declares sessionId as string | undefined on its concrete transport,
+        // but as an exact optional string on Transport. Use the same SDK instance.
+        const asTransport = (value: StreamableHTTPClientTransport): Transport => value as Transport;
         const native = new Client({ name: "native-parity-fixture", version: "1.0.0" });
         const transport = new StreamableHTTPClientTransport(url, {
           requestInit: { headers: { authorization: "Bearer p0.native" } },
@@ -138,7 +148,7 @@ it.effect(
             token: string,
           ) => TestClient & { connect(): Promise<unknown> };
         } = await import(
-          NodeURL.pathToFileURL(NodePath.join(integrations, "dc-bridge/client.mjs")).href
+          NodeURL.pathToFileURL(path.join(integrations, "dc-bridge/client.mjs")).href
         );
         const bridge = new BridgeClient(url.href, "p0.bridge");
         const nativeRoute: TestClient = {
@@ -151,7 +161,7 @@ it.effect(
           },
         };
         try {
-          await native.connect(transport);
+          await native.connect(asTransport(transport));
           await bridge.connect();
           const nativeTools = (await nativeRoute.list()).toSorted((a, b) =>
             a.name.localeCompare(b.name),
@@ -171,15 +181,15 @@ it.effect(
               const foreign = await client.call("t3_agent_get_result", { id: previousJob });
               expect(foreign.isError).toBe(true);
               expect(foreign.structuredContent).toBeUndefined();
-              console.info("P0", owner, "foreign-job", JSON.stringify(foreign.content));
+              log("P0", owner, "foreign-job", JSON.stringify(foreign.content));
             }
             const first = owner + "-a.txt";
             const second = owner + "-b.txt";
-            await writeFile(NodePath.join(root, first), "original");
+            await NodeFSP.writeFile(path.join(root, first), "original");
             const timed = async (name: string, input: Record<string, unknown>) => {
               const start = performance.now();
               const result = await client.call(name, input);
-              console.info("P0", owner, name, Math.round(performance.now() - start) + "ms");
+              log("P0", owner, name, Math.round(performance.now() - start) + "ms");
               expect(result.isError, JSON.stringify(result.content)).not.toBe(true);
               expect(result.structuredContent).toBeDefined();
               return result.structuredContent!;
@@ -200,8 +210,8 @@ it.effect(
                 })),
               }),
             ).toMatchObject({ phase: "completed", batchOutcome: { ok: true } });
-            expect(await readFile(NodePath.join(root, first), "utf8")).toBe("updated");
-            expect(await readFile(NodePath.join(root, second), "utf8")).toBe("updated");
+            expect(await NodeFSP.readFile(path.join(root, first), "utf8")).toBe("updated");
+            expect(await NodeFSP.readFile(path.join(root, second), "utf8")).toBe("updated");
             expect(
               await timed("t3_commander_start_process", {
                 goal: "P0 finite command",
@@ -232,7 +242,7 @@ it.effect(
             expect(missing.isError).toBe(true);
             expect(missing.structuredContent).toBeUndefined();
             expect(JSON.stringify(missing.content)).toContain("invalid_request");
-            console.info("P0", owner, "missing-job", JSON.stringify(missing.content));
+            log("P0", owner, "missing-job", JSON.stringify(missing.content));
             // A new transport session with the same authorized OAuth owner can
             // still read the old job. It must not queue or replay any operation.
             if (owner === "native") {
@@ -241,7 +251,7 @@ it.effect(
                 requestInit: { headers: { authorization: "Bearer p0.native" } },
               });
               try {
-                await reopened.connect(retransport);
+                await reopened.connect(asTransport(retransport));
                 const result = await reopened.callTool({
                   name: "t3_agent_get_result",
                   arguments: { id: jobId },
@@ -279,9 +289,12 @@ it.effect(
                 // admission lock while the start request is creating the job.
                 const jobs = await controller.store.list();
                 runningId = jobs.find((j) => j.goal === goal && j.phase === "running_command")?.id;
-                if (!runningId) await new Promise((resolve) => setTimeout(resolve, 50));
+                if (!runningId) {
+                  // @effect-diagnostics-next-line globalTimers:off -- Poll the external controller on real time, not the Effect test clock.
+                  await new Promise<void>((resolve) => setTimeout(resolve, 50));
+                }
               }
-              if (!runningId) console.info("P0 pending start", JSON.stringify(await pending));
+              if (!runningId) log("P0 pending start", JSON.stringify(await pending));
               expect(runningId).toBeDefined();
               const status = await client.call("t3_commander_read_process_output", {
                 id: runningId,
@@ -301,7 +314,7 @@ it.effect(
                 phase: "cancelled",
                 commandResult: { status: "cancelled" },
               });
-              console.info("P0", owner, "owned cancellation confirmed");
+              log("P0", owner, "owned cancellation confirmed");
             } finally {
               await pending.catch(() => {});
             }
@@ -309,12 +322,13 @@ it.effect(
             await controller.setRemote(null);
             const stale = await client.call("t3_agent_get_result", { id: jobId });
             expect(stale.isError).toBe(true);
-            console.info("P0", owner, "stale-grant", JSON.stringify(stale.content));
+            log("P0", owner, "stale-grant", JSON.stringify(stale.content));
           }
         } finally {
           await Promise.allSettled([nativeRoute.close(), bridge.close()]);
         }
       });
+      for (const values of logs) yield* Effect.logInfo(...values);
     }).pipe(Effect.provide(NodeHttpServer.layerTest)),
   60_000,
 );

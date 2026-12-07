@@ -1,5 +1,6 @@
 // Versioned baseline of the public Standalone Harness MCP contract.
-import { createHash } from "node:crypto";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Synchronous standalone manifest generator.
+import * as NodeCrypto from "node:crypto";
 import * as Context from "effect/Context";
 import { Tool } from "effect/ai";
 import { HarnessToolkit } from "./tools.ts";
@@ -10,7 +11,9 @@ export function captureNativeParityManifest() {
     .sort((a, b) => a.name.localeCompare(b.name))
     .map((tool) => {
       const output = Tool.getJsonSchemaFromSchema(tool.successSchema);
-      const outputSchemaId = createHash("sha256").update(JSON.stringify(output)).digest("hex");
+      const outputSchemaId = NodeCrypto.createHash("sha256")
+        .update(JSON.stringify(output))
+        .digest("hex");
       outputSchemas[outputSchemaId] = output;
       return {
         name: tool.name,
