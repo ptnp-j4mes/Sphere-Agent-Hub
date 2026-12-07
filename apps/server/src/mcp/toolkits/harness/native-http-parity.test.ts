@@ -31,6 +31,7 @@ type TestClient = {
 };
 type Controller = {
   store: { list(): Promise<Array<{ goal: string; phase: string; id: string }>> };
+  status(): Promise<{ active: string | null; scheduler: { state: string } }>;
   setRemote(owner: string | null, access?: string): Promise<void>;
   close(): Promise<void>;
 };
@@ -447,6 +448,20 @@ it.effect(
             } finally {
               await pending.catch(() => {});
             }
+            // The terminal receipt is durable before the controller finishes
+            // its local history observation and releases the stage.
+            const idleDeadline = performance.now() + 10000;
+            let runtime = await controller.status();
+            while (
+              (runtime.active !== null || runtime.scheduler.state === "changing") &&
+              performance.now() < idleDeadline
+            ) {
+              // @effect-diagnostics-next-line globalTimers:off -- Poll the external controller on real time.
+              await new Promise<void>((resolve) => setTimeout(resolve, 50));
+              runtime = await controller.status();
+            }
+            expect(runtime.active).toBeNull();
+            expect(runtime.scheduler.state).not.toBe("changing");
             await controller.setRemote(owner, "full-access");
             const historical = await client.call("t3_agent_get_result", {
               id: jobId,
