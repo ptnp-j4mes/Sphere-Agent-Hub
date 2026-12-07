@@ -1,0 +1,320 @@
+import { readFile, writeFile } from "node:fs/promises";
+import * as NodeURL from "node:url";
+import * as NodePath from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { NodeHttpServer } from "@effect/platform-node";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { EnvironmentId } from "@t3tools/contracts";
+import { expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import { HttpRouter, HttpServer } from "effect/http";
+import * as McpHttpServer from "../../McpHttpServer.ts";
+import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
+import * as McpSessionRegistry from "../../McpSessionRegistry.ts";
+import type * as McpInvocationContext from "../../McpInvocationContext.ts";
+import { EXPECTED_HARNESS_TOOLS } from "./contract-fixture.ts";
+
+type Result = {
+  isError?: boolean;
+  content?: unknown;
+  structuredContent?: Record<string, unknown>;
+};
+type TestClient = {
+  list(): Promise<ReadonlyArray<{ name: string; inputSchema: unknown; annotations?: unknown }>>;
+  call(name: string, input: Record<string, unknown>): Promise<Result>;
+  close(): Promise<void>;
+};
+type Controller = {
+  store: { list(): Promise<Array<{ goal: string; phase: string; id: string }>> };
+  setRemote(owner: string | null, access?: string): Promise<void>;
+  close(): Promise<void>;
+};
+const scope = (owner: string): McpInvocationContext.McpInvocationScope => ({
+  environmentId: EnvironmentId.make("native-parity-p0"),
+  requestNamespace: "client:" + owner,
+  thread: undefined,
+  client: { sessionId: owner, label: owner, access: "full-access" },
+  capabilities: new Set(["orchestration"]),
+  issuedAt: 1,
+});
+
+it.effect(
+  "P0 native HTTP and DC Bridge use the same reviewed tools and real fixture execution",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const temp = yield* fs.makeTempDirectoryScoped({ prefix: "t3-native-parity-p0-" });
+      const base = yield* fs.realPath(temp);
+      const root = NodePath.join(base, "workspace");
+      const state = NodePath.join(base, "harness");
+      yield* fs.makeDirectory(root, { mode: 0o700 });
+      yield* fs.makeDirectory(state, { mode: 0o700 });
+      yield* fs.writeFileString(
+        NodePath.join(state, "config.json"),
+        JSON.stringify({
+          root,
+          provider: "mcp-driven",
+          model: "chatgpt-mcp",
+          profile: "fixture",
+          remoteSession: null,
+        }),
+        { mode: 0o600 },
+      );
+      const integrations = NodePath.resolve(import.meta.dirname, "../../../../../../integrations");
+      const env = {
+        T3_HARNESS_MODULE: NodePath.join(integrations, "harness/store.mjs"),
+        T3_HARNESS_STATE: state,
+      };
+      const previous = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
+      yield* Effect.acquireRelease(
+        Effect.sync(() => Object.assign(process.env, env)),
+        () =>
+          Effect.sync(() => {
+            for (const [key, value] of Object.entries(previous)) {
+              if (value === undefined) delete process.env[key];
+              else process.env[key] = value;
+            }
+          }),
+      );
+      const controller = yield* Effect.acquireRelease(
+        Effect.promise(async () => {
+          const mod: { createHarness(options: Record<string, unknown>): Promise<Controller> } =
+            await import(
+              NodeURL.pathToFileURL(NodePath.join(integrations, "harness/controller.mjs")).href
+            );
+          return mod.createHarness({
+            folder: state,
+            runtimeDir: NodePath.join(base, "sdk"),
+            dcRuntimeDir: NodePath.join(integrations, "desktop-commander"),
+            authorizeFullAccess: async (owner: string) => owner === "native" || owner === "bridge",
+          });
+        }),
+        (h) => Effect.promise(() => h.close()),
+      );
+      // Only the authorization boundary is substituted; the HTTP server,
+      // bridge client, harness store, controller and local workers are real.
+      const layer = McpHttpServer.layerHarnessToolkit.pipe(
+        Layer.provideMerge(McpHttpServer.layerMcpTransport),
+        Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
+        Layer.provide(NodeServices.layer),
+        Layer.provide(
+          Layer.mock(McpSessionRegistry.McpSessionRegistry)({
+            resolve: () => Effect.succeed(undefined),
+          }),
+        ),
+        Layer.provide(
+          Layer.succeed(McpHttpServer.McpClientAuthenticator, {
+            authenticate: (request) =>
+              Effect.succeed(
+                request.headers.authorization === "Bearer p0.native"
+                  ? scope("native")
+                  : request.headers.authorization === "Bearer p0.bridge"
+                    ? scope("bridge")
+                    : undefined,
+              ),
+          }),
+        ),
+      );
+      yield* HttpRouter.serve(layer, { disableListenLog: true, disableLogger: true }).pipe(
+        Layer.build,
+      );
+      const address = (yield* HttpServer.HttpServer).address;
+      if (!("port" in address)) throw Error("Expected TCP test server");
+      const url = new URL("http://127.0.0.1:" + address.port + "/mcp");
+
+      yield* Effect.promise(async () => {
+        const native = new Client({ name: "native-parity-fixture", version: "1.0.0" });
+        const transport = new StreamableHTTPClientTransport(url, {
+          requestInit: { headers: { authorization: "Bearer p0.native" } },
+        });
+        const {
+          BridgeClient,
+        }: {
+          BridgeClient: new (
+            url: string,
+            token: string,
+          ) => TestClient & { connect(): Promise<unknown> };
+        } = await import(
+          NodeURL.pathToFileURL(NodePath.join(integrations, "dc-bridge/client.mjs")).href
+        );
+        const bridge = new BridgeClient(url.href, "p0.bridge");
+        const nativeRoute: TestClient = {
+          list: async () => (await native.listTools()).tools,
+          call: async (name, input) =>
+            (await native.callTool({ name, arguments: input })) as Result,
+          close: async () => {
+            await transport.terminateSession();
+            await native.close();
+          },
+        };
+        try {
+          await native.connect(transport);
+          await bridge.connect();
+          const nativeTools = (await nativeRoute.list()).toSorted((a, b) =>
+            a.name.localeCompare(b.name),
+          );
+          const bridgeTools = (await bridge.list()).toSorted((a, b) =>
+            a.name.localeCompare(b.name),
+          );
+          expect(nativeTools.map((t) => t.name).sort()).toEqual([...EXPECTED_HARNESS_TOOLS]);
+          expect(bridgeTools).toEqual(nativeTools);
+          let previousJob: string | undefined;
+          for (const [owner, client] of [
+            ["native", nativeRoute],
+            ["bridge", bridge],
+          ] as const) {
+            await controller.setRemote(owner, "full-access");
+            if (previousJob) {
+              const foreign = await client.call("t3_agent_get_result", { id: previousJob });
+              expect(foreign.isError).toBe(true);
+              expect(foreign.structuredContent).toBeUndefined();
+              console.info("P0", owner, "foreign-job", JSON.stringify(foreign.content));
+            }
+            const first = owner + "-a.txt";
+            const second = owner + "-b.txt";
+            await writeFile(NodePath.join(root, first), "original");
+            const timed = async (name: string, input: Record<string, unknown>) => {
+              const start = performance.now();
+              const result = await client.call(name, input);
+              console.info("P0", owner, name, Math.round(performance.now() - start) + "ms");
+              expect(result.isError, JSON.stringify(result.content)).not.toBe(true);
+              expect(result.structuredContent).toBeDefined();
+              return result.structuredContent!;
+            };
+            expect(
+              await timed("t3_dc_write_file", { path: second, content: "original" }),
+            ).toMatchObject({ phase: "completed" });
+            expect(await timed("t3_dc_read_file", { path: second })).toMatchObject({
+              phase: "completed",
+              dcResult: { text: expect.stringContaining("original") },
+            });
+            expect(
+              await timed("t3_commander_edit_files", {
+                goal: "P0 two fixture files",
+                changes: [first, second].map((file) => ({
+                  file,
+                  edits: [{ oldText: "original", newText: "updated" }],
+                })),
+              }),
+            ).toMatchObject({ phase: "completed", batchOutcome: { ok: true } });
+            expect(await readFile(NodePath.join(root, first), "utf8")).toBe("updated");
+            expect(await readFile(NodePath.join(root, second), "utf8")).toBe("updated");
+            expect(
+              await timed("t3_commander_start_process", {
+                goal: "P0 finite command",
+                program: "node",
+                args: ["-e", "console.log('p0-ok')"],
+              }),
+            ).toMatchObject({
+              phase: "completed",
+              commandResult: { stdout: expect.stringContaining("p0-ok") },
+            });
+            const task = await timed("t3_task_create", {
+              title: "P0",
+              goal: "Track fixture",
+              steps: ["Inspect"],
+            });
+            expect(task).toMatchObject({ phase: "completed", agentResult: { isError: false } });
+            expect(typeof task.id).toBe("string");
+            const jobId = String(task.id);
+            expect(await timed("t3_agent_get_result", { id: jobId })).toMatchObject({
+              id: jobId,
+              phase: "completed",
+            });
+            const cancelled = await client.call("t3_agent_cancel", { id: jobId });
+            expect(cancelled.isError).toBe(true); // a completed job cannot be cancelled
+            const missing = await client.call("t3_agent_get_result", {
+              id: "00000000-0000-4000-8000-000000000000",
+            });
+            expect(missing.isError).toBe(true);
+            expect(missing.structuredContent).toBeUndefined();
+            expect(JSON.stringify(missing.content)).toContain("invalid_request");
+            console.info("P0", owner, "missing-job", JSON.stringify(missing.content));
+            // A new transport session with the same authorized OAuth owner can
+            // still read the old job. It must not queue or replay any operation.
+            if (owner === "native") {
+              const reopened = new Client({ name: "p0-reconnect", version: "1.0.0" });
+              const retransport = new StreamableHTTPClientTransport(url, {
+                requestInit: { headers: { authorization: "Bearer p0.native" } },
+              });
+              try {
+                await reopened.connect(retransport);
+                const result = await reopened.callTool({
+                  name: "t3_agent_get_result",
+                  arguments: { id: jobId },
+                });
+                expect(result.structuredContent).toMatchObject({ id: jobId, phase: "completed" });
+              } finally {
+                await retransport.terminateSession().catch(() => {});
+                await reopened.close();
+              }
+            } else {
+              const reopened = new BridgeClient(url.href, "p0.bridge");
+              try {
+                await reopened.connect();
+                expect(
+                  (await reopened.call("t3_agent_get_result", { id: jobId })).structuredContent,
+                ).toMatchObject({ id: jobId, phase: "completed" });
+              } finally {
+                await reopened.close();
+              }
+            }
+            // Use only the disposable fixture's finite command, and cancel by
+            // the owned job ID while its original HTTP request is pending.
+            const goal = "P0 cancel " + owner;
+            const pending = client.call("t3_commander_start_process", {
+              goal,
+              program: "node",
+              args: ["-e", "setInterval(()=>{},1000)"],
+              timeoutMs: 20000,
+            });
+            void pending.catch(() => {});
+            try {
+              let runningId: string | undefined;
+              for (let attempt = 0; attempt < 70 && !runningId; attempt++) {
+                // Observe the fixture's journal without contending for its
+                // admission lock while the start request is creating the job.
+                const jobs = await controller.store.list();
+                runningId = jobs.find((j) => j.goal === goal && j.phase === "running_command")?.id;
+                if (!runningId) await new Promise((resolve) => setTimeout(resolve, 50));
+              }
+              if (!runningId) console.info("P0 pending start", JSON.stringify(await pending));
+              expect(runningId).toBeDefined();
+              const status = await client.call("t3_commander_read_process_output", {
+                id: runningId,
+              });
+              expect(status.structuredContent).toMatchObject({
+                id: runningId,
+                phase: "running_command",
+              });
+              const requested = await client.call("t3_commander_terminate_process", {
+                id: runningId,
+              });
+              expect(requested.isError).not.toBe(true);
+              expect(requested.structuredContent).toMatchObject({ cancelRequested: true });
+              const stopped = await pending;
+              expect(stopped.structuredContent).toMatchObject({
+                id: runningId,
+                phase: "cancelled",
+                commandResult: { status: "cancelled" },
+              });
+              console.info("P0", owner, "owned cancellation confirmed");
+            } finally {
+              await pending.catch(() => {});
+            }
+            previousJob = jobId;
+            await controller.setRemote(null);
+            const stale = await client.call("t3_agent_get_result", { id: jobId });
+            expect(stale.isError).toBe(true);
+            console.info("P0", owner, "stale-grant", JSON.stringify(stale.content));
+          }
+        } finally {
+          await Promise.allSettled([nativeRoute.close(), bridge.close()]);
+        }
+      });
+    }).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  60_000,
+);
