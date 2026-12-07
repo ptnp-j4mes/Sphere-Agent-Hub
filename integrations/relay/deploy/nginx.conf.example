@@ -12,6 +12,8 @@ server {
     ssl_certificate_key /etc/letsencrypt/live/mcp-dev.example.com/privkey.pem;
     ssl_protocols TLSv1.2 TLSv1.3;
     server_tokens off;
+    # Do not rewrite an unrelated inbound authority into the trusted relay host.
+    if ($host != $server_name) { return 421; }
     # OAuth requests contain credentials; never record URL queries or bodies.
     access_log off;
     error_log /var/log/nginx/t3-relay-error.log crit;
@@ -41,6 +43,8 @@ server {
         proxy_send_timeout 200s;
         proxy_cache off;
         gzip off;
+        # Location-level add_header disables inheritance on older Nginx.
+        add_header Strict-Transport-Security "max-age=31536000" always;
         add_header X-Accel-Buffering no always;
     }
     # Canonical tenant resource and RFC 8414/9728 discovery paths.
@@ -56,6 +60,8 @@ server {
         proxy_send_timeout 200s;
         proxy_cache off;
         gzip off;
+        # Location-level add_header disables inheritance on older Nginx.
+        add_header Strict-Transport-Security "max-age=31536000" always;
         add_header X-Accel-Buffering no always;
     }
     location / { return 404; }

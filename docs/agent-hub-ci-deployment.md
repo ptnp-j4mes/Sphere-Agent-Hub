@@ -5,8 +5,11 @@
 - CI: focused Agent Hub regression, macOS desktop/web/server typechecks,
   lint, MCP/IPC/updater tests, desktop bundle build and Linux relay smoke.
   The aggregate Check job requires both core and runtime jobs to pass.
-- Agent Hub signed release: macOS ARM64 public signed releases, triggered
-  by explicit v*-agenthub.* tags. See agent-hub-auto-release.md for signing.
+- Agent Hub signed release candidate: macOS ARM64 signed drafts, triggered
+  by explicit v*-agenthub.* tags on reviewed main commits.
+- Promote verified Agent Hub release: manual, main-only, protected production
+  gate that verifies the exact candidate bytes and publishes the latest feed.
+  See agent-hub-auto-release.md for signing and approval setup.
 - Prepare Agent Hub self-hosted relay: manual, main-only test/build/package
   workflow. It produces artifacts; it does not declare a production deployment.
 - Agent Hub security audit: locked integration dependency audit and tracked
@@ -32,7 +35,10 @@ Verify the artifact came from the expected repository/run/commit, and verify
 SHA256SUMS on the authorized server. The image archive is for Linux amd64.
 For another architecture, build from the verified exact source instead.
 No cloud infrastructure credentials, production SSH keys, hostname, or
-user state are required to prepare an artifact.
+user state are required to prepare an artifact. The isolated image smoke also
+checks TLS ingress, actual WSS, scoped routes, certificate validation and
+registry persistence across image replacement using a temporary Docker network
+and fixture certificate.
 
 ## Apply to an existing authorized relay host
 
@@ -40,7 +46,10 @@ This is a manual operator step until the real destination and deployment
 credentials are configured. Do not assume the CI machine is the host.
 Use the existing Compose project name, data volume and environment settings.
 Back up relay state and preserve the last working image and configuration.
-Stop or coordinate active sessions first. Extract the verified source to a
+Coordinate active sessions, stop ingress and stop the relay before taking a
+consistent offline copy of its private volume (including SQLite files).
+Protect backups as credentials, retain filesystem ownership/mode and test
+restoration in an isolated volume. Never delete the live volume. Extract the verified source to a
 staging directory; review changes against the deployed source. Preserve the
 existing private .env and persistent volume. Do not overwrite them with
 examples. Review the Nginx route allowlist if it changed.
@@ -60,7 +69,12 @@ returns 200 and /readyz with the correct Host returns 200 when the enrolled
 device is online (503 is expected before enrollment or while disconnected).
 Verify TLS, OAuth discovery, MCP connection and tenant isolation before
 declaring success. Do not expose port 44080 directly. If deployment fails,
-restore the previous reviewed image/config and verify its state compatibility.
+restore the previous reviewed image/config with the same private volume and
+verify its state compatibility. If schema rollback requires restoration,
+reconcile any enrollments/revocations after the backup first; a stale registry
+must not resurrect revoked credentials. Do not replay interrupted MCP calls.
+A lost receipt must be reconciled against its existing Job ID or stable
+clientRequestId, not submitted again under a new key.
 Refer to integrations/relay/README.md for enrollment and Nginx configuration.
 
 ## Known boundaries

@@ -159,7 +159,6 @@ T3 server, controller and relay with an isolated temporary state; no external
 connection is made. The Python test harness is only used for automated tests,
 not the native application runtime.
 
-
 ## SQLite multi-user mode
 
 Set `RELAY_MULTI_USER=1` in the relay server environment before starting
@@ -211,7 +210,12 @@ policy (remote OAuth issues read-only or supervised sessions).
 No public access is enabled automatically.
 
 Use the updated Nginx route allowlist in deploy/nginx.conf.example.
-Run nginx -t on the actual Dev host before loading it. TLS, DNS,
+Run nginx -t on the actual Dev host before loading it. The isolated
+Docker HTTPS/WSS and enrollment persistence rehearsal is available via
+`RELAY_SMOKE_IMAGE=<built-tag> bash deploy/smoke-tls.sh`. To rehearse
+rollback to a distinct local image, set `RELAY_ROLLBACK_IMAGE` as well.
+This fixture uses a temporary certificate and synthetic backend, not
+public DNS or real OAuth. TLS, DNS,
 reverse proxy, live ChatGPT registration and real multi-device
 deployment remain separate acceptance tests.
 

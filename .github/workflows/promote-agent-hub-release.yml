@@ -1,0 +1,99 @@
+name: Promote verified Agent Hub release
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Exact existing candidate tag (vX.Y.Z-agenthub.DATE.RUN)
+        required: true
+        type: string
+      candidate_run_id:
+        description: Successful signed candidate workflow run ID
+        required: true
+        type: string
+      evidence_ref:
+        description: Reference to reviewed release evidence, including external gates
+        required: true
+        type: string
+      approve_production:
+        description: Confirm security review, long job, soak, canary, TLS/OAuth, signed update and rollback gates
+        required: true
+        default: false
+        type: boolean
+permissions:
+  contents: read
+concurrency:
+  group: agent-hub-signed-release
+  cancel-in-progress: false
+jobs:
+  promote:
+    if: github.repository == 'ptnp-j4mes/T3-Agent-Hub' && github.ref == 'refs/heads/main' && inputs.approve_production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: agent-hub-production
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Require administrator production enablement
+        shell: bash
+        env:
+          PRODUCTION_ENABLED: ${{ vars.AGENT_HUB_PRODUCTION_ENABLED }}
+        run: |
+          set -euo pipefail
+          [[ "$PRODUCTION_ENABLED" == true ]] || { echo "::error::Configure the protected agent-hub-production environment and explicitly enable production promotion."; exit 1; }
+      - name: Checkout trusted promotion policy
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GIT_TERMINAL_PROMPT: "0"
+        run: |
+          set -euo pipefail
+          git init .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
+          git fetch --no-tags --depth=1 origin "$GITHUB_SHA"
+          unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0
+          git sparse-checkout set --no-cone /scripts/verify-agent-hub-promotion.mjs
+          git checkout --detach FETCH_HEAD
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+      - name: Verify signed candidate provenance and exact draft assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          RUN_ID: ${{ inputs.candidate_run_id }}
+          REVIEW_EVIDENCE: ${{ inputs.evidence_ref }}
+          APPROVED: ${{ inputs.approve_production }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-agenthub\.[0-9]{8}\.[0-9]+$ ]]
+          [[ "$RUN_ID" =~ ^[1-9][0-9]{0,15}$ ]]
+          [[ "$APPROVED" == true ]]
+          [[ "$(gh repo view "$GITHUB_REPOSITORY" --json visibility --jq .visibility)" == PUBLIC ]]
+          directory="$(mktemp -d "$RUNNER_TEMP/agent-hub-promotion.XXXXXX")"
+          trap 'rm -rf "$directory"' EXIT
+          tag_sha="$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)"
+          [[ "$tag_sha" =~ ^[a-f0-9]{40}$ ]]
+          relation="$(gh api "repos/$GITHUB_REPOSITORY/compare/$tag_sha...main" --jq .status)"
+          workflow_id="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/agent-hub-release.yml" --jq .id)"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" > "$directory/run.json"
+          jq -e --arg sha "$tag_sha" --arg tag "$TAG" --argjson workflow "$workflow_id" '.head_sha == $sha and .head_branch == $tag and .workflow_id == $workflow and .event == "push" and .status == "completed" and .conclusion == "success"' "$directory/run.json" >/dev/null
+          attempt="$(jq -er '.run_attempt' "$directory/run.json")"
+          [[ "$attempt" =~ ^[1-9][0-9]*$ ]]
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json tagName,isDraft,isPrerelease > "$directory/release.json"
+          jq -e '.isDraft == true and .isPrerelease == false' "$directory/release.json" >/dev/null
+          gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases --limit 100 --json tagName,isLatest > "$directory/latest.json"
+          latest="$(jq -c 'if length == 0 then null else ([.[] | select(.isLatest) | .tagName] | if length == 1 then .[0] else error("Cannot establish latest release") end) end' "$directory/latest.json")"
+          jq -n --arg tag "$TAG" --argjson runId "$RUN_ID" --argjson workflowId "$workflow_id" --arg tagSha "$tag_sha" --arg mainRelation "$relation" --arg evidenceRef "$REVIEW_EVIDENCE" --argjson approved "$APPROVED" --argjson latestTag "$latest" --slurpfile run "$directory/run.json" --slurpfile release "$directory/release.json" '{tag:$tag,runId:$runId,workflowId:$workflowId,tagSha:$tagSha,mainRelation:$mainRelation,evidenceRef:$evidenceRef,approved:$approved,latestTag:$latestTag,run:$run[0],release:$release[0]}' > "$directory/meta.json"
+          mkdir "$directory/verified" "$directory/draft"
+          gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --name "verified-agent-hub-release-$attempt" --dir "$directory/verified"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$directory/draft"
+          node scripts/verify-agent-hub-promotion.mjs "$directory/meta.json" "$directory/verified" "$directory/draft"
+          (cd "$directory/verified" && sha256sum -c SHA256SUMS)
+          # This is the only step that changes the live updater feed.
+          # Configure required reviewers on agent-hub-production before using it.
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)" == "$tag_sha" ]]
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+          echo "Promoted reviewed candidate $TAG from run $RUN_ID." >> "$GITHUB_STEP_SUMMARY"

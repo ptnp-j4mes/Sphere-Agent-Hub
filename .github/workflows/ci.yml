@@ -48,6 +48,10 @@ jobs:
         run: npm test --prefix integrations/relay
       - name: Relay image and health smoke
         run: bash integrations/relay/deploy/smoke-image.sh
+      - name: TLS and persisted enrollment smoke
+        env:
+          RELAY_SMOKE_IMAGE: t3-agent-hub-relay:ci-smoke
+        run: bash integrations/relay/deploy/smoke-tls.sh
 
   core:
     name: Desktop, web, server and updater
@@ -93,6 +97,7 @@ jobs:
         run: vp lint apps/desktop/src apps/server/src apps/web/src packages/contracts/src packages/shared/src scripts
       - name: MCP, IPC and updater tests
         run: |
+          node --test scripts/verify-agent-hub-release.test.mjs scripts/verify-agent-hub-promotion.test.mjs
           vp test run apps/server/src/mcp apps/desktop/src/remote/DesktopNativeRemote.test.ts apps/desktop/src/updates apps/desktop/scripts/verify-preload-bundle.test.mjs scripts/build-desktop-artifact.test.ts
       - name: Build desktop bundles
         run: |
