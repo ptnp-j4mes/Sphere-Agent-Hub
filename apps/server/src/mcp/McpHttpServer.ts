@@ -184,9 +184,11 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       authorization?.startsWith("Bearer ") === true
         ? authorization.slice("Bearer ".length).trim()
         : "";
+    const proofToken =
+      authorization?.startsWith("DPoP ") === true ? authorization.slice("DPoP ".length).trim() : "";
     const invocation =
       (yield* registry.resolve(token)) ??
-      (Option.isSome(clients) && token.length > 0
+      (Option.isSome(clients) && (token.length > 0 || proofToken.length > 0)
         ? yield* clients.value.authenticate(request)
         : undefined);
     if (!invocation) {
@@ -198,7 +200,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       });
       return unauthorized({
         request,
-        presentedToken: token.length > 0,
+        presentedToken: token.length > 0 || proofToken.length > 0,
         offerOAuth: Option.isSome(clients) && !looksLikeProviderToken(token),
       });
     }

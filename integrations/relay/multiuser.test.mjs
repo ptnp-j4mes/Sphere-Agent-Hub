@@ -201,10 +201,13 @@ test("two concurrent native gateways publish separate OAuth resources and reject
     'Bearer resource_metadata="' + urlsA.metadata + '"',
   );
   assert.equal((await call(f.relay.port, "/mcp")).status, 404);
-  const grant = (scope, resource) =>
+  const grant = (scope, resource, proof) =>
     call(f.relay.port, scope + "/oauth/mcp/token", {
       method: "POST",
-      headers: { "content-type": "application/x-www-form-urlencoded" },
+      headers: {
+        "content-type": "application/x-www-form-urlencoded",
+        ...(proof ? { dpop: proof } : {}),
+      },
       body: new URLSearchParams({
         grant_type: "authorization_code",
         redirect_uri: callback,
@@ -212,6 +215,7 @@ test("two concurrent native gateways publish separate OAuth resources and reject
         code: "fixture",
       }).toString(),
     });
+  assert.equal((await grant(a.scope, urlsA.resource, "unsupported-proof")).status, 400);
   assert.equal((await grant(a.scope, urlsB.resource)).status, 400);
   assert.equal((await grant(a.scope, urlsA.resource)).status, 200);
   assert.equal((await grant(b.scope, urlsB.resource)).status, 200);
@@ -353,4 +357,109 @@ test("a concurrent burst cannot race the per-tenant admission limit", async (t) 
   const result = await Promise.all(jobs);
   assert.equal(result.filter((r) => r.status === 200).length, 12);
   assert.equal(result.filter((r) => r.status === 503).length, 8);
+});
+
+test("P2 refresh admission stays scoped, hash-only and durable across gateway restart", async (t) => {
+  const f = await fixture(t);
+  const a = await f.enroll("user01"),
+    b = await f.enroll("user02");
+  const first = {
+    token_type: "Bearer",
+    access_token: secret(),
+    expires_in: 86400,
+    refresh_token: secret(),
+    refresh_expires_in: 2592000,
+  };
+  const second = { ...first, access_token: secret(), refresh_token: secret() };
+  let refreshCalls = 0;
+  const port = await f.server(async (req, res) => {
+    let data = "";
+    for await (const chunk of req) data += chunk;
+    const fields = new URLSearchParams(data);
+    if (req.url === "/oauth/mcp/token" && fields.get("grant_type") === "authorization_code") {
+      res.writeHead(200, { "content-type": "application/json" });
+      return res.end(JSON.stringify(first));
+    }
+    if (req.url === "/oauth/mcp/token" && fields.get("grant_type") === "refresh_token") {
+      refreshCalls++;
+      assert.equal(fields.get("resource"), origin + "/mcp");
+      assert.equal(fields.get("refresh_token"), first.refresh_token);
+      res.writeHead(200, { "content-type": "application/json" });
+      return res.end(JSON.stringify(second));
+    }
+    if (req.url === "/mcp") {
+      res.writeHead(200);
+      return res.end("ok");
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  const gateway = (credential, folder) =>
+    createNativeGateway({
+      host,
+      scope: credential.scope,
+      folder,
+      backend: async () => "http://127.0.0.1:" + port + "/",
+    });
+  const folder = path.join(f.folder, "refresh-a");
+  let ga = await gateway(a, folder);
+  f.resources.push(() => ga.close());
+  const gb = await gateway(b, path.join(f.folder, "refresh-b"));
+  f.resources.push(() => gb.close());
+  const token = (g, grant, fields) =>
+    call(g.publicPort, "/oauth/mcp/token", {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ grant_type: grant, ...fields }).toString(),
+    });
+  const issued = await token(ga, "authorization_code", {
+    redirect_uri: callback,
+    resource: publicUrls(host, a.scope).resource,
+    code: "fixture",
+  });
+  assert.equal(issued.status, 200);
+  assert.equal(JSON.parse(issued.text).refresh_token, first.refresh_token);
+  const refresh = (g, credential) =>
+    token(g, "refresh_token", {
+      client_id: "fixture",
+      resource: publicUrls(host, credential.scope).resource,
+      refresh_token: first.refresh_token,
+    });
+  assert.equal((await refresh(gb, b)).status, 400);
+  assert.equal(refreshCalls, 0);
+  await ga.close();
+  ga = await gateway(a, folder);
+  const rotated = await refresh(ga, a);
+  assert.equal(rotated.status, 200);
+  assert.equal(JSON.parse(rotated.text).access_token, second.access_token);
+  assert.equal(refreshCalls, 1);
+  assert.equal(
+    (
+      await call(ga.publicPort, "/mcp", {
+        headers: { authorization: "Bearer " + second.access_token },
+      })
+    ).status,
+    200,
+  );
+  assert.equal(
+    (
+      await call(gb.publicPort, "/mcp", {
+        headers: { authorization: "Bearer " + second.access_token },
+      })
+    ).status,
+    401,
+  );
+  for (const file of await fs.readdir(folder)) {
+    const raw = await fs.readFile(path.join(folder, file), "utf8");
+    for (const value of [
+      first.access_token,
+      first.refresh_token,
+      second.access_token,
+      second.refresh_token,
+    ])
+      assert.ok(!raw.includes(value));
+  }
+  // Old hashes stay available for backend replay detection.
+  assert.equal((await refresh(ga, a)).status, 200);
+  assert.equal(refreshCalls, 2);
 });

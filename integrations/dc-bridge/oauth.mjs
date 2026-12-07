@@ -2,7 +2,7 @@
  * No pairing code, admin credential or approval endpoint is used by the bridge. */
 import http from "node:http";
 import { randomBytes, createHash } from "node:crypto";
-import { endpoint, config, saveCredential } from "./state.mjs";
+import { endpoint, config, credential, saveCredential, withRefreshReservation } from "./state.mjs";
 import { jsonResponse } from "./client.mjs";
 const random = () => randomBytes(32).toString("base64url");
 async function request(url, options = {}) {
@@ -96,7 +96,7 @@ export async function login(dir, { onAuthorize, timeoutMs = 300000 } = {}) {
       body: JSON.stringify({
         client_name: "T3 Desktop Commander Bridge",
         redirect_uris: [callback],
-        grant_types: ["authorization_code"],
+        grant_types: ["authorization_code", "refresh_token"],
         response_types: ["code"],
         token_endpoint_auth_method: "none",
       }),
@@ -134,10 +134,66 @@ export async function login(dir, { onAuthorize, timeoutMs = 300000 } = {}) {
     });
     if (String(token.token_type).toLowerCase() !== "bearer")
       throw Error("Unsupported OAuth token type");
-    await saveCredential(dir, c, token.access_token, token.expires_in);
+    await saveCredential(
+      dir,
+      c,
+      token.access_token,
+      token.expires_in,
+      token.refresh_token === undefined
+        ? undefined
+        : {
+            clientId: registration.client_id,
+            refreshToken: token.refresh_token,
+            refreshExpiresIn: token.refresh_expires_in,
+          },
+    );
   } finally {
     clearTimeout(timer);
     server.closeAllConnections();
     await new Promise((resolve) => server.close(() => resolve()));
   }
+}
+
+// Refresh only before a new MCP connection. Never refresh/replay a failed
+// tool call, and never retry an uncertain token exchange.
+export async function refreshCredential(dir, c) {
+  const live = await credential(dir, c);
+  if (live) return live;
+  const saved = await credential(dir, c, { allowExpired: true });
+  if (
+    !saved ||
+    typeof saved.clientId !== "string" ||
+    typeof saved.refreshToken !== "string" ||
+    !/^[A-Za-z0-9_-]{43}$/.test(saved.refreshToken) ||
+    !Number.isFinite(saved.refreshExpiresAt) ||
+    saved.refreshExpiresAt <= Date.now()
+  )
+    return null;
+  const resource = endpoint(c.url);
+  return withRefreshReservation(dir, saved, async () => {
+    const current = await credential(dir, c, { allowExpired: true });
+    if (!current || current.refreshToken !== saved.refreshToken) return credential(dir, c);
+    const token = await request(resource.origin + "/oauth/mcp/token", {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        grant_type: "refresh_token",
+        client_id: saved.clientId,
+        refresh_token: saved.refreshToken,
+        resource: resource.href,
+      }),
+    });
+    if (
+      String(token.token_type).toLowerCase() !== "bearer" ||
+      typeof token.refresh_token !== "string" ||
+      token.refresh_token === saved.refreshToken
+    )
+      throw Error("Invalid OAuth refresh response");
+    await saveCredential(dir, c, token.access_token, token.expires_in, {
+      clientId: saved.clientId,
+      refreshToken: token.refresh_token,
+      refreshExpiresIn: token.refresh_expires_in,
+    });
+    return credential(dir, c);
+  });
 }

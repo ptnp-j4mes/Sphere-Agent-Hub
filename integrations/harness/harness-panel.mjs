@@ -39,6 +39,7 @@ export function createHarnessPanel(options) {
           dcRuntimeDir: path.join(options.baseDir, "agent-hub", "runtime-v3"),
           dcArchive: path.join(here, "..", "runtime.tar.gz"),
           authorizeFullAccess: hasLiveFullAccess,
+          authorizeRemoteSession: (id) => hasLiveClient(id, false),
           seal: (key) => {
             if (
               typeof key !== "string" ||
@@ -156,6 +157,9 @@ export function createHarnessPanel(options) {
     return { available: checks[0].passed, checks };
   }
   async function hasLiveFullAccess(id) {
+    return hasLiveClient(id, true);
+  }
+  async function hasLiveClient(id, requireFullAccess) {
     if (!cachedClients || Date.now() - cachedClients.at >= 1000) {
       if (!clientCheck)
         clientCheck = clients()
@@ -170,11 +174,15 @@ export function createHarnessPanel(options) {
           });
       const snapshot = await clientCheck;
       return snapshot.rows.some(
-        (s) => s.id === id && s.fullAccess && Date.parse(s.expiresAt) > Date.now(),
+        (s) =>
+          s.id === id &&
+          (!requireFullAccess || s.fullAccess) &&
+          Date.parse(s.expiresAt) > Date.now(),
       );
     }
     return cachedClients.rows.some(
-      (s) => s.id === id && s.fullAccess && Date.parse(s.expiresAt) > Date.now(),
+      (s) =>
+        s.id === id && (!requireFullAccess || s.fullAccess) && Date.parse(s.expiresAt) > Date.now(),
     );
   }
   // The same controller and approvals serve the integrated React settings

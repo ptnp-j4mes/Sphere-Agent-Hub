@@ -31,14 +31,15 @@ const runCli = (dir, ...args) =>
     child.on("error", reject);
     child.on("close", (code) => resolve({ code, stdout, stderr }));
   });
-async function mock(t, { badMetadata = false, fault } = {}) {
+async function mock(t, { badMetadata = false, fault, refreshable = false } = {}) {
   const calls = [],
     tokens = new Set(["native-fixture-token"]),
     sessions = new Map();
   let origin,
     auth,
     issued = 0,
-    sideEffects = 0;
+    sideEffects = 0,
+    refreshToken;
   const server = NodeHttp.createServer(async (req, res) => {
     const body = [];
     for await (const chunk of req) body.push(chunk);
@@ -64,6 +65,25 @@ async function mock(t, { badMetadata = false, fault } = {}) {
     }
     if (route === "/oauth/mcp/token") {
       const form = new URLSearchParams(text);
+      if (form.get("grant_type") === "refresh_token") {
+        if (
+          !refreshable ||
+          form.get("refresh_token") !== refreshToken ||
+          form.get("client_id") !== "fixture-registered-client" ||
+          form.get("resource") !== origin + "/mcp"
+        )
+          return json(400, { error: "invalid_grant" });
+        const token = "bridge-fixture-token-" + ++issued;
+        tokens.add(token);
+        refreshToken = NodeCrypto.randomBytes(32).toString("base64url");
+        return json(200, {
+          token_type: "Bearer",
+          access_token: token,
+          expires_in: 3600,
+          refresh_token: refreshToken,
+          refresh_expires_in: 86400,
+        });
+      }
       if (
         !auth ||
         form.get("code") !== "fixture-code" ||
@@ -77,7 +97,13 @@ async function mock(t, { badMetadata = false, fault } = {}) {
       auth = null;
       const token = "bridge-fixture-token-" + ++issued;
       tokens.add(token);
-      return json(200, { token_type: "Bearer", access_token: token, expires_in: 3600 });
+      if (refreshable) refreshToken = NodeCrypto.randomBytes(32).toString("base64url");
+      return json(200, {
+        token_type: "Bearer",
+        access_token: token,
+        expires_in: 3600,
+        ...(refreshable ? { refresh_token: refreshToken, refresh_expires_in: 86400 } : {}),
+      });
     }
     if (route !== "/mcp") return json(404, {});
     const token = req.headers.authorization?.slice(7);
@@ -367,5 +393,33 @@ NodeTest.test(
         await bridge.close();
       }
     }
+  },
+);
+
+NodeTest.test(
+  "P2 bridge refreshes a local expired access token before dispatch, never after a refused tool",
+  async (t) => {
+    const dir = await fixture(t),
+      m = await mock(t, { refreshable: true });
+    await configure(dir, true, m.url);
+    await login(dir, { onAuthorize: (url) => m.approve(url) });
+    const record = JSON.parse(
+      await NodeFSP.readFile(NodePath.join(dir, "credential.json"), "utf8"),
+    );
+    NodeAssert.ok(record.refreshToken);
+    record.expiresAt = Date.now() - 100;
+    await NodeFSP.writeFile(NodePath.join(dir, "credential.json"), JSON.stringify(record), {
+      mode: 0o600,
+    });
+    const result = await runCli(dir, "tools", "list");
+    NodeAssert.equal(result.code, 0, result.stderr);
+    const renewed = await credential(dir);
+    NodeAssert.notEqual(renewed.token, record.token);
+    NodeAssert.notEqual(renewed.refreshToken, record.refreshToken);
+    m.tokens.delete(renewed.token);
+    const denied = await runCli(dir, "call", "t3_task_create", "{}");
+    NodeAssert.equal(denied.code, 1);
+    NodeAssert.equal(m.sideEffects, 0);
+    NodeAssert.equal((await credential(dir)).token, renewed.token);
   },
 );

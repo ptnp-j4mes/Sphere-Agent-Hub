@@ -16,7 +16,7 @@ const plan = {
   steps: ["Inspect source", "Replace exact values"],
   risks: [],
 };
-async function fixture(t, { authorizationTimeoutMs = 10000 } = {}) {
+async function fixture(t, { authorizationTimeoutMs = 10000, supervisedAuth = false } = {}) {
   const tmp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "t3-full-access-")));
   const root = path.join(tmp, "workspace"),
     folder = path.join(tmp, "journal");
@@ -30,6 +30,7 @@ async function fixture(t, { authorizationTimeoutMs = 10000 } = {}) {
     dcRuntimeDir: runtimeDir,
     authorizationTimeoutMs,
     authorizeFullAccess: (id) => authorize(id),
+    ...(supervisedAuth ? { authorizeRemoteSession: (id) => authorize(id) } : {}),
     model: () => assert.fail("MCP Driven must not call a model"),
   });
   t.after(async () => {
@@ -349,4 +350,78 @@ test("a hanging OAuth provider cannot grant Full Access", async (t) => {
   setAuthorization(() => new Promise(() => {}));
   await assert.rejects(h.setRemote("client-a", access), /temporarily unavailable/);
   assert.equal((await h.store.config()).remoteSession, null);
+});
+
+test("P2 revocation interrupts an already running automatic command without replay", async (t) => {
+  const { h, root, disableOAuth } = await fixture(t);
+  await h.setRemote("client-a", access);
+  const cmd = await remote(h, "request-command", {
+    goal: "Revocation fixture",
+    program: "node",
+    args: [
+      "-e",
+      "require('fs').writeFileSync('started.txt','yes');setTimeout(()=>require('fs').writeFileSync('should-not-run.txt','no'),6000)",
+    ],
+    timeoutMs: 10000,
+  });
+  await until(async () => (await h.store.get(cmd.id)).phase === "running_command");
+  await until(async () =>
+    fs.stat(path.join(root, "started.txt")).then(
+      () => true,
+      () => false,
+    ),
+  );
+  disableOAuth();
+  await until(async () =>
+    ["cancelled", "failed", "blocked"].includes((await h.store.get(cmd.id)).phase),
+  );
+  await until(async () => !(await h.store.config()).remoteSession);
+  await assert.rejects(fs.stat(path.join(root, "should-not-run.txt")));
+  assert.equal(
+    (await h.store.get(cmd.id)).events.filter((e) => e.phase === "running_command").length,
+    1,
+  );
+});
+
+test("P2 supervised remote work also stops when its OAuth grant is revoked", async (t) => {
+  const { h, root, disableOAuth } = await fixture(t, { supervisedAuth: true });
+  await h.setRemote("client-a", "approval-required");
+  const cmd = await remote(
+    h,
+    "request-command",
+    {
+      goal: "Supervised revocation fixture",
+      program: "node",
+      args: [
+        "-e",
+        "require('fs').writeFileSync('supervised-started.txt','yes');setTimeout(()=>require('fs').writeFileSync('supervised-late.txt','no'),6000)",
+      ],
+      timeoutMs: 10000,
+    },
+    "client-a",
+    "approval-required",
+  );
+  const prepared = await h.previewCommand(cmd.id);
+  const running = h.step(cmd.id, "run", prepared.hash);
+  try {
+    await until(async () =>
+      fs.stat(path.join(root, "supervised-started.txt")).then(
+        () => true,
+        () => false,
+      ),
+    );
+    disableOAuth();
+    await until(async () =>
+      ["cancelled", "failed", "blocked"].includes((await h.store.get(cmd.id)).phase),
+    );
+    await until(async () => !(await h.store.config()).remoteSession);
+    await assert.rejects(fs.stat(path.join(root, "supervised-late.txt")));
+    assert.equal(
+      (await h.store.get(cmd.id)).events.filter((e) => e.phase === "running_command").length,
+      1,
+    );
+  } finally {
+    h.cancel();
+    await running;
+  }
 });

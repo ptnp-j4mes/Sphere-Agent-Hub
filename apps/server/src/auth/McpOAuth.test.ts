@@ -1,3 +1,10 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Real ES256 proof fixtures.
+import * as NodeCrypto from "node:crypto";
+import {
+  computeDpopJwkThumbprint,
+  computeDpopAccessTokenHash,
+  type DpopPublicJwk,
+} from "@t3tools/shared/dpop";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   AuthAdministrativeScopes,
@@ -8,6 +15,7 @@ import { expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as Crypto from "effect/Crypto";
 import * as Effect from "effect/Effect";
+import * as Clock from "effect/Clock";
 import * as Layer from "effect/Layer";
 import * as Etag from "effect/http/Etag";
 import * as HttpPlatform from "effect/http/HttpPlatform";
@@ -655,6 +663,197 @@ it.live("P2 refuses ambiguous OAuth resource URIs before approval", () =>
         const payload = yield* json<{ redirectTo?: string }>(response);
         expect(new URL(payload.redirectTo!).searchParams.get("error")).toBe("invalid_target");
       }
+    }),
+  ),
+);
+
+it.live(
+  "P2 rotates refresh tokens with stable grant ownership, rejects foreign grants and revokes on replay",
+  () =>
+    withRoutes((handler, auth) =>
+      Effect.gen(function* () {
+        const clientId = yield* registeredClientId(handler);
+        const params = authorizeParams(clientId);
+        const pairing = yield* auth.issuePairingCredential();
+        const approved = yield* decide(handler, params, {
+          _tag: "pairing-code",
+          access: "read-only",
+          code: pairing.credential,
+        });
+        const exchange = (fields: Record<string, string>) =>
+          handler(at("/oauth/mcp/token", form(fields)));
+        const initial = yield* exchange({
+          grant_type: "authorization_code",
+          code: new URL(approved.redirectTo!).searchParams.get("code")!,
+          client_id: clientId,
+          redirect_uri: params.redirect_uri,
+          code_verifier: verifier,
+          resource: params.resource,
+        });
+        expect(initial.status).toBe(200);
+        type Tokens = {
+          access_token: string;
+          refresh_token: string;
+          scope: string;
+          expires_in: number;
+        };
+        const first = yield* json<Tokens>(initial);
+        expect(first.refresh_token).toMatch(/^[A-Za-z0-9_-]{43}$/);
+        expect(first.expires_in).toBeLessThanOrEqual(86400);
+        const authenticate = (token: string) =>
+          auth.authenticateMcpClient(
+            HttpServerRequest.fromWeb(
+              at("/mcp", { headers: { authorization: "Bearer " + token } }),
+            ),
+          );
+        const owner = yield* authenticate(first.access_token);
+        const refresh = (token: string, fields: Record<string, string> = {}) =>
+          exchange({
+            grant_type: "refresh_token",
+            client_id: clientId,
+            resource: params.resource,
+            refresh_token: token,
+            ...fields,
+          });
+        const foreign = yield* register(handler, "https://foreign.example/cb").pipe(
+          Effect.flatMap(json<{ client_id: string }>),
+        );
+        expect((yield* refresh(first.refresh_token, { client_id: foreign.client_id })).status).toBe(
+          400,
+        );
+        expect(
+          (yield* refresh(first.refresh_token, { resource: "https://other.example/mcp" })).status,
+        ).toBe(400);
+        const rotated = yield* refresh(first.refresh_token);
+        expect(rotated.status).toBe(200);
+        const second = yield* json<Tokens>(rotated);
+        expect(second.refresh_token).not.toBe(first.refresh_token);
+        expect(second.access_token).not.toBe(first.access_token);
+        expect(second.scope).toBe("orchestration:read");
+        expect((yield* authenticate(second.access_token)).sessionId).toBe(owner.sessionId);
+        expect((yield* refresh(first.refresh_token)).status).toBe(400);
+        expect((yield* authenticate(second.access_token).pipe(Effect.result))._tag).toBe("Failure");
+        expect((yield* refresh(second.refresh_token)).status).toBe(400);
+      }),
+    ),
+);
+
+it.live("P2 device-bound grants require the correct proof at exchange, MCP use and refresh", () =>
+  withRoutes((handler, auth) =>
+    Effect.gen(function* () {
+      const now = yield* Clock.currentTimeMillis;
+      const keys = NodeCrypto.generateKeyPairSync("ec", { namedCurve: "P-256" });
+      const publicJwk = keys.publicKey.export({ format: "jwk" }) as DpopPublicJwk;
+      const thumb = computeDpopJwkThumbprint(publicJwk);
+      const proof = (url: string, accessToken?: string, key = keys) => {
+        const header = Buffer.from(
+          encodeJson({
+            typ: "dpop+jwt",
+            alg: "ES256",
+            jwk: key.publicKey.export({ format: "jwk" }),
+          }),
+        ).toString("base64url");
+        const payload = Buffer.from(
+          encodeJson({
+            htm: "POST",
+            htu: url,
+            jti: NodeCrypto.randomUUID(),
+            iat: Math.floor(now / 1000),
+            ...(accessToken ? { ath: computeDpopAccessTokenHash(accessToken) } : {}),
+          }),
+        ).toString("base64url");
+        const signature = NodeCrypto.sign("sha256", Buffer.from(header + "." + payload), {
+          key: key.privateKey,
+          dsaEncoding: "ieee-p1363",
+        }).toString("base64url");
+        return header + "." + payload + "." + signature;
+      };
+      const clientId = yield* registeredClientId(handler);
+      const params = { ...authorizeParams(clientId), dpop_jkt: thumb };
+      const exchange = (fields: Record<string, string>, dpop?: string) =>
+        handler(
+          at("/oauth/mcp/token", {
+            ...form(fields),
+            headers: {
+              "content-type": "application/x-www-form-urlencoded",
+              ...(dpop ? { dpop } : {}),
+            },
+          }),
+        );
+      const code = () =>
+        Effect.gen(function* () {
+          const pairing = yield* auth.issuePairingCredential();
+          const approved = yield* decide(handler, params, {
+            _tag: "pairing-code",
+            access: "read-only",
+            code: pairing.credential,
+          });
+          return new URL(approved.redirectTo!).searchParams.get("code")!;
+        });
+      const grant = (code: string) => ({
+        grant_type: "authorization_code",
+        code,
+        client_id: clientId,
+        redirect_uri: params.redirect_uri,
+        code_verifier: verifier,
+        resource: params.resource,
+      });
+      expect((yield* exchange(grant(yield* code()))).status).toBe(400);
+      const foreign = NodeCrypto.generateKeyPairSync("ec", { namedCurve: "P-256" });
+      expect(
+        (yield* exchange(
+          grant(yield* code()),
+          proof(ORIGIN + "/oauth/mcp/token", undefined, foreign),
+        )).status,
+      ).toBe(400);
+      const issued = yield* exchange(grant(yield* code()), proof(ORIGIN + "/oauth/mcp/token"));
+      expect(issued.status).toBe(200);
+      const tokens = yield* json<{
+        access_token: string;
+        refresh_token: string;
+        token_type: string;
+      }>(issued);
+      expect(tokens.token_type).toBe("DPoP");
+      const authenticate = (authorization: string, dpop?: string) =>
+        auth.authenticateMcpClient(
+          HttpServerRequest.fromWeb(
+            at("/mcp", { method: "POST", headers: { authorization, ...(dpop ? { dpop } : {}) } }),
+          ),
+        );
+      expect((yield* authenticate("Bearer " + tokens.access_token).pipe(Effect.result))._tag).toBe(
+        "Failure",
+      );
+      const mcpProof = proof(params.resource, tokens.access_token);
+      const owner = yield* authenticate("DPoP " + tokens.access_token, mcpProof);
+      expect(
+        (yield* authenticate("DPoP " + tokens.access_token, mcpProof).pipe(Effect.result))._tag,
+      ).toBe("Failure");
+      expect(
+        (yield* authenticate(
+          "DPoP " + tokens.access_token,
+          proof(params.resource, tokens.access_token, foreign),
+        ).pipe(Effect.result))._tag,
+      ).toBe("Failure");
+      const refresh = {
+        grant_type: "refresh_token",
+        client_id: clientId,
+        resource: params.resource,
+        refresh_token: tokens.refresh_token,
+      };
+      expect((yield* exchange(refresh)).status).toBe(400);
+      expect(
+        (yield* exchange(refresh, proof(ORIGIN + "/oauth/mcp/token", undefined, foreign))).status,
+      ).toBe(400);
+      const rotated = yield* exchange(refresh, proof(ORIGIN + "/oauth/mcp/token"));
+      expect(rotated.status).toBe(200);
+      const next = yield* json<typeof tokens>(rotated);
+      expect(next.token_type).toBe("DPoP");
+      expect(
+        (yield* authenticate(
+          "DPoP " + next.access_token,
+          proof(params.resource, next.access_token),
+        )).sessionId,
+      ).toBe(owner.sessionId);
     }),
   ),
 );

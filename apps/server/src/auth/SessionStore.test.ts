@@ -233,6 +233,89 @@ it.layer(NodeServices.layer)("SessionStore.layer", (it) => {
     }),
   );
 
+  it.effect(
+    "P2 refresh rotation survives a database restart, preserves grant and expires with its family",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const base = yield* fs.makeTempDirectoryScoped({ prefix: "t3-refresh-restart-" });
+        const resource = "http://127.0.0.1:3773/mcp";
+        const clientId = "test-client";
+        const layerA = yield* makeDiskSessionStoreLayer(base);
+        const issued = yield* Effect.gen(function* () {
+          const sessions = yield* SessionStore.SessionStore;
+          return yield* sessions.issue({
+            subject: "mcp-client",
+            method: "bearer-access-token",
+            mcpResource: resource,
+            mcpRefreshClientId: clientId,
+            ttl: Duration.days(30),
+            scopes: ["orchestration:read"],
+          });
+        }).pipe(Effect.provide(layerA), Effect.scoped);
+        expect(issued.refreshToken).toBeDefined();
+        yield* TestClock.adjust(Duration.days(2));
+        const layerB = yield* makeDiskSessionStoreLayer(base);
+        yield* Effect.gen(function* () {
+          const sessions = yield* SessionStore.SessionStore;
+          expect((yield* Effect.flip(sessions.verify(issued.token)))._tag).toBe(
+            "SessionTokenExpiredError",
+          );
+          const renewed = yield* sessions.rotateMcpRefresh({
+            refreshToken: issued.refreshToken!,
+            clientId,
+            resource,
+          });
+          expect(renewed?.sessionId).toBe(issued.sessionId);
+          expect((yield* sessions.verify(renewed!.token)).sessionId).toBe(issued.sessionId);
+          yield* TestClock.adjust(Duration.days(29));
+          expect(
+            yield* sessions.rotateMcpRefresh({
+              refreshToken: renewed!.refreshToken!,
+              clientId,
+              resource,
+            }),
+          ).toBeUndefined();
+        }).pipe(Effect.provide(layerB), Effect.scoped);
+      }),
+  );
+
+  it.effect(
+    "P2 concurrent refresh reuse revokes the family and explicit revocation prevents renewal",
+    () =>
+      Effect.gen(function* () {
+        const sessions = yield* SessionStore.SessionStore;
+        const resource = "http://127.0.0.1:3773/mcp",
+          clientId = "race-client";
+        const issue = () =>
+          sessions.issue({
+            subject: "mcp-client",
+            method: "bearer-access-token",
+            mcpResource: resource,
+            mcpRefreshClientId: clientId,
+          });
+        const first = yield* issue();
+        const input = { refreshToken: first.refreshToken!, clientId, resource };
+        const results = yield* Effect.all(
+          [sessions.rotateMcpRefresh(input), sessions.rotateMcpRefresh(input)],
+          { concurrency: "unbounded" },
+        );
+        expect(results.filter(Boolean)).toHaveLength(1);
+        const winner = results.find(Boolean)!;
+        expect((yield* Effect.flip(sessions.verify(winner.token)))._tag).toBe(
+          "SessionTokenRevokedError",
+        );
+        expect(
+          yield* sessions.rotateMcpRefresh({ ...input, refreshToken: winner.refreshToken! }),
+        ).toBeUndefined();
+        const other = yield* issue();
+        yield* sessions.revoke(other.sessionId);
+        expect(
+          yield* sessions.rotateMcpRefresh({ ...input, refreshToken: other.refreshToken! }),
+        ).toBeUndefined();
+      }).pipe(Effect.provide(layerSessionStore())),
+  );
+
   it.effect("invalidates old dev credentials and tickets after rotation or removal", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

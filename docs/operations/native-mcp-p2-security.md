@@ -1,5 +1,7 @@
 # Native T3 MCP reliability - P2 authentication and session security (2026-12-07)
 
+**Historical baseline:** this document describes the first P2 commit, `74ea3f82b`. See [P2 closeout](native-mcp-p2-closeout.md) for the completed refresh, direct DPoP, and live revocation work and its remaining deployment limits.
+
 ## Scope
 
 Continue P1 at `8f1f5064e` in `feat/native-mcp-reliability-20261207`. The original checkout, installed application, live credentials and production relay were not modified. All authentication tests use isolated test configuration and SQLite; HTTP tests use temporary fixtures.
