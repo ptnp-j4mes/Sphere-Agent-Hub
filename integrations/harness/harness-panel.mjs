@@ -112,8 +112,9 @@ export function createHarnessPanel(options) {
         });
     }, 8000);
   }
-  async function localHealth() {
+  async function localHealth(signal) {
     const port = loopbackPort(await options.backend());
+    signal?.throwIfAborted();
     const base = "http://127.0.0.1:" + port;
     const spec = [
       ["Health", "/healthz", 200],
@@ -124,10 +125,11 @@ export function createHarnessPanel(options) {
     const checks = await Promise.all(
       spec.map(async ([label, route, expected]) => {
         let status = null;
+        const started = performance.now();
         try {
           const res = await fetch(base + route, {
             redirect: "error",
-            signal: AbortSignal.timeout(3000),
+            signal: AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(3000)]),
             ...(route === "/mcp"
               ? {
                   method: "POST",
@@ -151,7 +153,13 @@ export function createHarnessPanel(options) {
           status = res.status;
           await res.body?.cancel();
         } catch {}
-        return { label, status, expected, passed: status === expected };
+        return {
+          label,
+          status,
+          expected,
+          passed: status === expected,
+          durationMs: Math.round(performance.now() - started),
+        };
       }),
     );
     return { available: checks[0].passed, checks };
@@ -764,6 +772,8 @@ export function createHarnessPanel(options) {
     "checkpoints",
     "worktrees",
     "audit",
+    "autonomy",
+    "observability",
   ]);
   async function open(section = "runtime") {
     if (!sections.has(section)) section = "runtime";

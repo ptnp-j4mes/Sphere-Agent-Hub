@@ -181,12 +181,20 @@ test("scoped native controller reconnects automatically and preserves the enroll
   const url = c.state().mcpUrl;
   assert.equal(url, "https://" + host + f.credential.scope);
   assert.equal(f.connections(), 1);
+  assert.equal(c.state().connectionAttempts, 1);
+  assert.equal(c.state().successfulConnections, 1);
+  assert.ok(c.state().connectedSince);
   f.disconnect();
   const deadline = Date.now() + 5000;
   while ((f.connections() < 2 || c.state().phase !== "connected") && Date.now() < deadline)
     await delay(25);
   assert.equal(c.state().phase, "connected");
   assert.equal(f.connections(), 2);
+  assert.ok(c.state().connectionAttempts >= 2);
+  assert.equal(c.state().successfulConnections, 2);
+  assert.ok(c.state().disconnects >= 1);
+  assert.ok(c.state().lastDisconnectedAt);
+  assert.ok(c.state().connectedSince);
   assert.equal(c.state().mcpUrl, url);
   await c.close();
   const d = await f.create();

@@ -171,7 +171,9 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: "Agent Manager",
     to: "/settings/agent-manager",
     desktopOnly: true,
-    searchTerms: ["harness skills hooks MCP servers context tasks checkpoints worktrees audit"],
+    searchTerms: [
+      "harness skills hooks MCP servers context tasks checkpoints worktrees audit observability diagnostics runtime metrics relay health queue latency",
+    ],
   },
   {
     id: "storage-worktree-keep-when",

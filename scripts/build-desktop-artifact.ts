@@ -3940,6 +3940,7 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
       "agent-compaction.mjs",
       "agent-plugins.mjs",
       "agent-manager.mjs",
+      "runtime-observability.mjs",
       "agent-manager.js",
       "dc-native-child.mjs",
       "models.mjs",

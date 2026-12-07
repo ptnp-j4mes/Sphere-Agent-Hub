@@ -24,6 +24,10 @@
     checkpoints: ["Checkpoints", "Inspect, create, and restore bounded source snapshots."],
     worktrees: ["Worktrees", "Inspect isolated Git worktrees registered by the runtime."],
     audit: ["Audit Log", "Review local hook decisions and session lifecycle events."],
+    observability: [
+      "Observability",
+      "Inspect native MCP readiness, runtime, relay and journal metrics.",
+    ],
   };
   let section = "runtime",
     overview = null,
@@ -172,6 +176,10 @@
         const [policy, registry] = await Promise.all([api("autonomy"), api("plugins")]);
         if (g !== generation) return;
         content = renderAutonomy(policy, registry);
+      } else if (current === "observability") {
+        const data = await api("observability");
+        if (g !== generation) return;
+        content = renderObservability(data);
       } else if (current === "skills") {
         const data = await api("skills");
         if (g !== generation) return;
@@ -210,6 +218,205 @@
     $("manager-description").textContent = tabs[next][1];
     if (next !== "runtime") void load();
   }
+  function renderObservability(data) {
+    const fmt = (v) =>
+      v == null ? "Not measured" : v < 1000 ? v + " ms" : (v / 1000).toFixed(1) + " s";
+    const date = (v) => (v ? new Date(v).toLocaleString() : "Not observed");
+    const rate = (v) => (v == null ? "No samples" : (100 * v).toFixed(1) + "%");
+    const label = (v) => String(v).replaceAll("_", " ").replaceAll("-", " ");
+    const c = data.journal.counts,
+      calls = data.mcpCalls,
+      metrics = data.journal.latency;
+    const health = card(
+      "Native MCP readiness",
+      hint(
+        "Snapshot " + date(data.at) + " · Refresh for current evidence. Not a live connector test.",
+      ),
+      row("Local execution", label(data.readiness.local), [
+        tag(label(data.readiness.local), data.readiness.local === "ready"),
+      ]),
+      row("Remote execution", label(data.readiness.remote), [
+        tag(label(data.readiness.remote), data.readiness.remote === "ready"),
+      ]),
+      data.readiness.blockers.length
+        ? hint("Check: " + data.readiness.blockers.map(label).join(" · "))
+        : null,
+    );
+    for (const check of data.backend.checks)
+      append(
+        health,
+        row(
+          check.label,
+          "HTTP " +
+            (check.status ?? "—") +
+            " · expected " +
+            check.expected +
+            " · " +
+            fmt(check.durationMs),
+          [tag(check.passed ? "Passed" : "Check required", check.passed)],
+        ),
+      );
+    const runtime = card(
+      "Runtime and connection",
+      row(
+        "Scheduler",
+        "Heartbeat " +
+          fmt(data.runtime.heartbeatAgeMs) +
+          " ago · last dispatch " +
+          date(data.runtime.lastDispatchAt),
+        [tag(label(data.runtime.state), data.runtime.healthy)],
+      ),
+      row(
+        "OAuth grant",
+        (data.oauth.accessMode ?? "No active grant") + " · expiry " + date(data.oauth.expiresAt),
+        [tag(label(data.oauth.state), data.oauth.state === "granted")],
+      ),
+      row(
+        "Native relay",
+        "Pending " +
+          (data.relay.pending ?? "—") +
+          " · connected since " +
+          date(data.relay.connectedSince),
+        [tag(label(data.relay.state), data.relay.state === "connected")],
+      ),
+      row(
+        "Attempts / successful / disconnects",
+        [data.relay.connectionAttempts, data.relay.successfulConnections, data.relay.disconnects]
+          .map((n) => n ?? "—")
+          .join(" / ") + " since controller start",
+      ),
+      row(
+        "Backend probe",
+        (data.relay.lastProbePassed == null
+          ? "Not observed"
+          : data.relay.lastProbePassed
+            ? "Passed"
+            : "Failed") +
+          " · " +
+          date(data.relay.lastProbeAt),
+      ),
+    );
+    const jobs = card(
+      "Job journal",
+      hint(
+        "Scope: " + data.journal.scope + " · active journal only. Archives excluded from timing.",
+      ),
+    );
+    if (c) {
+      const grid = E("div", undefined, "manager-metrics");
+      for (const [name, n] of [
+        ["running", c.running],
+        ["auto queue", c.queuedAutomatic],
+        ["awaiting approval", c.awaitingApproval],
+        ["stale grant", c.staleGrant],
+        ["waiting remote", c.waitingRemote],
+        ["post-hook pending", c.postPending],
+        ["completed", c.completed],
+        ["failed / blocked", c.failed + c.blocked],
+        ["cancelled / rejected", c.cancelled + c.rejected],
+        ["recovery required", c.recoveryRequired],
+      ])
+        append(
+          grid,
+          append(
+            E("div", undefined, "manager-metric"),
+            E("small", name),
+            E("strong", n + " " + name),
+          ),
+        );
+      append(
+        jobs,
+        grid,
+        row(
+          "Terminal completion rate",
+          rate(data.journal.completionRate) + " · " + data.journal.terminal + " settled jobs",
+        ),
+        row("Queue / elapsed p95", fmt(metrics?.queue.p95Ms) + " / " + fmt(metrics?.elapsed.p95Ms)),
+        row("Oldest auto queue", fmt(data.journal.oldestAutomaticQueueMs)),
+      );
+      if (data.journal.capacity)
+        append(
+          jobs,
+          row(
+            "Host journal capacity",
+            data.journal.capacity.active +
+              "/" +
+              data.journal.capacity.activeLimit +
+              " active · " +
+              data.journal.capacity.archived +
+              "/" +
+              data.journal.capacity.archiveLimit +
+              " archived",
+          ),
+        );
+      for (const [reason, n] of Object.entries(data.journal.reasons ?? {}))
+        append(jobs, row(label(reason), String(n)));
+    } else append(jobs, empty("Journal unavailable."));
+    const mcp = card(
+      "MCP call metrics",
+      hint(
+        "Host aggregate · last 24 hours, up to " +
+          (calls.limit ?? 2000) +
+          " recorded tool calls. Response success is not job completion; unrecorded transport failures excluded.",
+      ),
+    );
+    if (calls.available && calls.counts)
+      append(
+        mcp,
+        row(
+          "Response success",
+          rate(calls.responseSuccessRate) +
+            " · " +
+            calls.counts.completed +
+            " completed · " +
+            calls.counts.failed +
+            " failed · " +
+            calls.counts.interrupted +
+            " interrupted · " +
+            calls.counts.running +
+            " running",
+        ),
+        row("Call p50 / p95", fmt(calls.latency?.p50Ms) + " / " + fmt(calls.latency?.p95Ms)),
+        calls.capped ? hint("Sample cap reached.") : null,
+      );
+    else append(mcp, empty("History metrics unavailable."));
+    const recent = card(
+      "Recent jobs",
+      button("Review jobs", () => navigate("runtime")),
+    );
+    for (const job of data.journal.recent) {
+      const item = row(
+        label(job.operation ?? job.kind),
+        job.id + " · " + date(job.updatedAt) + " · elapsed " + fmt(job.elapsedMs),
+        [tag(label(job.phase), !job.reason), job.reason ? hint(label(job.reason)) : null],
+      );
+      if (job.progress.length) {
+        const details = append(
+          E("details"),
+          E("summary", "Agent progress (" + job.progress.length + ")"),
+        );
+        for (const step of job.progress)
+          append(
+            details,
+            hint(
+              "Round " +
+                step.round +
+                (step.worker ? " · worker" : "") +
+                " · " +
+                label(step.operation) +
+                " · " +
+                (step.ok ? "Passed" : "Failed") +
+                " · " +
+                date(step.at),
+            ),
+          );
+        append(item.firstChild, details);
+      }
+      append(recent, item);
+    }
+    if (!data.journal.recent.length) append(recent, empty("No jobs in this scope."));
+    return append(E("div"), health, runtime, jobs, mcp, recent);
+  }
   function renderOverview() {
     const wrapper = E("div");
     const metrics = E("div", undefined, "manager-metrics");
@@ -244,6 +451,7 @@
       "checkpoints",
       "worktrees",
       "audit",
+      "observability",
     ]) {
       append(
         features,

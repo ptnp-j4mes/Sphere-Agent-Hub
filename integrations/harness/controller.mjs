@@ -41,6 +41,7 @@ import {
   finishHistoryStage,
   historyRecordJob,
 } from "./conversation-history.mjs";
+import { collectJournal, runtimeEvidence } from "./runtime-observability.mjs";
 const exec = promisify(execFile);
 const RUNNING = new Set([
   "planning",
@@ -186,7 +187,15 @@ async function createHarnessWithLease(
     lastWarningAt = 0,
     lastWarningCode = null,
     closePromise = null;
-  const scheduler = { state: "starting", lastTickAt: null, lastSuccessAt: null, error: null };
+  const startedAt = new Date().toISOString();
+  const scheduler = {
+    state: "starting",
+    startedAt,
+    heartbeatAt: startedAt,
+    lastTickAt: null,
+    lastSuccessAt: null,
+    error: null,
+  };
   const timestamp = () => new Date().toISOString();
   function schedulerState(state, error = null) {
     scheduler.state = state;
@@ -1267,7 +1276,10 @@ async function createHarnessWithLease(
     }
   }
   const timer = setInterval(() => {
-    if (autoTick || active || changing || closed || Date.now() < retryAt) return;
+    if (closed) return;
+    // Heartbeat tracks the event loop, not just idle dispatch attempts.
+    scheduler.heartbeatAt = timestamp();
+    if (autoTick || active || changing || Date.now() < retryAt) return;
     scheduler.lastTickAt = timestamp();
     autoTick = advanceAutomatic()
       .then(() => {
@@ -1426,6 +1438,35 @@ async function createHarnessWithLease(
       );
     },
     cancel: () => active?.abort.abort(),
+    observation: async (c) => {
+      const [jobs, capacity] = await Promise.all([store.list(), store.capacity()]);
+      const now = Date.now();
+      const journal = collectJournal(jobs, c, capacity, now);
+      const pending = jobs.filter((j) => autoJob(j, c) && automaticAction(j));
+      const oldest = pending
+        .filter((j) => j.phase === "queued")
+        .map((j) => j.createdAt)
+        .sort()[0];
+      const stalled =
+        !active &&
+        !changing &&
+        oldest &&
+        now - Date.parse(oldest) > 15000 &&
+        (!scheduler.lastTickAt || now - Date.parse(scheduler.lastTickAt) > 15000);
+      const state = closed
+        ? "closed"
+        : active
+          ? "running"
+          : changing
+            ? "changing"
+            : stalled
+              ? "stalled"
+              : scheduler.state;
+      return {
+        journal,
+        runtime: runtimeEvidence({ ...scheduler, state }, active?.id, journal, now),
+      };
+    },
     status: async () => {
       const [c, jobs] = await Promise.all([store.config(), store.list()]);
       const pending = jobs.filter((j) => autoJob(j, c) && automaticAction(j));

@@ -108,6 +108,12 @@ try {
   await page.getByRole("button", { name: "Enable", exact: true }).waitFor();
   await page.getByRole("button", { name: "Enable", exact: true }).click();
   await page.getByRole("button", { name: "Disable", exact: true }).waitFor();
+  await tab("observability", "Observability");
+  await page.getByRole("heading", { name: "Native MCP readiness", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Job journal", exact: true }).waitFor();
+  await page.getByText("1 completed", { exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Recent jobs", exact: true }).waitFor();
+  assert.match(await page.locator("#manager-content").textContent(), /local-workspace/);
   await tab("autonomy", "Agent & Plugins");
   await page.getByRole("heading", { name: "Native agent loop", exact: true }).waitFor();
   await page.locator("#manager-content").getByLabel("Model", { exact: true }).fill("fixture-model");
@@ -160,6 +166,7 @@ try {
   for (const width of [820, 1180]) {
     await page.setViewportSize({ width, height: 850 });
     for (const [key, label] of [
+      ["observability", "Observability"],
       ["skills", "Skills"],
       ["hooks", "Hooks"],
       ["mcp", "MCP Servers"],

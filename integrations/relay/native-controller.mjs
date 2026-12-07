@@ -116,6 +116,15 @@ export async function createNativeController({
     loop = null,
     phase = "stopped",
     busy = false;
+  // Process-local counters; no credentials, endpoints, or request payloads.
+  let connectionAttempts = 0,
+    successfulConnections = 0,
+    disconnects = 0,
+    connectedSince = null,
+    lastDisconnectedAt = null,
+    lastProbeAt = null,
+    lastProbePassed = null;
+
   const state = () => ({
     paired: !!credential,
     host: credential?.host ?? "",
@@ -125,6 +134,13 @@ export async function createNativeController({
     autoStart,
     startupError,
     pending: gateway?.pending() ?? 0,
+    connectionAttempts,
+    successfulConnections,
+    disconnects,
+    connectedSince,
+    lastDisconnectedAt,
+    lastProbeAt,
+    lastProbePassed,
     mcpUrl: credential ? publicUrls(credential.host, credential.scope ?? "").resource : "",
   });
   const changed = () => {
@@ -153,6 +169,7 @@ export async function createNativeController({
     const g = gateway;
     gateway = null;
     if (g) await g.close();
+    connectedSince = null;
     phase = "stopped";
     changed();
   }
@@ -160,18 +177,36 @@ export async function createNativeController({
     let attempt = 0;
     while (!signal.aborted) {
       phase = "connecting";
+      connectionAttempts++;
       changed();
       let connectedAt = 0;
       try {
-        await localMeta(c.host, g.publicPort, c.scope ?? "", signal);
+        try {
+          await localMeta(c.host, g.publicPort, c.scope ?? "", signal);
+        } catch (error) {
+          if (!signal.aborted) {
+            lastProbeAt = new Date().toISOString();
+            lastProbePassed = false;
+          }
+          throw error;
+        }
         if (signal.aborted) break;
+        lastProbeAt = new Date().toISOString();
+        lastProbePassed = true;
         const current = connect({
           credential: c,
           localPort: g.publicPort,
           onEvent: (event) => {
-            if (!signal.aborted && event === "disconnected") {
-              phase = "reconnecting";
-              changed();
+            if (event === "disconnected" && connectedSince) {
+              if (!signal.aborted) {
+                disconnects++;
+                lastDisconnectedAt = new Date().toISOString();
+              }
+              connectedSince = null;
+              if (!signal.aborted) {
+                phase = "reconnecting";
+                changed();
+              }
             }
           },
         });
@@ -183,8 +218,10 @@ export async function createNativeController({
           break;
         }
         phase = "connected";
-        changed();
         connectedAt = Date.now();
+        connectedSince = new Date(connectedAt).toISOString();
+        successfulConnections++;
+        changed();
         const probeAbort = new AbortController();
         const cancelProbe = () => probeAbort.abort();
         signal.addEventListener("abort", cancelProbe, { once: true });
@@ -199,8 +236,16 @@ export async function createNativeController({
               const backendPort = loopbackPort(await backend());
               if (probeAbort.signal.aborted) break;
               await localMeta(c.host, backendPort, "", probeAbort.signal, true);
+              if (!probeAbort.signal.aborted) {
+                lastProbeAt = new Date().toISOString();
+                lastProbePassed = true;
+              }
               failures = 0;
             } catch {
+              if (!probeAbort.signal.aborted) {
+                lastProbeAt = new Date().toISOString();
+                lastProbePassed = false;
+              }
               if (!probeAbort.signal.aborted && ++failures >= 2) {
                 current.close();
                 break;
@@ -221,6 +266,13 @@ export async function createNativeController({
         }
       }
       link = null;
+      if (connectedSince) {
+        connectedSince = null;
+        if (!signal.aborted) {
+          disconnects++;
+          lastDisconnectedAt = new Date().toISOString();
+        }
+      }
       if (signal.aborted) break;
       phase = "reconnecting";
       changed();

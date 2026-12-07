@@ -23,6 +23,16 @@ const MAX_FULL_ACCESS_JOBS = 256;
 const MAX_ARCHIVED_JOBS = 4096;
 const ADMISSION_TIMEOUT_MS = 2500;
 const TERMINAL = new Set(["completed", "failed", "blocked", "rejected", "cancelled"]);
+const OBSERVED_RUNNING = new Set([
+  "planning",
+  "generating",
+  "validating",
+  "applying",
+  "running_command",
+  "running_dc",
+  "running_external",
+  "running_agent",
+]);
 export const accessMode = (c) =>
   c?.accessMode === "full-access" &&
   typeof c.fullAccessGrant === "string" &&
@@ -653,6 +663,21 @@ export async function createStore(folder) {
       updatedAt: at,
       events: [...current.events, { phase, at }].slice(-40),
     };
+    // Operational timing is part of the same durable revision as the outcome.
+    // Later result sharing, polling and recovery review never rewrite it.
+    if (!next.observedStartedAt && (OBSERVED_RUNNING.has(phase) || next.postPending))
+      next.observedStartedAt = at;
+    if (
+      TERMINAL.has(phase) &&
+      !next.postPending &&
+      !next.observedFinishedAt &&
+      (!TERMINAL.has(current.phase) || current.postPending)
+    )
+      next.observedFinishedAt = at;
+    if (permission === localResume && phase === "queued") {
+      delete next.observedStartedAt;
+      delete next.observedFinishedAt;
+    }
     if (TERMINAL.has(phase) && !next.postPending && autoJob(next, await config())) {
       // The one-time local Full Access grant authorizes disclosure of
       // results for new jobs bound to that grant, never historical jobs.
@@ -1212,6 +1237,16 @@ export async function createStore(folder) {
     saveConfig: (c) => lock("admission", () => atomicJSON(configFile, c)),
     get,
     list,
+    // Host-level capacity only; do not read archived job payloads on refresh.
+    capacity: async () => ({
+      active: (await fs.readdir(jobs)).filter((n) => n.endsWith(".json") && ID.test(n.slice(0, -5)))
+        .length,
+      activeLimit: MAX_FULL_ACCESS_JOBS,
+      archived: (await fs.readdir(archive)).filter(
+        (n) => n.endsWith(".json") && ID.test(n.slice(0, -5)),
+      ).length,
+      archiveLimit: MAX_ARCHIVED_JOBS,
+    }),
     create,
     update,
     lock,

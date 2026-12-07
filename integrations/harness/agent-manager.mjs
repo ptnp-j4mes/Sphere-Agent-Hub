@@ -33,6 +33,7 @@ import { validateHookConfig } from "./agent-hooks.mjs";
 import { readAutonomyConfig, validateAutonomyConfig } from "./agent-autonomy.mjs";
 import { BUILTIN_PLUGINS, readPlugins, validatePlugins } from "./agent-plugins.mjs";
 import { normalize } from "./agent-runtime.mjs";
+import { observeRuntime } from "./runtime-observability.mjs";
 const WRITES = new Set([
   "autonomy-save",
   "plugins-save",
@@ -78,6 +79,7 @@ export async function managerAction(controller, operation, input = {}, options =
     async (cfg, commit) => {
       const root = cfg?.root ?? null;
       const skillOptions = { home, folder };
+      if (operation === "observability") return observeRuntime(controller, cfg, options);
       if (operation === "autonomy" || operation === "autonomy-save") {
         const current = await readAutonomyConfig(folder, root);
         if (operation === "autonomy") return { config: current, revision: revision(current) };
