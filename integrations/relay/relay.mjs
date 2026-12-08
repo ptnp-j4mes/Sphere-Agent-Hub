@@ -20,6 +20,12 @@ import {
   domain,
   route,
   scopedRoute,
+  hostedRootScope,
+  hostedGeminiV2Scope,
+  versionedGeminiRoute,
+  publishedMcpRoute,
+  hostedNativeScope,
+  shortNativeProfiles,
   filterHeaders,
   decodeBody,
 } from "./protocol.mjs";
@@ -71,6 +77,10 @@ export async function createRelay({
   port = 44080,
   logger = log,
   multiUser = false,
+  rootScope = null,
+  geminiV2Scope = null,
+  nativeShortScope = null,
+  groupedShortScope = null,
   requestTimeout = TIMEOUT,
   heartbeatMs = HEARTBEAT_MS,
   streamMaxMs = STREAM_MAX_MS,
@@ -87,6 +97,30 @@ export async function createRelay({
   host = domain(host);
   await privateState(state);
   if (multiUser) await initRegistry(state);
+  if (rootScope !== null) {
+    if (!multiUser) throw Error("Hosted root requires multi-user mode");
+    rootScope = hostedRootScope(rootScope);
+    if (!(await userScopeExists(state, host, rootScope)))
+      throw Error("Hosted root device is not enrolled");
+  }
+  if (geminiV2Scope !== null) {
+    if (!multiUser) throw Error("Gemini v2 requires multi-user mode");
+    geminiV2Scope = hostedGeminiV2Scope(geminiV2Scope);
+    if (!(await userScopeExists(state, host, geminiV2Scope)))
+      throw Error("Gemini v2 device is not enrolled");
+  }
+  const shortRoutes = [];
+  for (const [profile, scope] of [
+    ["native-short", nativeShortScope],
+    ["grouped-short", groupedShortScope],
+  ]) {
+    if (scope === null) continue;
+    if (!multiUser) throw Error("Short native routes require multi-user mode");
+    hostedNativeScope(profile, scope);
+    if (!(await userScopeExists(state, host, scope)))
+      throw Error("Short native device is not enrolled");
+    shortRoutes.push({ scope, resource: shortNativeProfiles[profile].path });
+  }
   const auth = (key) =>
     multiUser ? authenticateUser(state, host, key) : authenticate(state, host, key);
   const active = new Map();
@@ -404,11 +438,37 @@ export async function createRelay({
             pairing = false;
           }
         }
-        const routed = multiUser
-          ? scopedRoute(method, target)
-          : route(method, target)
-            ? { scope: "", path: target }
-            : null;
+        // A root resource maps to precisely one administrator-selected,
+        // separately enrolled device. Its old scoped route is not an alias.
+        const v2Path = geminiV2Scope !== null ? versionedGeminiRoute(method, target) : null;
+        const rootRequest = rootScope !== null && route(method, target);
+        const shortRequest = shortRoutes
+          .map(({ scope, resource }) => ({
+            scope,
+            path: publishedMcpRoute(method, target, resource),
+          }))
+          .find((r) => r.path);
+        const routed =
+          shortRequest ??
+          (v2Path
+            ? { scope: geminiV2Scope, path: v2Path }
+            : rootRequest
+              ? { scope: rootScope, path: target }
+              : multiUser
+                ? scopedRoute(method, target)
+                : route(method, target)
+                  ? { scope: "", path: target }
+                  : null);
+        if (
+          routed &&
+          !shortRequest &&
+          !rootRequest &&
+          !v2Path &&
+          (routed.scope.startsWith("/gemini-root-v1/") ||
+            routed.scope.startsWith("/gemini-static-v2/") ||
+            Object.values(shortNativeProfiles).some((p) => routed.scope.startsWith(p.prefix)))
+        )
+          return reply(res, 404, "Not exposed");
         if (!routed) return reply(res, 404, "Not exposed");
         if (multiUser && !(await userScopeExists(state, host, routed.scope)))
           return reply(res, 404, "Not exposed");
@@ -633,6 +693,8 @@ if (process.argv[1] && import.meta.url === NodeURL.pathToFileURL(process.argv[1]
     listen: process.env.RELAY_LISTEN ?? "0.0.0.0",
     port: Number(process.env.RELAY_PORT ?? 44080),
     multiUser: process.env.RELAY_MULTI_USER === "1",
+    rootScope: process.env.RELAY_ROOT_SCOPE || null,
+    geminiV2Scope: process.env.RELAY_GEMINI_V2_SCOPE || null,
     monitorPort:
       process.env.RELAY_MONITOR_PORT === undefined ? null : Number(process.env.RELAY_MONITOR_PORT),
   });

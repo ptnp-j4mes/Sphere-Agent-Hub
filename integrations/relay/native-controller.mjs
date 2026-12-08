@@ -1,8 +1,8 @@
 // Main-process-only native relay controller. No external CLI or interpreter.
-import http from "node:http";
-import https from "node:https";
-import path from "node:path";
-import { unlink } from "node:fs/promises";
+import * as NodeHttp from "node:http";
+import * as NodeHttps from "node:https";
+import * as NodePath from "node:path";
+import * as NodeFSP from "node:fs/promises";
 import {
   createNativeGateway,
   privateFolder,
@@ -15,6 +15,8 @@ import {
   validSecret,
   tenantScope,
   publicUrls,
+  publishedScope as publicScopeForDevice,
+  hostedRootScope,
   STABLE_CONNECTION_MS,
   BACKEND_PROBE_MS,
   reconnectDelay,
@@ -57,7 +59,7 @@ const jsonHeaders = (body) => ({
   "content-length": String(body.length),
 });
 const localMeta = async (host, port, scope = "", signal, direct = false) => {
-  const r = await smallRequest(http, {
+  const r = await smallRequest(NodeHttp, {
     hostname: "127.0.0.1",
     port,
     path: "/.well-known/oauth-authorization-server",
@@ -79,19 +81,31 @@ export async function createNativeController({
   bearer,
   connect = connectDevice,
   makeGateway = createNativeGateway,
+  rootPublic = false,
+  credentialFolder,
+  groupIds,
   onChange = () => {},
   backendProbeMs = BACKEND_PROBE_MS,
 }) {
-  const folder = path.join(baseDir, "agent-hub", "relay");
+  if (rootPublic !== false && rootPublic !== true) throw Error("Invalid hosted root option");
+  const publishedScope = (c) => {
+    if (rootPublic) {
+      hostedRootScope(c.scope);
+      return "";
+    }
+    return publicScopeForDevice(c.scope ?? "");
+  };
+  const folder = credentialFolder ?? NodePath.join(baseDir, "agent-hub", "relay");
   await privateFolder(folder);
-  const file = path.join(folder, "credential.json");
+  const file = NodePath.join(folder, "credential.json");
   let credential = null;
   try {
     credential = await readCredential(file);
+    if (rootPublic) hostedRootScope(credential.scope);
   } catch (e) {
     if (e.code !== "ENOENT") throw e;
   }
-  const autoFile = path.join(folder, "auto-start.json");
+  const autoFile = NodePath.join(folder, "auto-start.json");
   let autoStart = false,
     startupError = "",
     launch = null,
@@ -141,7 +155,7 @@ export async function createNativeController({
     lastDisconnectedAt,
     lastProbeAt,
     lastProbePassed,
-    mcpUrl: credential ? publicUrls(credential.host, credential.scope ?? "").resource : "",
+    mcpUrl: credential ? publicUrls(credential.host, publishedScope(credential)).resource : "",
   });
   const changed = () => {
     try {
@@ -182,7 +196,7 @@ export async function createNativeController({
       let connectedAt = 0;
       try {
         try {
-          await localMeta(c.host, g.publicPort, c.scope ?? "", signal);
+          await localMeta(c.host, g.publicPort, publishedScope(c), signal);
         } catch (error) {
           if (!signal.aborted) {
             lastProbeAt = new Date().toISOString();
@@ -291,7 +305,7 @@ export async function createNativeController({
         ...(credential.scope ? { scope: credential.scope } : {}),
       });
     } else {
-      await unlink(autoFile).catch((e) => {
+      await NodeFSP.unlink(autoFile).catch((e) => {
         if (e.code !== "ENOENT") throw e;
       });
     }
@@ -315,12 +329,14 @@ export async function createNativeController({
       gateway = await makeGateway({
         host: credential.host,
         scope: credential.scope ?? "",
+        rootPublic,
+        ...(groupIds === undefined ? {} : { groupIds }),
         folder,
         backend,
         onApproval: changed,
       });
       if (closing) throw Error("Relay is closing");
-      await localMeta(credential.host, gateway.publicPort, credential.scope ?? "");
+      await localMeta(credential.host, gateway.publicPort, publishedScope(credential));
       if (closing) throw Error("Relay is closing");
       startupError = "";
       abort = new AbortController();
@@ -342,6 +358,7 @@ export async function createNativeController({
         // Bounded startup wait. The gateway's own reconnect loop handles
         // transport failures after it has started.
         const deadline = Date.now() + 60000;
+        // eslint-disable-next-line no-unmodified-loop-condition -- Other IPC operations update these flags during await.
         while (!signal.aborted && !closing && autoStart && Date.now() < deadline) {
           try {
             loopbackPort(await backend());
@@ -390,7 +407,7 @@ export async function createNativeController({
         if (!validSecret(code)) throw new Error("Enter the one-time Dev enrollment code");
         const data = Buffer.from(JSON.stringify({ code }));
         const result = await smallRequest(
-          https,
+          NodeHttps,
           {
             hostname: host,
             port: 443,
@@ -412,6 +429,7 @@ export async function createNativeController({
         )
           throw new Error("Device enrollment refused");
         if (d.scope !== undefined) tenantScope(d.scope);
+        if (rootPublic) hostedRootScope(d.scope);
         await saveAutoStart(false);
         credential = { host: d.host, id: d.id, key: d.key, ...(d.scope ? { scope: d.scope } : {}) };
         try {
@@ -456,7 +474,7 @@ export async function createNativeController({
         } finally {
           await stopInner();
         }
-        await unlink(file).catch((e) => {
+        await NodeFSP.unlink(file).catch((e) => {
           if (e.code !== "ENOENT") throw e;
         });
         credential = null;
@@ -467,7 +485,7 @@ export async function createNativeController({
     createOAuthCode: (access) =>
       exclusive(async () => {
         if (!gateway || gateway.pending() < 1)
-          throw new Error("Start an OAuth sign-in from ChatGPT first");
+          throw new Error("Start an OAuth sign-in from the MCP client first");
         if (!["read-only", "approval-required"].includes(access))
           throw new Error("Unsupported access");
         const p = loopbackPort(await backend());
@@ -484,7 +502,7 @@ export async function createNativeController({
           }),
         );
         const result = await smallRequest(
-          http,
+          NodeHttp,
           {
             hostname: "127.0.0.1",
             port: p,
@@ -510,6 +528,7 @@ export async function createNativeController({
       closing = true;
       cancelLaunch();
       await launch?.catch(() => {});
+      // eslint-disable-next-line no-unmodified-loop-condition -- An in-flight IPC operation clears busy in finally.
       while (busy) await new Promise((r) => setTimeout(r, 25));
       await stopInner();
     },

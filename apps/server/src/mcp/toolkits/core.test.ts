@@ -63,6 +63,7 @@ import { DeviceToolkit } from "./device/tools.ts";
 import { DesktopCommanderToolkit } from "./desktopCommander/tools.ts";
 import { HarnessToolkit } from "./harness/tools.ts";
 import { ConversationToolkit } from "../McpConversationHistory.ts";
+import groupRegistry from "../../../../../integrations/relay/tool-groups.v1.json" with { type: "json" };
 
 const layerOrchestratorToolkit = McpHttpServer.layerOrchestratorToolkit.pipe(
   Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
@@ -131,8 +132,38 @@ it("publishes unique tool names with reference-free object-root inputs", () => {
       }
     }
   }
+  const groupedNames = groupRegistry.groups.flatMap((group) => group.operations);
+  expect(new Set(groupedNames).size).toBe(groupedNames.length);
+  expect([...groupedNames].sort()).toEqual([...names].sort());
   expect(names.has("t3_thread_launch")).toBe(true);
   expect(names.has("t3_thread_start")).toBe(false);
+});
+
+it("Gemini v2 fixed inputs match the real Harness tool schemas", async () => {
+  // The relay ships as a standalone JavaScript module, not a server dependency.
+  const modulePath = "../../../../../integrations/relay/mcp-client-profiles.mjs";
+  const { geminiCatalog } = (await import(modulePath)) as {
+    geminiCatalog(profile: string): Array<{
+      name: string;
+      inputSchema: { properties: Record<string, unknown>; required: string[] };
+      annotations: { readOnlyHint: boolean };
+    }>;
+  };
+  const catalog = geminiCatalog("gemini-v2");
+  expect(catalog).toHaveLength(15);
+  const native = new Map(
+    Object.values(HarnessToolkit.tools).map((t) => [t.name, Tool.getJsonSchema(t)]),
+  );
+  for (const def of catalog) {
+    const schema = native.get(def.name as keyof typeof HarnessToolkit.tools);
+    expect(schema, def.name).toBeDefined();
+    const fields = schema as { properties?: Record<string, unknown>; required?: string[] };
+    for (const key of Object.keys(def.inputSchema.properties))
+      expect(fields.properties, def.name + "." + key).toHaveProperty(key);
+    for (const key of fields.required ?? [])
+      expect(def.inputSchema.required, def.name).toContain(key);
+    if (!def.annotations.readOnlyHint) expect(fields.properties, def.name).toHaveProperty("waitMs");
+  }
 });
 
 const threadId = ThreadId.make("mcp-core-thread");

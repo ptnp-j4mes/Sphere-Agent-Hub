@@ -1,4 +1,4 @@
-import { createHash, timingSafeEqual, randomBytes } from "node:crypto";
+import * as NodeCrypto from "node:crypto";
 export const MAX_BODY = 2 * 1024 * 1024;
 export const MAX_FRAME = 3 * 1024 * 1024;
 export const MAX_CHUNK = 32 * 1024;
@@ -105,6 +105,7 @@ export function route(method, target) {
     target.length > 8192 ||
     !target.startsWith("/") ||
     target.startsWith("//") ||
+    // eslint-disable-next-line no-control-regex -- Reject ambiguous HTTP request targets.
     /[\\\x00-\x20#]/.test(target)
   )
     return false;
@@ -134,6 +135,7 @@ export function filterHeaders(headers, direction) {
     if (
       typeof value !== "string" ||
       value.length > 16384 ||
+      // eslint-disable-next-line no-control-regex -- Reject header injection.
       /[\r\n\x00]/.test(value) ||
       Object.hasOwn(output, k)
     )
@@ -142,8 +144,8 @@ export function filterHeaders(headers, direction) {
   }
   return output;
 }
-export const digest = (value) => createHash("sha256").update(value).digest("hex");
-export const secret = () => randomBytes(32).toString("base64url");
+export const digest = (value) => NodeCrypto.createHash("sha256").update(value).digest("hex");
+export const secret = () => NodeCrypto.randomBytes(32).toString("base64url");
 export const validSecret = (value) =>
   typeof value === "string" && /^[A-Za-z0-9_-]{43}$/.test(value);
 export function matches(value, hash) {
@@ -151,7 +153,7 @@ export function matches(value, hash) {
     validSecret(value) &&
     typeof hash === "string" &&
     /^[a-f0-9]{64}$/.test(hash) &&
-    timingSafeEqual(Buffer.from(digest(value), "hex"), Buffer.from(hash, "hex"))
+    NodeCrypto.timingSafeEqual(Buffer.from(digest(value), "hex"), Buffer.from(hash, "hex"))
   );
 }
 export function decodeBody(value, limit = MAX_BODY) {
@@ -190,15 +192,86 @@ export function scopedRoute(method, target) {
     scope = m[1];
     local = m[2] || "/mcp";
     // The canonical public MCP resource is precisely the tenant path.
-    if (m[2] && !["/oauth/mcp/authorize", "/oauth/mcp/register", "/oauth/mcp/token"].includes(m[2]))
+    // Google Connected Apps also discovers metadata by appending this exact
+    // suffix to a path-based issuer. Preserve the RFC 8414 prefixed route.
+    if (
+      m[2] &&
+      ![
+        "/oauth/mcp/authorize",
+        "/oauth/mcp/register",
+        "/oauth/mcp/token",
+        "/.well-known/oauth-authorization-server",
+      ].includes(m[2])
+    )
       return null;
   }
   const forwarded = local + (query.length ? "?" + query.join("?") : "");
   return route(method, forwarded) ? { scope: tenantScope(scope), path: forwarded } : null;
 }
+export function hostedRootScope(value) {
+  if (!tenantScope(value).startsWith("/gemini-root-v1/"))
+    throw Error("Root route requires a dedicated hosted profile enrollment");
+  return value;
+}
+export function hostedGeminiV2Scope(value) {
+  if (!tenantScope(value).startsWith("/gemini-static-v2/"))
+    throw Error("Gemini v2 requires a dedicated enrollment");
+  return value;
+}
+export const shortNativeProfiles = Object.freeze({
+  "native-short": { prefix: "/native-root-v1/", path: "/mcp/native" },
+  "grouped-short": { prefix: "/native-grouped-root-v1/", path: "/mcp/grouped" },
+});
+export function hostedNativeScope(profile, scope) {
+  const definition = Object.hasOwn(shortNativeProfiles, profile)
+    ? shortNativeProfiles[profile]
+    : undefined;
+  if (!definition || !tenantScope(scope).startsWith(definition.prefix))
+    throw Error("Short native route requires a dedicated enrollment");
+  return scope;
+}
+export function publishedScope(scope = "") {
+  if (!scope) return "";
+  tenantScope(scope);
+  if (scope.startsWith("/gemini-static-v2/")) return "/mcp/v2";
+  return Object.values(shortNativeProfiles).find((p) => scope.startsWith(p.prefix))?.path ?? scope;
+}
+// Public named routes are exact, and only translated by the configured relay.
+// Internal device routing retains the original allowlisted paths.
+export function versionedGeminiRoute(method, target) {
+  return publishedMcpRoute(method, target, "/mcp/v2");
+}
+export function publishedMcpRoute(method, target, resource) {
+  if (!["/mcp/v2", ...Object.values(shortNativeProfiles).map((p) => p.path)].includes(resource))
+    return null;
+  if (typeof target !== "string" || target.length > 8192) return null;
+  const [path, ...query] = target.split("?");
+  let local;
+  if (path === resource) local = "/mcp";
+  else if (path === "/.well-known/oauth-protected-resource" + resource)
+    local = "/.well-known/oauth-protected-resource/mcp";
+  else if (
+    path === "/.well-known/oauth-authorization-server" + resource ||
+    path === resource + "/.well-known/oauth-authorization-server"
+  )
+    local = "/.well-known/oauth-authorization-server";
+  else if (
+    ["/oauth/mcp/authorize", "/oauth/mcp/register", "/oauth/mcp/token"]
+      .map((p) => resource + p)
+      .includes(path)
+  )
+    local = path.slice(resource.length);
+  else return null;
+  const translated = local + (query.length ? "?" + query.join("?") : "");
+  return route(method, translated) ? translated : null;
+}
 export function publicUrls(host, scope = "") {
   domain(host);
-  if (scope) tenantScope(scope);
+  if (
+    scope &&
+    !["/mcp/v2", ...Object.values(shortNativeProfiles).map((p) => p.path)].includes(scope)
+  )
+    tenantScope(scope);
   const origin = "https://" + host,
     issuer = origin + scope;
   return {

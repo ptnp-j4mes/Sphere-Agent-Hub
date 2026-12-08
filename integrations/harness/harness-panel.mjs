@@ -1,6 +1,6 @@
 import { BrowserWindow, ipcMain, dialog, safeStorage } from "electron";
-import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
 import { createHarness, withDeadline } from "./controller.mjs";
 import {
   historyList,
@@ -15,9 +15,11 @@ import { managerAction, isManagerWrite } from "./agent-manager.mjs";
 import { claudeRuntime } from "./models.mjs";
 import { readLines, replaceExact } from "./commander/engine.mjs";
 import { loopbackPort } from "../remote/native-gateway.mjs";
+import { domain } from "../remote/protocol.mjs";
+import { normalizeGroupIds } from "../remote/tool-groups.mjs";
 import { configure as configureBridge, status as bridgeStatus } from "../dc-bridge/state.mjs";
-const here = path.dirname(fileURLToPath(import.meta.url));
-const url = pathToFileURL(path.join(here, "harness.html")).href;
+const here = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
+const url = NodeURL.pathToFileURL(NodePath.join(here, "harness.html")).href;
 const channel = "t3-standalone-harness:action";
 const integratedChannel = "desktop:agent-manager";
 export function createHarnessPanel(options) {
@@ -28,16 +30,16 @@ export function createHarnessPanel(options) {
     registered = false,
     integratedRegistered = false;
   const selectedRoots = new WeakMap();
-  const runtimeDir = path.join(options.baseDir, "agent-hub", "claude-runtime");
+  const runtimeDir = NodePath.join(options.baseDir, "agent-hub", "claude-runtime");
   const get = () =>
     controller
       ? Promise.resolve(controller)
       : (loading ??
         (loading = createHarness({
-          folder: path.join(options.baseDir, "agent-hub", "harness"),
+          folder: NodePath.join(options.baseDir, "agent-hub", "harness"),
           runtimeDir,
-          dcRuntimeDir: path.join(options.baseDir, "agent-hub", "runtime-v3"),
-          dcArchive: path.join(here, "..", "runtime.tar.gz"),
+          dcRuntimeDir: NodePath.join(options.baseDir, "agent-hub", "runtime-v3"),
+          dcArchive: NodePath.join(here, "..", "runtime.tar.gz"),
           authorizeFullAccess: hasLiveFullAccess,
           authorizeRemoteSession: (id) => hasLiveClient(id, false),
           seal: (key) => {
@@ -55,8 +57,8 @@ export function createHarnessPanel(options) {
           .finally(() => {
             loading = null;
           })));
-  const bridgeFolder = path.join(options.baseDir, "agent-hub", "dc-bridge");
-  const bridgeCli = path.join(here, "..", "dc-bridge", "cli.mjs");
+  const bridgeFolder = NodePath.join(options.baseDir, "agent-hub", "dc-bridge");
+  const bridgeCli = NodePath.join(here, "..", "dc-bridge", "cli.mjs");
   const shellQuote = (value) => "'" + String(value).replaceAll("'", "'\\''") + "'";
   const bridgeCommand = () =>
     "ELECTRON_RUN_AS_NODE=1 " +
@@ -105,6 +107,7 @@ export function createHarnessPanel(options) {
             id: s.sessionId,
             label: s.client?.label ?? "MCP client",
             expiresAt: s.expiresAt,
+            supervised: scopes.includes("orchestration:operate"),
             fullAccess: ["orchestration:operate", "settings:write", "source-control:write"].every(
               (scope) => scopes.includes(scope),
             ),
@@ -220,7 +223,7 @@ export function createHarnessPanel(options) {
         // does not change the existing Native MCP or Harness grant.
         // Trusted desktop UI can inspect the local device's history across enrolled clients.
         // No equivalent cross-owner MCP operation is exposed.
-        const historyFolder = path.join(options.baseDir, "agent-hub", "harness");
+        const historyFolder = NodePath.join(options.baseDir, "agent-hub", "harness");
         if (operation === "conversation-list")
           return {
             ok: true,
@@ -290,6 +293,135 @@ export function createHarnessPanel(options) {
             data: historyArchive(historyFolder, undefined, params.id, params.archived),
           };
         }
+        // Native MCP pairing is only available through the trusted local manager IPC.
+        // Reuse the native controller: no renderer-supplied endpoint, bearer or scopes.
+        const pairingProfile = () => {
+          const profile = params.profile ?? "native";
+          if (
+            !["native", "gemini", "grouped", "gemini-v2", "native-short", "grouped-short"].includes(
+              profile,
+            )
+          )
+            throw Error("Unsupported MCP profile");
+          return profile;
+        };
+        if (operation === "native-tool-groups") {
+          if (!options.toolGroups) throw Error("Tool groups unavailable");
+          return { ok: true, data: await options.toolGroups() };
+        }
+        if (operation === "native-tool-groups-save") {
+          if (
+            !options.toolGroups ||
+            !options.configureToolGroups ||
+            !Array.isArray(params.selected)
+          )
+            throw Error("Invalid group selection");
+          const selected = normalizeGroupIds(params.selected);
+          const state = await options.toolGroups();
+          if (!state.editable || (await c.status()).active)
+            return {
+              ok: false,
+              message: "Stop the managed relay and finish active work before changing tool groups.",
+            };
+          if (
+            !(await confirm(
+              "Save Native Grouped tool selection?",
+              selected.length +
+                " of " +
+                state.groups.length +
+                " groups will be exposed on the next managed relay start. Existing grouped OAuth sessions will be subject to the new tool selection; workspace grants and permissions still apply. Native Full and Gemini are unchanged.",
+              "Save groups",
+            ))
+          )
+            return { ok: true, cancelled: true };
+          await options.configureToolGroups(selected);
+          return { ok: true, data: await options.toolGroups() };
+        }
+        if (operation === "native-managed-start") {
+          if (!options.startManagedRelay) throw Error("Managed relay unavailable");
+          const host = domain(params.host);
+          if ((await c.status()).active)
+            throw Error("Wait for active work before changing the relay");
+          if (
+            !(await confirm(
+              "Start public MCP relay?",
+              "Expose Native Full, Native Grouped and Gemini v1/v2 MCP endpoints through your existing ngrok account at https://" +
+                host +
+                ". This does not grant access to any workspace. Existing OAuth sessions remain subject to local permissions.",
+              "Start relay",
+            ))
+          )
+            return { ok: true, cancelled: true };
+          await options.startManagedRelay(host);
+          return { ok: true };
+        }
+        if (operation === "native-managed-stop") {
+          if (!options.stopManagedRelay) throw Error("Managed relay unavailable");
+          if ((await c.status()).active)
+            throw Error("Wait for active work before stopping the relay");
+          if (
+            !(await confirm(
+              "Stop public MCP relay?",
+              "Disconnect all public MCP profiles. Existing workspace grants are unchanged.",
+              "Stop relay",
+            ))
+          )
+            return { ok: true, cancelled: true };
+          await options.stopManagedRelay();
+          return { ok: true };
+        }
+        if (operation === "native-pairing-status") {
+          const state = await options.relayStatus?.(pairingProfile());
+          return {
+            ok: true,
+            data: {
+              paired: state?.paired === true,
+              phase: typeof state?.phase === "string" ? state.phase : "unavailable",
+              pending:
+                Number.isSafeInteger(state?.pending) && state.pending > 0 ? state.pending : 0,
+              ...(typeof state?.host === "string" ? { host: state.host } : {}),
+              ...(typeof state?.mcpUrl === "string" ? { mcpUrl: state.mcpUrl } : {}),
+              ...(typeof state?.managedHost === "string" ? { managedHost: state.managedHost } : {}),
+              ...(typeof state?.managedPhase === "string"
+                ? { managedPhase: state.managedPhase }
+                : {}),
+            },
+          };
+        }
+        if (operation === "native-pairing-open") {
+          if (!options.openNativeRelay || !authorized()) throw Error("Native relay unavailable");
+          await options.openNativeRelay();
+          return { ok: true };
+        }
+        if (operation === "native-pairing-code") {
+          const access = params.access;
+          if (
+            !["read-only", "approval-required"].includes(access) ||
+            !options.createNativeOAuthCode
+          )
+            throw Error("Unsupported native pairing access");
+          const profile = pairingProfile();
+          const current = await options.relayStatus?.(profile);
+          if (current?.phase !== "connected" || !current.pending)
+            return { ok: false, message: "Start an MCP sign-in first. No pending OAuth approval." };
+          if (
+            !(await confirm(
+              "Create a one-time MCP pairing code?",
+              "Only continue if you initiated the pending " +
+                profile +
+                " sign-in. Scope: " +
+                (access === "read-only" ? "Read only" : "Supervised (requires approval)") +
+                ". The code does not grant a workspace or Full Access.",
+              "Create code",
+            ))
+          )
+            return { ok: true, cancelled: true };
+          const approval = await options.createNativeOAuthCode(access, profile);
+          // The controller rechecks pending approvals before issuing the code.
+          if (!authorized() || parent.isDestroyed() || disposed)
+            throw Error("Agent Manager is no longer active");
+          return { ok: true, data: approval };
+        }
         if (operation === "dc-bridge-status") return { ok: true, data: await bridgeInfo() };
         if (operation === "dc-bridge-enable" || operation === "dc-bridge-disable") {
           if (bridgeChanging) throw Error("Bridge access change in progress");
@@ -303,7 +435,7 @@ export function createHarnessPanel(options) {
                 enable ? "Enable Desktop Commander Bridge?" : "Disable Desktop Commander Bridge?",
                 enable
                   ? "Allow this OS user to enroll a separate T3 OAuth client through the packaged local bridge. Login and Harness grant still require approval. The existing Native MCP stays enabled."
-                  : "Remove the local bridge credential and block new bridge requests. Revoke the OAuth client in Connections and its Harness grant in Runtime & Access to stop other copies or previously admitted work.",
+                  : "Remove the local bridge credential and block new bridge requests. Revoke the OAuth client in Connections and its Harness grant in Connections to stop other copies or previously admitted work.",
                 enable ? "Enable bridge" : "Disable bridge",
               ))
             )
@@ -793,7 +925,7 @@ export function createHarnessPanel(options) {
       minHeight: 620,
       show: false,
       webPreferences: {
-        preload: path.join(here, "harness-preload.cjs"),
+        preload: NodePath.join(here, "harness-preload.cjs"),
         sandbox: true,
         contextIsolation: true,
         nodeIntegration: false,
@@ -829,7 +961,7 @@ export function createHarnessPanel(options) {
     w.once("ready-to-show", () => {
       if (!w.isDestroyed()) w.show();
     });
-    await w.loadFile(path.join(here, "harness.html"));
+    await w.loadFile(NodePath.join(here, "harness.html"));
     if (!w.isDestroyed()) w.webContents.send("t3-standalone-harness:section", section);
   }
   return {

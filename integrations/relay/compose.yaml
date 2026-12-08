@@ -3,6 +3,8 @@ services:
     build: .
     environment:
       RELAY_MULTI_USER: "${RELAY_MULTI_USER:-0}"
+      RELAY_ROOT_SCOPE: "${RELAY_ROOT_SCOPE:-}"
+      RELAY_GEMINI_V2_SCOPE: "${RELAY_GEMINI_V2_SCOPE:-}"
       RELAY_PUBLIC_HOST: ${RELAY_PUBLIC_HOST:?Set the public DNS hostname}
       RELAY_STATE: /app/state
       RELAY_LISTEN: 0.0.0.0

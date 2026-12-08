@@ -1,20 +1,44 @@
 import type { IpcMainInvokeEvent, WebContents } from "electron";
 import * as NodeURL from "node:url";
 
+type McpClientProfile =
+  | "native"
+  | "gemini"
+  | "grouped"
+  | "gemini-v2"
+  | "native-short"
+  | "grouped-short";
 interface NativeRemoteOptions {
   readonly modulePath: string;
   readonly harnessModulePath: string;
   readonly baseDir: string;
   readonly backend: () => Promise<string>;
   readonly bearer: () => Promise<string>;
-  readonly relayStatus?: () => Promise<unknown>;
+  readonly relayStatus?: (profile?: McpClientProfile) => Promise<unknown>;
+  readonly toolGroups?: () => Promise<unknown>;
+  readonly configureToolGroups?: (selected: string[]) => Promise<void>;
+  readonly startManagedRelay?: (host: string) => Promise<void>;
+  readonly stopManagedRelay?: () => Promise<void>;
+  readonly openNativeRelay?: () => Promise<void>;
+  readonly createNativeOAuthCode?: (
+    access: "read-only" | "approval-required",
+    profile?: McpClientProfile,
+  ) => Promise<{ readonly code: string; readonly expiresAt: string }>;
   readonly isTrustedManagerRenderer?: (event: IpcMainInvokeEvent, request?: unknown) => boolean;
 }
 interface NativeRemotePanel {
   readonly open: (section?: string) => Promise<void>;
   readonly initialize: () => Promise<unknown>;
   readonly close: () => Promise<void>;
-  readonly diagnostics?: () => Promise<unknown>;
+  readonly diagnostics?: (profile?: McpClientProfile) => Promise<unknown>;
+  readonly toolGroups?: () => Promise<unknown>;
+  readonly configureToolGroups?: (selected: string[]) => Promise<void>;
+  readonly startManaged?: (host: string) => Promise<void>;
+  readonly stopManaged?: () => Promise<void>;
+  readonly createOAuthCode?: (
+    access: "read-only" | "approval-required",
+    profile?: McpClientProfile,
+  ) => Promise<{ readonly code: string; readonly expiresAt: string }>;
 }
 
 const trustedManagerRenderers = new WeakSet<WebContents>();
@@ -38,6 +62,45 @@ function isHistoryRequest(request: unknown): boolean {
     historyOperations.has(r.input.operation)
   );
 }
+// Connections is a new UI entrypoint, not a second unrestricted manager.
+const connectionActions = new Set([
+  "status",
+  "clients",
+  "grant",
+  "grant-full-access",
+  "revoke",
+  "close-dc",
+]);
+const connectionOperations = new Set([
+  "overview",
+  "native-pairing-status",
+  "native-pairing-open",
+  "native-pairing-code",
+  "native-managed-start",
+  "native-managed-stop",
+  "native-tool-groups",
+  "native-tool-groups-save",
+  "dc-bridge-status",
+  "dc-bridge-enable",
+  "dc-bridge-disable",
+  "mcp",
+  "mcp-save",
+  "mcp-remove",
+  "mcp-reset",
+  "diagnostics",
+  "mcp-probe",
+]);
+function isConnectionRequest(request: unknown): boolean {
+  if (!request || typeof request !== "object") return false;
+  const r = request as { action?: unknown; input?: { operation?: unknown } };
+  return (
+    typeof r.action === "string" &&
+    (connectionActions.has(r.action) ||
+      (r.action === "manager" &&
+        typeof r.input?.operation === "string" &&
+        connectionOperations.has(r.input.operation)))
+  );
+}
 export function isTrustedManagerRenderer(event: IpcMainInvokeEvent, request?: unknown): boolean {
   try {
     if (
@@ -53,8 +116,9 @@ export function isTrustedManagerRenderer(event: IpcMainInvokeEvent, request?: un
       u.host === "app" &&
       u.pathname === "/" &&
       (/^#\/settings\/agent-manager\/?(?:[?#]|$)/.test(u.hash) ||
+        (/^#\/settings\/connections\/?(?:[?#]|$)/.test(u.hash) && isConnectionRequest(request)) ||
         (!/^#\/(?:settings|usage|pull-requests)(?:[/?#]|$)/.test(u.hash) &&
-          (u.hash === "" || /^#\//.test(u.hash)) &&
+          (u.hash === "" || u.hash.startsWith("#/")) &&
           isHistoryRequest(request))) &&
       !u.username &&
       !u.password
@@ -102,7 +166,33 @@ function harness(): Promise<NativeRemotePanel> {
       return module.createHarnessPanel({
         ...options,
         isTrustedManagerRenderer,
-        relayStatus: async () => (await remote()).diagnostics?.(),
+        relayStatus: async (profile) => (await remote()).diagnostics?.(profile),
+        toolGroups: async () => {
+          const read = (await remote()).toolGroups;
+          if (!read) throw Error("Tool groups unavailable");
+          return read();
+        },
+        configureToolGroups: async (selected) => {
+          const save = (await remote()).configureToolGroups;
+          if (!save) throw Error("Tool groups unavailable");
+          await save(selected);
+        },
+        startManagedRelay: async (host) => {
+          const start = (await remote()).startManaged;
+          if (!start) throw Error("Managed relay unavailable");
+          await start(host);
+        },
+        stopManagedRelay: async () => {
+          const stop = (await remote()).stopManaged;
+          if (!stop) throw Error("Managed relay unavailable");
+          await stop();
+        },
+        openNativeRelay: async () => (await remote()).open(),
+        createNativeOAuthCode: async (access, profile) => {
+          const issue = (await remote()).createOAuthCode;
+          if (!issue) throw Error("Native MCP pairing unavailable.");
+          return issue(access, profile);
+        },
       });
     })().catch((error) => {
       harnessPanel = undefined;

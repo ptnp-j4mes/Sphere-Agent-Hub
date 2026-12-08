@@ -1,14 +1,23 @@
+import { admitGroupedRequest, adaptGroupedResponse, normalizeGroupIds } from "./tool-groups.mjs";
 // Native desktop OAuth/MCP gateway. No CLI process or administrator token
 // is used for public requests. Only T3 can issue and revoke MCP sessions.
-import http from "node:http";
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { lstat, mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
-import path from "node:path";
-import { pipeline } from "node:stream/promises";
+import * as NodeHttp from "node:http";
+import * as NodeCrypto from "node:crypto";
+import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
+import * as NodeStreamPromises from "node:stream/promises";
+import {
+  profileForScope,
+  admitGeminiRequest,
+  adaptsGeminiResponse,
+  adaptGeminiResponse,
+} from "./mcp-client-profiles.mjs";
 import {
   domain,
   route,
   publicUrls,
+  publishedScope,
+  hostedRootScope,
   filterHeaders,
   MAX_BODY,
   MAX_PENDING,
@@ -26,36 +35,54 @@ const META = new Set([
   "/.well-known/oauth-protected-resource/mcp",
 ]);
 const MAX_SMALL = 256 * 1024;
-const random = () => randomBytes(32).toString("base64url");
+const random = () => NodeCrypto.randomBytes(32).toString("base64url");
 const esc = (v) =>
   String(v).replace(
     /[&<>"']/g,
     (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c],
   );
+// Official Connected Apps OAuth redirects. Restrict to the documented
+// exact hosts and opaque r/a callback paths, never arbitrary googleusercontent
+// subdomains, URL normalization tricks, or redirect targets from query data.
+const geminiCallbackHosts = new Set([
+  "oauth-redirect.googleusercontent.com",
+  "oauth-redirect-sandbox.googleusercontent.com",
+  "oauth-redirect-test.googleusercontent.com",
+]);
+const isGeminiCallback = (url) => geminiCallbackHosts.has(url.host);
 export function callbackOK(value, response = false) {
-  if (typeof value !== "string" || value.length > 4096) return false;
+  // eslint-disable-next-line no-control-regex -- Reject ambiguous URL control characters.
+  if (typeof value !== "string" || value.length > 4096 || /[\\#\x00-\x20\x7f]/.test(value))
+    return false;
   try {
     const u = new URL(value);
+    const base = value.split("?")[0];
+    if (
+      u.protocol !== "https:" ||
+      u.username ||
+      u.password ||
+      u.hash ||
+      (!response && value.includes("?")) ||
+      base.includes("%") ||
+      base.includes("..") ||
+      base !== u.origin + u.pathname
+    )
+      return false;
+    if (u.host === "chatgpt.com")
+      return (
+        u.pathname === "/connector_platform_oauth_redirect" ||
+        /^\/connector\/oauth\/[A-Za-z0-9_-]{1,200}$/.test(u.pathname)
+      );
     return (
-      u.protocol === "https:" &&
-      u.host === "chatgpt.com" &&
-      !u.username &&
-      !u.password &&
-      !u.hash &&
-      (response || !u.search) &&
-      /^https:\/\/chatgpt\.com\//.test(value) &&
-      !value.split("?")[0].includes("%") &&
-      !value.split("?")[0].includes("..") &&
-      (u.pathname === "/connector_platform_oauth_redirect" ||
-        /^\/connector\/oauth\/[A-Za-z0-9_-]{1,200}$/.test(u.pathname))
+      isGeminiCallback(u) && /^\/[ra]\/[A-Za-z0-9_~.-]+(?:\/[A-Za-z0-9_~.-]+)*$/.test(u.pathname)
     );
   } catch {
     return false;
   }
 }
 export async function privateFolder(folder) {
-  await mkdir(folder, { recursive: true, mode: 0o700 });
-  const st = await lstat(folder);
+  await NodeFSP.mkdir(folder, { recursive: true, mode: 0o700 });
+  const st = await NodeFSP.lstat(folder);
   if (
     !st.isDirectory() ||
     st.isSymbolicLink() ||
@@ -65,7 +92,7 @@ export async function privateFolder(folder) {
     throw new Error("Unsafe private state directory");
 }
 export async function privateJSON(file, maxBytes = 65536) {
-  const st = await lstat(file);
+  const st = await NodeFSP.lstat(file);
   if (
     !st.isFile() ||
     st.isSymbolicLink() ||
@@ -75,15 +102,15 @@ export async function privateJSON(file, maxBytes = 65536) {
     (process.getuid && st.uid !== process.getuid())
   )
     throw new Error("Unsafe private record");
-  return JSON.parse(await readFile(file, "utf8"));
+  return JSON.parse(await NodeFSP.readFile(file, "utf8"));
 }
 export async function atomicJSON(file, data) {
   const tmp = file + "." + random() + ".tmp";
   try {
-    await writeFile(tmp, JSON.stringify(data), { mode: 0o600, flag: "wx" });
-    await rename(tmp, file);
+    await NodeFSP.writeFile(tmp, JSON.stringify(data), { mode: 0o600, flag: "wx" });
+    await NodeFSP.rename(tmp, file);
   } finally {
-    await unlink(tmp).catch(() => {});
+    await NodeFSP.unlink(tmp).catch(() => {});
   }
 }
 export function loopbackPort(value) {
@@ -153,7 +180,7 @@ function send(res, status, data = "", headers = {}) {
 }
 const json = (res, status, obj) =>
   send(res, status, JSON.stringify(obj), { "content-type": "application/json" });
-const page = (res, title, content, status = 200) =>
+const page = (res, title, content, status = 200, headers = {}) =>
   send(
     res,
     status,
@@ -162,18 +189,20 @@ const page = (res, title, content, status = 200) =>
       "</h1>" +
       content +
       "</html>",
-    { "content-type": "text/html; charset=utf-8" },
+    { "content-type": "text/html; charset=utf-8", ...headers },
   );
 function equal(a, b) {
   if (typeof a !== "string" || typeof b !== "string") return false;
   const x = Buffer.from(a),
     y = Buffer.from(b);
-  return x.length === y.length && timingSafeEqual(x, y);
+  return x.length === y.length && NodeCrypto.timingSafeEqual(x, y);
 }
 
 export async function createNativeGateway({
   host,
   scope = "",
+  rootPublic = false,
+  groupIds,
   folder,
   backend,
   publicPort = 0,
@@ -181,8 +210,29 @@ export async function createNativeGateway({
   onApproval = () => {},
 }) {
   host = domain(host);
-  const urls = publicUrls(host, scope),
+  if (rootPublic !== false && rootPublic !== true) throw Error("Invalid hosted root option");
+  if (rootPublic) hostedRootScope(scope);
+  const urls = publicUrls(host, rootPublic ? "" : publishedScope(scope)),
     origin = urls.origin;
+  const profile = profileForScope(scope);
+  const grouped = profile === "native-grouped-v1";
+  const gemini = profile === "gemini-v1" || profile === "gemini-v2";
+  const selected = grouped ? normalizeGroupIds(groupIds) : undefined;
+  if (!grouped && groupIds !== undefined)
+    throw Error("Tool groups require the native grouped profile");
+  // Both profiles may now share the primary T3 OAuth authority. Give the
+  // root profile its own backend-only audience, so an authorization code,
+  // refresh credential or bearer cannot be exchanged on the native route.
+  // This name is never resolved on the network and never advertised publicly.
+  const backendHost =
+    rootPublic || grouped || profile === "gemini-v2" || scope.startsWith("/native-root-v1/")
+      ? NodeCrypto.createHash("sha256")
+          .update(host + "\0" + scope)
+          .digest("hex")
+          .slice(0, 32) + ".t3-mcp.invalid"
+      : host;
+  const backendOrigin = "https://" + backendHost;
+
   // The backend issues its normal origin-bound authorization codes. On a
   // tenant device the gateway translates only its own exact public resource,
   // and publishes the scoped issuer. Other tenant resources are rejected.
@@ -190,7 +240,7 @@ export async function createNativeGateway({
     if (!scope) return fields;
     if (Object.hasOwn(fields, "resource")) {
       if (fields.resource !== urls.resource) throw Error("Wrong tenant OAuth resource");
-      fields.resource = origin + "/mcp";
+      fields.resource = backendOrigin + "/mcp";
     }
     return fields;
   }
@@ -198,17 +248,21 @@ export async function createNativeGateway({
     if (!callbackOK(value, true)) throw Error("Invalid callback");
     if (!scope) return value;
     const u = new URL(value);
-    if (u.searchParams.getAll("iss").length !== 1 || u.searchParams.get("iss") !== origin)
+    if (u.searchParams.getAll("iss").length !== 1 || u.searchParams.get("iss") !== backendOrigin)
       throw Error("Unexpected backend issuer");
     u.searchParams.set("iss", urls.issuer);
     return u.href;
   }
   const challenge = 'Bearer resource_metadata="' + urls.metadata + '"';
   await privateFolder(folder);
-  const ledgerFile = path.join(
+  const ledgerFile = NodePath.join(
     folder,
     scope
-      ? "token-hashes-" + createHash("sha256").update(scope).digest("hex") + ".json"
+      ? "token-hashes-" +
+          NodeCrypto.createHash("sha256")
+            .update(scope + (rootPublic ? "\0root-audience-v2" : ""))
+            .digest("hex") +
+          ".json"
       : "token-hashes.json",
   );
   let ledger;
@@ -222,8 +276,14 @@ export async function createNativeGateway({
     throw new Error("Invalid token ledger");
   let ledgerQueue = Promise.resolve();
   const tokenHash = (token) =>
-    createHash("sha256")
-      .update(host + (scope ? "\0" + scope : "") + "\0" + token)
+    NodeCrypto.createHash("sha256")
+      .update(
+        host +
+          (scope ? "\0" + scope : "") +
+          (rootPublic ? "\0root-audience-v2" : "") +
+          "\0" +
+          token,
+      )
       .digest("hex");
   // Retain spent refresh hashes until the family expires, so a same-scope
   // replay reaches the authoritative backend and revokes the entire family.
@@ -289,13 +349,13 @@ export async function createNativeGateway({
     return await new Promise((resolve, reject) => {
       const h = {
         ...headers,
-        host,
-        "x-forwarded-host": host,
+        host: backendHost,
+        "x-forwarded-host": backendHost,
         "x-forwarded-proto": "https",
         "accept-encoding": "identity",
       };
       if (data !== undefined) h["content-length"] = String(data.length);
-      const req = http.request(
+      const req = NodeHttp.request(
         {
           hostname: "127.0.0.1",
           port: backendPort,
@@ -350,8 +410,27 @@ export async function createNativeGateway({
       const [target, query = ""] = req.url.split(/\?(.*)/s, 2);
       if (target === "/mcp") {
         const auth = headerOnce(req, "authorization");
-        if (!auth?.startsWith("Bearer ") || !(ledger[tokenHash(auth.slice(7))] > Date.now() / 1000))
+        if (
+          !auth?.startsWith("Bearer ") ||
+          !(ledger[tokenHash(auth.slice(7))] > Date.now() / 1000)
+        ) {
+          if (gemini)
+            return send(
+              res,
+              401,
+              JSON.stringify({
+                error: "invalid_token",
+                error_description: "Authentication required",
+              }),
+              {
+                "content-type": "application/json; charset=utf-8",
+                "www-authenticate": challenge,
+              },
+            );
           return send(res, 401, "Authentication required", { "www-authenticate": challenge });
+        }
+        if (profile === "gemini-v2" && req.method === "GET")
+          return send(res, 405, "GET streaming unavailable", { allow: "POST, DELETE" });
         const requestOrigin = headerOnce(req, "origin");
         if (requestOrigin && ![origin, "https://chatgpt.com"].includes(requestOrigin))
           return send(res, 403, "Origin not allowed");
@@ -363,7 +442,27 @@ export async function createNativeGateway({
           "last-event-id",
         ])
           headerOnce(req, key);
-        const data = req.method === "POST" ? await body(req) : undefined;
+        let data = req.method === "POST" ? await body(req) : undefined;
+        let profileRequest, groupedRequest;
+        if (grouped && data !== undefined) {
+          if (!/^application\/json(?:\s*;|\s*$)/i.test(headerOnce(req, "content-type") ?? ""))
+            return send(res, 415, "Unsupported media type");
+          const admission = admitGroupedRequest(data, selected);
+          if (admission.error) return json(res, admission.status, admission.error);
+          if (admission.kind === "list" || admission.kind === "describe")
+            groupedRequest = admission;
+          data = admission.data;
+        }
+        if (gemini && data !== undefined) {
+          // Keep the backend's HTTP/media checks for accepted requests, and
+          // reject hidden tools even if their names are known by the client.
+          if (!/^application\/json(?:\s*;|\s*$)/i.test(headerOnce(req, "content-type") ?? ""))
+            return send(res, 415, "Unsupported media type");
+          const admission = admitGeminiRequest(data, profile);
+          if (admission.error) return json(res, admission.status, admission.error);
+          profileRequest = admission.request;
+          data = admission.data;
+        }
         const controller = new AbortController();
         const cancel = () => controller.abort();
         res.once("close", cancel);
@@ -379,13 +478,48 @@ export async function createNativeGateway({
           );
           const headers = filterHeaders(upstreamResponse.headers, "response");
           if (scope && upstreamResponse.statusCode === 401) headers["www-authenticate"] = challenge;
+          if (
+            upstreamResponse.statusCode === 200 &&
+            (groupedRequest || (profileRequest && adaptsGeminiResponse(profileRequest.method)))
+          ) {
+            // Native T3 stateful POSTs return JSON. Bound the buffered adapter
+            // response and fail closed on a format this profile cannot handle.
+            if (!/^application\/json(?:\s*;|\s*$)/i.test(headers["content-type"] ?? "")) {
+              upstreamResponse.destroy();
+              return send(res, 502, "Unsupported profile response");
+            }
+            const chunks = [];
+            let size = 0;
+            for await (const chunk of upstreamResponse) {
+              size += chunk.length;
+              if (size > MAX_BODY) {
+                upstreamResponse.destroy();
+                return send(res, 502, "Profile response too large");
+              }
+              chunks.push(chunk);
+            }
+            let adapted;
+            try {
+              adapted = Buffer.from(
+                JSON.stringify(
+                  groupedRequest
+                    ? adaptGroupedResponse(groupedRequest, Buffer.concat(chunks))
+                    : adaptGeminiResponse(profileRequest, Buffer.concat(chunks), profile),
+                ),
+              );
+            } catch {
+              return send(res, 502, "Invalid profile response");
+            }
+            if (adapted.length > MAX_BODY) return send(res, 502, "Profile response too large");
+            return send(res, 200, adapted, { ...headers, "content-type": "application/json" });
+          }
           res.writeHead(upstreamResponse.statusCode, {
             ...headers,
             ...safeHeaders,
             connection: "close",
           });
           res.flushHeaders();
-          await pipeline(upstreamResponse, res);
+          await NodeStreamPromises.pipeline(upstreamResponse, res);
         } catch {
           if (!res.destroyed && !res.headersSent)
             send(res, 503, "Backend unavailable; poll the existing Job ID before retrying", {
@@ -405,15 +539,15 @@ export async function createNativeGateway({
         if (target.endsWith("authorization-server")) {
           delete d.dpop_signing_alg_values_supported;
           if (
-            d.issuer !== origin ||
-            d.authorization_endpoint !== origin + AUTH ||
-            d.token_endpoint !== origin + TOKEN ||
-            d.registration_endpoint !== origin + REG
+            d.issuer !== backendOrigin ||
+            d.authorization_endpoint !== backendOrigin + AUTH ||
+            d.token_endpoint !== backendOrigin + TOKEN ||
+            d.registration_endpoint !== backendOrigin + REG
           )
             return send(res, 502, "OAuth issuer mismatch");
         } else if (
-          d.resource !== origin + "/mcp" ||
-          JSON.stringify(d.authorization_servers) !== JSON.stringify([origin])
+          d.resource !== backendOrigin + "/mcp" ||
+          JSON.stringify(d.authorization_servers) !== JSON.stringify([backendOrigin])
         )
           return send(res, 502, "OAuth resource mismatch");
         if (scope) {
@@ -435,12 +569,12 @@ export async function createNativeGateway({
         if (
           !Array.isArray(redirects) ||
           !redirects.length ||
-          redirects.length > 5 ||
+          redirects.length > 6 ||
           !redirects.every((r) => callbackOK(r))
         )
           return json(res, 400, {
             error: "invalid_redirect_uri",
-            error_description: "Only ChatGPT callbacks are allowed",
+            error_description: "Only approved ChatGPT and Gemini callbacks are allowed",
           });
         const r = await small("POST", REG, Buffer.from(JSON.stringify(data)));
         return send(res, r.status, r.data, { "content-type": "application/json" });
@@ -478,7 +612,7 @@ export async function createNativeGateway({
         if (auth.dpop_jkt !== undefined)
           return send(res, 400, "Device proof is not supported by this relay");
         if (!callbackOK(auth.redirect_uri))
-          return send(res, 400, "Only ChatGPT callbacks are allowed");
+          return send(res, 400, "Only approved ChatGPT and Gemini callbacks are allowed");
         const r = await small(
           "GET",
           scope ? AUTH + "?" + new URLSearchParams(auth).toString() : req.url,
@@ -491,7 +625,7 @@ export async function createNativeGateway({
         }
         const approval = await small("POST", APPROVAL, Buffer.from(JSON.stringify(auth)));
         const detail = JSON.parse(approval.data);
-        if (approval.status !== 200 || detail.redirectTo || detail.environmentHost !== host)
+        if (approval.status !== 200 || detail.redirectTo || detail.environmentHost !== backendHost)
           return send(res, 400, "Authorization could not be verified");
         cleanupPending();
         if (pending.size >= 24) return send(res, 429, "Too many pending requests");
@@ -503,7 +637,7 @@ export async function createNativeGateway({
         return page(
           res,
           "Approve on your Mac",
-          "<p>Open this page on the Mac running T3 Agent Hub. Only continue if you started this connection in ChatGPT.</p><p><a href='" +
+          "<p>Open this page on the Mac running T3 Agent Hub. Only continue if you started this connection in ChatGPT or Gemini.</p><p><a href='" +
             esc(localOrigin + "/approve?ticket=" + ticket) +
             "'>Continue to local approval</a></p>",
         );
@@ -532,11 +666,15 @@ export async function createNativeGateway({
           esc(p.auth.redirect_uri) +
           "</small></p><p>Public endpoint: " +
           esc(urls.resource) +
-          "</p><p>In T3 Agent Hub, open Remote → Dev Relay and select Create OAuth code. Paste the code below only for the sign-in you just started.</p><form method='post' action='/approve'><input type='hidden' name='ticket' value='" +
+          "</p><p>In T3 Agent Hub, open Settings → Connections → MCP Pairing. Select the matching profile and create a pairing code. Select the same access below. Paste the code only for the sign-in you just started.</p><form method='post' action='/approve'><input type='hidden' name='ticket' value='" +
           esc(ticket) +
           "'><input type='hidden' name='csrf' value='" +
           esc(p.csrf) +
           "'><label>Access <select name='access'><option value='read-only'>Read only</option><option value='approval-required'>Supervised (requires approval)</option></select></label><label>Local pairing code <input type='password' name='code' autocomplete='off' required maxlength='512'></label><button name='decision' value='approve'>Approve</button> <button name='decision' value='deny' formnovalidate>Reject</button></form>",
+        200,
+        // Preserve Origin on same-origin browser form POSTs, without sending
+        // the local approval URL (ticket) to any external origin.
+        { "referrer-policy": "same-origin" },
       );
     }
     if (req.method !== "POST" || parsed.search || headerOnce(req, "origin") !== localOrigin)
@@ -565,12 +703,26 @@ export async function createNativeGateway({
       return page(
         res,
         "Approval not completed",
-        "<p>The code was refused or expired. Start sign-in again from ChatGPT.</p>",
+        "<p>The code was refused or expired. Start sign-in again from the original client.</p>",
       );
-    return send(res, 303, "", { location: callback(d.redirectTo) });
+    const destination = callback(d.redirectTo);
+    if (isGeminiCallback(new URL(destination))) {
+      // Do not relax the local consent form CSP for Google's multi-hop
+      // redirect. A fresh user-initiated link navigation keeps that policy.
+      if (new URL(destination).origin + new URL(destination).pathname !== p.auth.redirect_uri)
+        return send(res, 400, "Unexpected Gemini callback");
+      return page(
+        res,
+        "Continue to Gemini",
+        "<p>Return to the app promptly to finish the OAuth sign-in.</p><p><a rel='noreferrer' href='" +
+          esc(destination) +
+          "'>Continue to Gemini</a></p>",
+      );
+    }
+    return send(res, 303, "", { location: destination });
   }
   function makeServer(local) {
-    return http.createServer(
+    return NodeHttp.createServer(
       { maxHeaderSize: 32768, requestTimeout: 20000, headersTimeout: 10000 },
       async (req, res) => {
         try {
@@ -581,6 +733,7 @@ export async function createNativeGateway({
             req.url.length > 8192 ||
             !req.url.startsWith("/") ||
             req.url.startsWith("//") ||
+            // eslint-disable-next-line no-control-regex -- Reject unsafe raw HTTP request targets.
             /[\\\x00-\x20#]/.test(req.url) ||
             req.url.split("?")[0].includes("%")
           )

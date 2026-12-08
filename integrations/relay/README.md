@@ -235,3 +235,254 @@ SQLite backup and fresh-state recovery, endurance rehearsal and incident
 procedure. The Compose monitoring port is inside the container only;
 never publish it through Nginx. No external alert service is configured
 automatically.
+
+## Pair MCP clients in desktop Settings
+
+Open **Settings → Connections → MCP Pairing**.
+Use **Open Dev Relay** to enroll/start the Native Relay and copy its URL.
+Begin OAuth sign-in in ChatGPT or Gemini. The settings panel shows a pending
+approval; select Read only or Supervised, click **Create pairing code** and
+confirm locally. Copy the one-time code into the local approval page. It
+expires according to the existing five-minute pairing credential policy.
+No terminal is required. The code is not saved by the Settings panel;
+Hide code only hides it, and an unused code can be revoked in Connections.
+
+After the external client finishes account linking, choose **Load OAuth
+sessions** and **Grant supervised** in MCP workspace access for the selected
+workspace. Pairing does not itself grant workspace access, approve jobs,
+or enable Full Access. Review queued jobs using the existing task UI.
+Use Revoke access to stop the workspace grant, and Connections to revoke
+the OAuth session. The desktop Settings panel operates on the primary
+backend owned by that desktop app; it cannot mint credentials for a
+separate headless test backend.
+
+### Gemini compatibility profile (experimental v1)
+
+The reserved relay enrollment user `gemini-v1` selects a separate,
+versioned public contract at `https://<host>/gemini-v1/<opaque-route>`.
+It is selected by the enrolled device scope, not a spoofable User-Agent,
+clientInfo or tool parameter. All other routes retain the native contract.
+Use a **dedicated backend state and enrollment** for the compatibility
+rehearsal, not a second route sharing the main backend's OAuth signing
+state. Existing native device enrollments and MCP URLs remain unchanged.
+
+The v1 catalog exposes four explicitly defined operations:
+
+- `t3_harness_browse`: eligible workspace paths
+- `t3_harness_list`: owned job metadata
+- `t3_agent_get_result`: owned job result
+- `t3_context_read`: supervised source-read request (creates a job,
+  does not modify workspace files)
+
+The adapter publishes a fixed, simple input schema and safety annotations
+without outputSchema, and returns successful structured results as JSON
+in text content. It preserves tool errors and queues source reads with a
+zero automatic wait. Unlisted methods, tools and arguments are rejected
+before dispatch. Existing OAuth, token-ledger isolation, backend session
+ownership, workspace grants, and local job approvals still apply.
+The native backend must actually register the four tools. No arbitrary
+command execution, write operations, dynamic tool dispatch or agent-to-agent
+automation is exposed by this profile.
+
+The gateway buffers only the selected JSON-RPC responses, with a 2 MiB
+limit; it does not add GET/SSE support or change the supported MCP
+protocols. This is a diagnostic/private developer profile, not evidence
+of Google production approval or of a successful real Gemini account
+connection. Do not enroll the reserved profile on older binaries that
+lack the adapter. The combined profile-management UI and broader
+capabilities are future work; do not change the v1 catalog in place for
+registered clients.
+
+Local regression: `npm test --prefix integrations/relay`.
+
+### Hosted root MCP rehearsal (one dedicated device)
+
+Google Connected Apps may request OAuth authorization-server metadata by
+appending the well-known path to the issuer URL. Multi-user mode now accepts
+the exact GET-only issuer-suffix alias in addition to the RFC 8414 route.
+The metadata contents and tenant identity are identical on both paths.
+
+For a separate root-issuer compatibility experiment, enroll a dedicated
+`gemini-root-v1` device in a fresh isolated T3 backend state. Configure
+`RELAY_MULTI_USER=1` and `RELAY_ROOT_SCOPE` to its **exact** enrolled
+scope; configure its native controller with `rootPublic: true`. The root
+resource is `https://<host>/mcp` and issuer is `https://<host>`. The
+root option is off by default and is not a renderer or HTTP parameter.
+The server refuses unknown enrollment scopes and ordinary user scopes.
+Root routes have exactly one destination; the reserved device is never
+published under its scoped URL, and revoking its enrollment closes the
+root route without falling back to another device. All other tenants
+keep their existing URLs. The controller's dedicated root token ledger
+does not reuse scoped token hashes. Gemini receives the same four-tool
+compatibility contract and a JSON authentication challenge.
+
+This is a private developer rehearsal, **not** a cloud account service.
+The local T3 OAuth authority still verifies PKCE, user consent, session
+ownership and workspace access; the hosted relay owns ingress routing
+and device authentication. Provision a distinct backend state for the
+root device. Do not share an OAuth signing state or turn on Full Access
+as part of onboarding. No public administrative or approval API is
+added. Existing single-device deployments and non-root scoped
+deployments remain unchanged except for the discovery alias and Gemini
+JSON authentication errors.
+
+Future production work: stable owned HTTPS domain, hosted account
+identity and client registration (including confidential clients if
+needed), independently reviewed OAuth/session authority and
+device-binding design, revoke/rotate flows, and native Connections UI.
+Do not move user tokens or private signing keys into relay storage to
+simulate a hosted authority. Validate the real Gemini client before
+expanding the compatibility catalog or replacing production routes.
+
+### Desktop-managed relay and MCP client profiles
+
+In the desktop app open **Settings → Connections → MCP Pairing**.
+The **App-managed ngrok relay** uses the installed ngrok CLI and your
+existing macOS ngrok account configuration. Enter the enrolled public
+hostname (or your configured ngrok domain) and confirm **Start managed
+relay** locally. T3 provisions two private device enrollments, starts its
+own loopback relay and ngrok process, and connects both profiles to the
+same already-running primary T3 backend. No auxiliary T3 backend or
+pairing helper app is needed. The managed service is stopped by an
+explicit Stop or quitting T3; auto-start of the managed public tunnel is
+not enabled by default.
+
+The Native profile preserves an existing scoped device URL and full
+catalog. Gemini uses the canonical root `/mcp` resource and the proven
+four-tool compatibility catalog. Choose the matching profile before
+creating a pairing code, and select the same scope on the browser's
+local approval form. Root OAuth tokens use a distinct backend-only
+audience and ledger even though the two profiles share the primary
+auth database. Existing isolated-rehearsal Gemini sessions cannot be
+imported: reconnect once against the app-owned authority. No signing
+keys or session tokens are copied. Native and Gemini can be connected
+concurrently; the existing Harness policy permits one active workspace
+grant at a time. Select and configure a workspace in Runtime & Workspace,
+load OAuth sessions, and explicitly grant the selected session in
+Connections. Supervised source reads create jobs; approve and share them
+in the existing task UI. The read-only OAuth scope does not permit
+job creation.
+
+Use a trusted hostname and an ngrok account already configured on the
+Mac. Stop the prior dev tunnel before starting managed mode. A hostname
+change or a conflicting enrollment fails closed; existing credentials
+are not silently overwritten. This path is a private developer
+deployment, not a cloud account service. The current Gemini contract
+does not expose file edits or arbitrary terminal/agent execution.
+
+### Native Grouped MCP (v1)
+
+The desktop Connections page now has three profiles: **Native Full** (the
+unchanged native catalog), **Native Grouped** (a separate scoped native MCP
+resource), and **Gemini compatibility** (the unchanged root four-operation
+catalog). The versioned `tool-groups.v1.json` registry partitions all 178
+registered native operations into 15 groups. The server core contract test
+compares it to the actual exported toolkits, and the grouped gateway rejects
+catalog drift, duplicate names, missing tools and unsupported pagination.
+
+In **Settings → Connections → MCP Tool Group Manager**, select the groups
+you want available on the grouped endpoint while the managed relay is stopped,
+then confirm Save groups locally. Start the managed relay, choose Native
+Grouped in MCP Pairing, and connect a standard MCP client with its separate
+URL. Sync/reconnect grouped clients after changing the selection. The group
+preference is stored in private desktop state, not provided by external callers.
+The original Native Full URL and Gemini root URL are unchanged. Existing
+grouped OAuth sessions are affected by locally confirmed changes; OAuth
+permissions, original handler validation, workspace grants, and local approval
+remain authoritative. No selection creates a workspace grant.
+
+The grouped tools use a finite action enum. Example for standard native clients:
+
+```json
+{ "name": "t3_group_file_read", "arguments": { "mode": "describe", "action": "t3_context_read" } }
+```
+
+```json
+{
+  "name": "t3_group_file_read",
+  "arguments": {
+    "mode": "call",
+    "action": "t3_context_read",
+    "arguments": { "file": "src/example.ts", "waitMs": 0 }
+  }
+}
+```
+
+Describe returns the original registered input schema and annotations from
+the authenticated backend. Call forwards the exact selected operation and
+arguments through the original MCP handler; the gateway does not execute the
+operation itself or bypass validation. Tool results, structured content, images
+and errors use the native response format. Disabled groups, cross-group
+actions, unknown operations and direct native names are rejected. The grouped
+device has a separate OAuth audience, route and token ledger. The Harness
+continues to permit one active workspace grant at a time. The grouped catalog
+reduces discovery payload size, but describing an unfamiliar action requires
+an additional request.
+
+**Do not use Native Grouped as a Gemini Connected App.** Google's Connected
+Apps integration policies require static atomic operations and prohibit generic
+runtime dispatchers and autonomous agent-to-agent integrations. The Gemini
+root contract remains the four known compatibility operations, with no
+arbitrary grouped dispatch. Any expanded Gemini contract needs a separate
+reviewed, versioned static catalog and actual Gemini Developer Mode validation.
+All 178 operations are retained in Native, not promised as callable from Gemini.
+
+Local verification: `npm test --prefix integrations/relay` plus
+`vp test run apps/server/src/mcp/toolkits/core.test.ts`.
+
+### Gemini Static v2
+
+The managed desktop relay additionally exposes `https://<host>/mcp/v2`.
+Select **Gemini v2 — static catalog (15 tools)** in Connections → MCP
+Pairing. The existing Gemini v1 `/mcp` (four tools), Native Full and
+Native Grouped resources are unchanged. Connect v2 as a new app; select
+the same local OAuth scope when approving and explicitly grant the new
+session to the intended workspace. The existing single-active-grant
+policy is unchanged. Managed relay startup probes all enabled profiles.
+
+V2 uses a dedicated enrollment, resource, OAuth audience, and token
+ledger. Its issuer is `https://<host>/mcp/v2`. Both RFC 8414 and the
+Google path-appended metadata route resolve to this exact issuer. Only
+the configured device can serve the public v2 alias. A separate relay
+deployment can pin the exact dedicated enrollment with
+`RELAY_MULTI_USER=1` and `RELAY_GEMINI_V2_SCOPE`.
+
+The fixed catalog contains 15 individual inspection operations drawn
+from six of the shared registry's groups: Workspace (1), File Read (3),
+Search (3), Task (5), Context (1), Checkpoint (2). The Group Manager
+shows which native operations appear in each Gemini version. Native
+Grouped continues to expose all selected native groups. Gemini v2 does
+not expose the grouped dispatcher, terminal commands, edits, arbitrary
+MCP calls or autonomous agent execution. Native group selection does not
+alter the static versioned catalog. New requests that create inspection
+jobs have a conservative write/destructive annotation and return a
+durable receipt with waitMs fixed to zero; the original backend still
+checks authorization, approval and output sharing.
+
+The catalog is not a guarantee of Google review approval or compatibility
+with the actual Gemini web client. Validate in Developer Mode and use
+the preserved v1 resource if discovery fails. Keep future changes on
+separate versioned resources.
+
+### App-managed short Native URLs
+
+The Connections panel now defaults to Native Full at `https://<host>/mcp/native`.
+Native Grouped is available at `https://<host>/mcp/grouped`. The app-managed
+relay enrolls both named routes independently, and retains the existing
+scoped Native Full and Native Grouped URLs under the legacy profiles.
+Gemini v1 (`/mcp`) and v2 (`/mcp/v2`) are unchanged. All six routes must pass
+readiness checks at managed startup.
+
+A short Native route has its own OAuth issuer, protected resource, private
+backend audience, and token ledger. Existing scoped OAuth sessions stay on
+their old routes; connect a new client to use a short route. Both Grouped
+profiles share the saved tool-group selection. Workspace permissions and
+local approval remain mandatory.
+
+The editable MCP server URL is a per-profile local copy preference. Save URL
+persists the validated HTTPS value, Copy MCP URL copies the saved value, and
+Reset default restores the actual generated endpoint. A custom value does
+not register a route, change an enrollment, change an OAuth audience, or
+start a tunnel. The configured endpoint remains visible when a custom URL
+is saved. A custom domain/path must be configured separately at the relay
+and its OAuth authority.
