@@ -151,6 +151,16 @@ try {
       return { allowed: allowed.ok, rejected: !rejected.ok, denied };
     });
     assert.deepEqual(requestPolicy, { allowed: true, rejected: true, denied: true });
+    assert.equal(await panel.getByLabel("MCP connection mode").inputValue(), "hosted");
+    const hosted = await page.evaluate(
+      async () =>
+        await window.desktopBridge.agentManager({
+          action: "manager",
+          input: { operation: "native-pairing-status", params: { profile: "hosted" } },
+        }),
+    );
+    assert.equal(hosted.ok, true);
+    await panel.getByLabel("MCP connection mode").selectOption("ngrok");
     const profile = panel.getByLabel("MCP client profile");
     await profile.selectOption("gemini");
     await panel.getByText("Gemini connection", { exact: true }).waitFor();

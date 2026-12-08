@@ -10,7 +10,7 @@ import { groupRegistryView, normalizeGroupIds } from "./tool-groups.mjs";
 
 const profiles = ["native", "gemini", "grouped", "gemini-v2", "native-short", "grouped-short"];
 const checked = (value = "native") => {
-  if (!profiles.includes(value)) throw Error("Unsupported MCP profile");
+  if (value !== "hosted" && !profiles.includes(value)) throw Error("Unsupported MCP profile");
   return value;
 };
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -48,7 +48,11 @@ export function createProfileRuntime(
         createController({
           ...options,
           rootPublic: profile === "gemini",
-          credentialFolder: profileFolder(options.baseDir, profile),
+          credentialFolder:
+            profile === "hosted"
+              ? NodePath.join(options.baseDir, "agent-hub", "relay-hosted")
+              : profileFolder(options.baseDir, profile),
+          dedicatedOnly: profile === "hosted",
           ...(["grouped", "grouped-short"].includes(profile)
             ? { groupIds: await readGroups() }
             : {}),
@@ -63,9 +67,13 @@ export function createProfileRuntime(
   function available() {
     if (closing || transition) throw Error("Relay operation in progress or app is closing");
   }
-  async function clearControllers(stop = false) {
-    const all = [...controllers.values()];
-    controllers.clear();
+  async function clearControllers(stop = false, includeHosted = true) {
+    const all = [];
+    for (const [profile, controller] of controllers) {
+      if (profile === "hosted" && !includeHosted) continue;
+      all.push(controller);
+      controllers.delete(profile);
+    }
     const results = await Promise.allSettled(
       all.map(async (promise) => {
         const c = await promise;
@@ -102,7 +110,10 @@ export function createProfileRuntime(
     },
     initialize: async () => {
       available();
-      await (await get("native")).startOnLaunch();
+      await Promise.all([
+        (await get("native")).startOnLaunch(),
+        (await get("hosted")).startOnLaunch(),
+      ]);
     },
     diagnostics: async (profile = "native") => {
       checked(profile);
@@ -118,6 +129,7 @@ export function createProfileRuntime(
         };
       const c = await get(profile);
       const s = c.state();
+      if (profile === "hosted") return s;
       const host = ingress?.host || s.host || (await get("native")).state().host || "";
       return {
         ...s,
@@ -163,7 +175,7 @@ export function createProfileRuntime(
           await clearIngress();
           // An explicit switch to app-managed mode disconnects the old
           // external device link but preserves its credential and ledger.
-          await clearControllers(true);
+          await clearControllers(true, false);
           if (closing) throw Error("App closing");
           ingress = await createIngress({ baseDir: options.baseDir, host });
           const pair = await Promise.all(profiles.map(get));
@@ -186,7 +198,7 @@ export function createProfileRuntime(
           );
         } catch (error) {
           await clearIngress().catch(() => {});
-          await clearControllers().catch(() => {});
+          await clearControllers(false, false).catch(() => {});
           throw error;
         }
       }),
@@ -194,7 +206,7 @@ export function createProfileRuntime(
       exclusive(async () => {
         if (!ingress) return;
         await clearIngress();
-        await clearControllers(true);
+        await clearControllers(true, false);
       }),
     isManaged: () => Boolean(ingress) || Boolean(transition),
     close: async () => {

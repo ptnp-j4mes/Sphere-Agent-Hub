@@ -13,7 +13,7 @@
   <body>
     <main>
       <header>
-        <span class="kicker">T3 AGENT HUB</span>
+        <span class="kicker">SPHERE AGENT HUB</span>
         <h1>Dev Relay</h1>
         <p>
           Connect this Mac to a trusted, self-hosted MCP relay. Your existing T3 backend stays in
@@ -27,7 +27,8 @@
       <section id="enroll">
         <h2>Pair this device</h2>
         <p>
-          Enter the Dev hostname and one-time enrollment code created by the relay administrator.
+          Sign in to the SAH Access Portal and create a one-time device enrollment code, or obtain
+          one from your relay administrator. Enter the MCP hostname, not the portal hostname.
         </p>
         <label
           >Dev hostname<input
@@ -82,7 +83,9 @@
         </p>
       </section>
       <p role="status" id="message"></p>
-      <footer>Private single-device preview · No ngrok or separate CLI required</footer>
+      <footer>
+        Dedicated device enrollment · Local OAuth and workspace permissions · No ngrok required
+      </footer>
     </main>
     <script src="remote-panel.js"></script>
   </body>

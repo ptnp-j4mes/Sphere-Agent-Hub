@@ -83,6 +83,7 @@ export async function createNativeController({
   connect = connectDevice,
   makeGateway = createNativeGateway,
   rootPublic = false,
+  dedicatedOnly = false,
   credentialFolder,
   groupIds,
   onChange = () => {},
@@ -103,6 +104,8 @@ export async function createNativeController({
   try {
     credential = await readCredential(file);
     if (rootPublic) hostedRootScope(credential.scope);
+    if (dedicatedOnly && !dedicatedPortalScope(credential.scope))
+      throw Error("Hosted relay requires a dedicated user enrollment");
   } catch (e) {
     if (e.code !== "ENOENT") throw e;
   }
@@ -448,6 +451,8 @@ export async function createNativeController({
           throw new Error("Device enrollment refused");
         if (d.scope !== undefined) tenantScope(d.scope);
         if (rootPublic) hostedRootScope(d.scope);
+        if (dedicatedOnly && !dedicatedPortalScope(d.scope))
+          throw Error("Hosted relay requires a dedicated user enrollment");
         await saveAutoStart(false);
         credential = { host: d.host, id: d.id, key: d.key, ...(d.scope ? { scope: d.scope } : {}) };
         try {

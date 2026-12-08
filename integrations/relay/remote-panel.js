@@ -7,9 +7,14 @@ const labels = {
   "waiting-for-backend": "Waiting for T3 backend…",
 };
 let operating = false,
-  state = null;
+  state = null,
+  hostInitialized = false;
 function render(s) {
   state = s;
+  if (!hostInitialized && s.profile === "hosted") {
+    by("host").value = s.host || "dev-mcp.biccorp.com";
+    hostInitialized = true;
+  }
   by("phase").textContent = labels[s.phase] ?? "Unavailable";
   by("dot").className = s.phase;
   by("enroll").hidden = s.paired;

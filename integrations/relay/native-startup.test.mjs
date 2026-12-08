@@ -573,3 +573,22 @@ test("named Native Full Access requires exactly one pending ChatGPT sign-in and 
   assert.equal(c.state().fullAccessPairing, false);
   await assert.rejects(c.createOAuthCode("full-access"), /sign-in/);
 });
+
+test("Hosted mode accepts a dedicated tenant, reconnects with its scoped URL, and rejects reserved or unscoped enrollment", async (t) => {
+  const tenant = await fixture(t, true, { dedicatedOnly: true, tenant: "user01" });
+  const c = await tenant.create();
+  assert.equal(c.state().mcpUrl, "https://" + host + tenant.credential.scope);
+  assert.equal(c.state().autoStart, false);
+  await c.start();
+  await tenant.connected(c);
+  tenant.disconnect();
+  const deadline = Date.now() + 5000;
+  while (tenant.connections() < 2 && Date.now() < deadline) await delay(25);
+  await tenant.connected(c);
+  assert.ok(tenant.connections() >= 2);
+  await c.stop();
+  const reserved = await fixture(t, true, { dedicatedOnly: true, tenant: "desktop01" });
+  await assert.rejects(reserved.create(), /dedicated user enrollment/);
+  const unscoped = await fixture(t, false, { dedicatedOnly: true });
+  await assert.rejects(unscoped.create(), /dedicated user enrollment/);
+});

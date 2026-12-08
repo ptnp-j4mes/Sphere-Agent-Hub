@@ -261,8 +261,25 @@ automatically.
 
 ## Pair MCP clients in desktop Settings
 
-Open **Settings → Connections → MCP Pairing**.
-Use **Open Dev Relay** to enroll/start the Native Relay and copy its URL.
+Open **Settings → Connections → MCP Pairing**. **SAH Hosted Relay** is the
+primary connection mode. The initial hostname is `dev-mcp.biccorp.com`; use
+**Open Access Portal** to sign in through your browser, create a dedicated
+user enrollment code, and use **Pair hosted device** to enter the MCP hostname
+and code in the trusted local panel. Click Start remote there, and explicitly
+opt in to starting automatically with the app if desired. Copy the actual
+scoped URL issued by the relay after enrollment. Hosted mode uses its own
+private `relay-hosted` device credentials and OAuth ledger, not the managed
+ngrok profiles. Existing legacy device credentials are not silently migrated
+or revoked. If an older enrollment occupies your portal account, revoke it
+through the portal before enrolling again, or keep using its legacy profile.
+
+**Local ngrok relay (alternative)** retains the six existing managed profiles
+and custom copy URL preferences. Switching the Settings view alone does not
+start or stop either relay. Hosted mode currently exposes the dedicated scoped
+Native Full profile with read-only or supervised OAuth, not shared short or
+static Gemini routes. These modes do not extend OAuth/workspace permissions.
+
+Use the local relay panel to enroll/start the hosted device and copy its URL.
 Begin OAuth sign-in in ChatGPT or Gemini. The settings panel shows a pending
 approval; select Read only or Supervised, click **Create pairing code** and
 confirm locally. Copy the one-time code into the local approval page. It

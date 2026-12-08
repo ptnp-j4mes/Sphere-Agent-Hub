@@ -298,9 +298,15 @@ export function createHarnessPanel(options) {
         const pairingProfile = () => {
           const profile = params.profile ?? "native";
           if (
-            !["native", "gemini", "grouped", "gemini-v2", "native-short", "grouped-short"].includes(
-              profile,
-            )
+            ![
+              "hosted",
+              "native",
+              "gemini",
+              "grouped",
+              "gemini-v2",
+              "native-short",
+              "grouped-short",
+            ].includes(profile)
           )
             throw Error("Unsupported MCP profile");
           return profile;
@@ -380,6 +386,7 @@ export function createHarnessPanel(options) {
               pending:
                 Number.isSafeInteger(state?.pending) && state.pending > 0 ? state.pending : 0,
               fullAccessPairing: state?.fullAccessPairing === true,
+              autoStart: state?.autoStart === true,
               ...(typeof state?.host === "string" ? { host: state.host } : {}),
               ...(typeof state?.mcpUrl === "string" ? { mcpUrl: state.mcpUrl } : {}),
               ...(typeof state?.managedHost === "string" ? { managedHost: state.managedHost } : {}),
@@ -391,7 +398,10 @@ export function createHarnessPanel(options) {
         }
         if (operation === "native-pairing-open") {
           if (!options.openNativeRelay || !authorized()) throw Error("Native relay unavailable");
-          await options.openNativeRelay();
+          const profile = pairingProfile();
+          if (profile !== "hosted" && profile !== "native")
+            throw Error("Unsupported relay panel profile");
+          await options.openNativeRelay(profile);
           return { ok: true };
         }
         if (operation === "native-pairing-code") {

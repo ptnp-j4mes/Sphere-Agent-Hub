@@ -4,8 +4,12 @@ import { Button } from "../ui/button";
 import { Badge } from "../ui/badge";
 import { Input } from "../ui/input";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
+import { ensureLocalApi } from "../../localApi";
+
+const hostedDefaultHost = "dev-mcp.biccorp.com";
 
 const profiles = [
+  "hosted",
   "native-short",
   "grouped-short",
   "gemini",
@@ -54,6 +58,7 @@ type Status = {
   mcpUrl?: string;
   managedHost?: string;
   managedPhase?: string;
+  autoStart?: boolean;
 };
 type Approval = { code: string; expiresAt: string };
 type Props = {
@@ -62,8 +67,9 @@ type Props = {
 };
 
 export function McpPairingSection({ run, report }: Props) {
-  const [profile, setProfile] = useState<Profile>("native-short");
-  const [savedUrl, setSavedUrl] = useState(() => readSavedUrl("native-short"));
+  const [profile, setProfile] = useState<Profile>("hosted");
+  const hosted = profile === "hosted";
+  const [savedUrl, setSavedUrl] = useState("");
   const [urlDraft, setUrlDraft] = useState<string | null>(null);
   const [host, setHost] = useState("");
   const [status, setStatus] = useState<Status | null>(null);
@@ -129,6 +135,7 @@ export function McpPairingSection({ run, report }: Props) {
     !!status?.paired &&
     status.phase === "connected" &&
     status.pending > 0 &&
+    (!hosted || validMcpUrl(status.mcpUrl ?? "")) &&
     (access !== "full-access" || fullPairingEligible);
   const invoke = async (operation: string, params: Record<string, unknown> = {}) => {
     if (lock.current) return;
@@ -187,8 +194,12 @@ export function McpPairingSection({ run, report }: Props) {
     path && /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(host.trim())
       ? `https://${host.trim().toLowerCase()}${path}`
       : "";
-  const defaultUrl = status?.mcpUrl || prospective;
-  const effectiveUrl = savedUrl || defaultUrl;
+  const defaultUrl = hosted
+    ? status?.paired && validMcpUrl(status.mcpUrl ?? "")
+      ? status.mcpUrl!
+      : ""
+    : status?.mcpUrl || prospective;
+  const effectiveUrl = hosted ? defaultUrl : savedUrl || defaultUrl;
   const displayedUrl = urlDraft ?? effectiveUrl;
   const urlDirty = displayedUrl !== effectiveUrl;
   const saveUrl = () => {
@@ -223,84 +234,169 @@ export function McpPairingSection({ run, report }: Props) {
     }
   };
   const managed = status?.managedPhase;
+  const changeProfile = (next: Profile) => {
+    setProfile(next);
+    setSavedUrl(next === "hosted" ? "" : readSavedUrl(next));
+    setAccess("read-only");
+    setUrlDraft(null);
+    setHost("");
+    setStatus(null);
+    setApproval(null);
+    setMessage("");
+  };
+  const openPortal = async () => {
+    const url = `https://${status?.host || hostedDefaultHost}/`;
+    if (!validMcpUrl(url)) return;
+    try {
+      await ensureLocalApi().shell.openExternal(url);
+    } catch (error) {
+      report(error);
+    }
+  };
   return (
     <SettingsSection id="mcp-pairing" title="MCP Pairing">
       <div className="space-y-3 px-3 py-3 sm:px-4">
-        <div className="flex items-center justify-between gap-2">
-          <div className="text-sm font-medium">App-managed ngrok relay</div>
-          <Badge variant={managed === "connected" ? "success" : "secondary"}>
-            {managed === "connected"
-              ? "Online"
-              : managed === "changing"
-                ? "Starting / stopping"
-                : managed === "failed"
-                  ? "Offline"
-                  : "Stopped"}
-          </Badge>
-        </div>
-        <p className="text-xs text-muted-foreground">
-          Start all MCP profiles on this T3 backend. Uses your configured ngrok account; no separate
-          test backend or Terminal. Stops when T3 quits.
-        </p>
         <label className="block space-y-1.5 text-sm font-medium">
-          <span>Public hostname</span>
-          <Input
-            nativeInput
-            aria-label="Public MCP hostname"
-            placeholder="your-domain.ngrok-free.dev"
-            value={host}
-            disabled={busy || managed === "connected" || managed === "changing"}
-            autoComplete="off"
-            spellCheck={false}
-            onChange={(e) => setHost(e.target.value)}
-          />
-        </label>
-        <div className="flex flex-wrap gap-2">
-          <Button
-            size="sm"
-            disabled={busy || !host.trim() || managed === "connected" || managed === "changing"}
-            onClick={() => void invoke("native-managed-start", { host: host.trim().toLowerCase() })}
-          >
-            Start managed relay
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={busy || !(managed === "connected" || managed === "failed")}
-            onClick={() => void invoke("native-managed-stop")}
-          >
-            Stop managed relay
-          </Button>
-        </div>
-        <label className="block space-y-1.5 text-sm font-medium">
-          <span>Client profile</span>
+          <span>Connection mode</span>
           <select
-            aria-label="MCP client profile"
-            value={profile}
+            aria-label="MCP connection mode"
+            value={hosted ? "hosted" : "ngrok"}
             disabled={busy}
-            onChange={(event) => {
-              const next = profiles.find((value) => value === event.target.value);
-              if (!next) return;
-              setProfile(next);
-              setSavedUrl(readSavedUrl(next));
-              setAccess("read-only");
-              setUrlDraft(null);
-              setStatus(null);
-              setApproval(null);
-              setMessage("");
-            }}
-            className="min-h-8 w-full rounded-lg border border-input bg-background px-2 text-sm text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring dark:bg-input/32"
+            onChange={(event) =>
+              changeProfile(event.target.value === "ngrok" ? "native-short" : "hosted")
+            }
+            className="min-h-8 w-full rounded-lg border border-input bg-background px-2 text-sm text-foreground"
           >
-            <option value="native-short">Native Full — ChatGPT / standard MCP (/mcp/native)</option>
-            <option value="grouped-short">
-              Native Grouped — compact MCP catalog (/mcp/grouped)
-            </option>
-            <option value="gemini">Gemini v1 — compatibility (4 tools)</option>
-            <option value="gemini-v2">Gemini v2 — static catalog (15 tools)</option>
-            <option value="native">Native Full — legacy scoped URL</option>
-            <option value="grouped">Native Grouped — legacy scoped URL</option>
+            <option value="hosted">SAH Hosted Relay (recommended)</option>
+            <option value="ngrok">Local ngrok relay (alternative)</option>
           </select>
         </label>
+        <p className="text-xs text-muted-foreground">
+          Switching views does not start or stop a relay. Manage each connection separately.
+        </p>
+        {hosted ? (
+          <div className="space-y-3 rounded-lg border border-border p-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-sm font-medium">SAH Hosted Relay</span>
+              <Badge variant={status?.phase === "connected" ? "success" : "secondary"}>
+                {status?.phase === "connected" ? "Connected" : (status?.phase ?? "Checking")}
+              </Badge>
+            </div>
+            <label className="block space-y-1.5 text-sm font-medium">
+              <span>Relay hostname</span>
+              <Input
+                nativeInput
+                readOnly
+                value={status?.host || hostedDefaultHost}
+                aria-label="Hosted relay hostname"
+              />
+            </label>
+            <p className="text-xs text-muted-foreground">
+              Sign in in your browser, generate your own enrollment code, then pair this device in
+              the local relay panel. Portal sign-in does not grant MCP or workspace access.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" variant="outline" onClick={() => void openPortal()}>
+                Open Access Portal
+              </Button>
+              <Button
+                size="sm"
+                disabled={busy}
+                onClick={() => void invoke("native-pairing-open", { profile: "hosted" })}
+              >
+                {status?.paired ? "Manage hosted device" : "Pair hosted device"}
+              </Button>
+            </div>
+            <div className="grid grid-cols-2 gap-2 text-xs">
+              <span className="text-muted-foreground">Device enrollment</span>
+              <span>{status?.paired ? "Enrolled" : "Not enrolled"}</span>
+              <span className="text-muted-foreground">Connect on app launch</span>
+              <span>{status?.autoStart ? "Enabled" : "Disabled"}</span>
+              <span className="text-muted-foreground">Client profile</span>
+              <span>Native Full (scoped)</span>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              The hosted connection uses the URL issued to this device, not shared /mcp/native or
+              Gemini compatibility routes. Use the ngrok mode for its separate client profiles.
+            </p>
+          </div>
+        ) : (
+          <>
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-sm font-medium">App-managed ngrok relay</div>
+              <Badge variant={managed === "connected" ? "success" : "secondary"}>
+                {managed === "connected"
+                  ? "Online"
+                  : managed === "changing"
+                    ? "Starting / stopping"
+                    : managed === "failed"
+                      ? "Offline"
+                      : "Stopped"}
+              </Badge>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Start all MCP profiles on this T3 backend. Uses your configured ngrok account; no
+              separate test backend or Terminal. Stops when T3 quits.
+            </p>
+            <label className="block space-y-1.5 text-sm font-medium">
+              <span>Public hostname</span>
+              <Input
+                nativeInput
+                aria-label="Public MCP hostname"
+                placeholder="your-domain.ngrok-free.dev"
+                value={host}
+                disabled={busy || managed === "connected" || managed === "changing"}
+                autoComplete="off"
+                spellCheck={false}
+                onChange={(e) => setHost(e.target.value)}
+              />
+            </label>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                size="sm"
+                disabled={busy || !host.trim() || managed === "connected" || managed === "changing"}
+                onClick={() =>
+                  void invoke("native-managed-start", { host: host.trim().toLowerCase() })
+                }
+              >
+                Start managed relay
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={busy || !(managed === "connected" || managed === "failed")}
+                onClick={() => void invoke("native-managed-stop")}
+              >
+                Stop managed relay
+              </Button>
+            </div>
+            <label className="block space-y-1.5 text-sm font-medium">
+              <span>Client profile</span>
+              <select
+                aria-label="MCP client profile"
+                value={profile}
+                disabled={busy}
+                onChange={(event) => {
+                  const next = profiles.find((value) => value === event.target.value);
+                  if (!next || next === "hosted") return;
+                  changeProfile(next);
+                }}
+                className="min-h-8 w-full rounded-lg border border-input bg-background px-2 text-sm text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring dark:bg-input/32"
+              >
+                <option value="native-short">
+                  Native Full — ChatGPT / standard MCP (/mcp/native)
+                </option>
+                <option value="grouped-short">
+                  Native Grouped — compact MCP catalog (/mcp/grouped)
+                </option>
+                <option value="gemini">Gemini v1 — compatibility (4 tools)</option>
+                <option value="gemini-v2">Gemini v2 — static catalog (15 tools)</option>
+                <option value="native">Native Full — legacy scoped URL</option>
+                <option value="grouped">Native Grouped — legacy scoped URL</option>
+              </select>
+            </label>
+          </>
+        )}
         <div className="space-y-1.5">
           <label className="block space-y-1.5 text-sm font-medium">
             <span>MCP server URL</span>
@@ -308,21 +404,28 @@ export function McpPairingSection({ run, report }: Props) {
               nativeInput
               aria-label="Profile MCP URL"
               value={displayedUrl}
-              placeholder="https://your-domain.example/mcp"
+              placeholder={
+                hosted ? "Generated after device enrollment" : "https://your-domain.example/mcp"
+              }
+              readOnly={hosted}
               autoComplete="off"
               spellCheck={false}
               disabled={busy}
-              onChange={(event) => setUrlDraft(event.target.value)}
+              onChange={(event) => {
+                if (!hosted) setUrlDraft(event.target.value);
+              }}
             />
           </label>
           <div className="flex flex-wrap gap-2">
-            <Button
-              size="sm"
-              disabled={busy || !urlDirty || !validMcpUrl(displayedUrl.trim())}
-              onClick={saveUrl}
-            >
-              Save URL
-            </Button>
+            {!hosted && (
+              <Button
+                size="sm"
+                disabled={busy || !urlDirty || !validMcpUrl(displayedUrl.trim())}
+                onClick={saveUrl}
+              >
+                Save URL
+              </Button>
+            )}
             <Button
               size="sm"
               variant="outline"
@@ -331,14 +434,16 @@ export function McpPairingSection({ run, report }: Props) {
             >
               Copy MCP URL
             </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={busy || (!savedUrl && !urlDirty)}
-              onClick={resetUrl}
-            >
-              Reset default
-            </Button>
+            {!hosted && (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={busy || (!savedUrl && !urlDirty)}
+                onClick={resetUrl}
+              >
+                Reset default
+              </Button>
+            )}
           </div>
           {urlDirty && (
             <p className="text-xs text-muted-foreground">
@@ -356,31 +461,37 @@ export function McpPairingSection({ run, report }: Props) {
           )}
         </div>
         <p className="text-xs text-muted-foreground">
-          {profile === "gemini-v2"
-            ? "Uses /mcp/v2 with 15 fixed workspace and task inspection operations. Choose Supervised for jobs. Native Grouped remains separate; no generic dispatcher is exposed to Gemini."
-            : profile === "gemini"
-              ? "Uses the root /mcp endpoint and a compact tool catalog. Choose Supervised if you need to request source reads."
-              : profile === "grouped" || profile === "grouped-short"
-                ? "Separate Native endpoint with selected tool groups. Describe an operation to get its exact schema; calls use the original permissions. Not for Gemini Connected Apps."
-                : profile === "native-short"
-                  ? "Uses /mcp/native on the app-managed relay with the full native catalog. Existing scoped clients remain available under the legacy profile."
-                  : "Native clients retain the complete tool catalog and existing scoped endpoint."}
+          {hosted
+            ? "Copy the enrolled URL into your MCP client. Start the hosted connection before beginning OAuth sign-in."
+            : profile === "gemini-v2"
+              ? "Uses /mcp/v2 with 15 fixed workspace and task inspection operations. Choose Supervised for jobs. Native Grouped remains separate; no generic dispatcher is exposed to Gemini."
+              : profile === "gemini"
+                ? "Uses the root /mcp endpoint and a compact tool catalog. Choose Supervised if you need to request source reads."
+                : profile === "grouped" || profile === "grouped-short"
+                  ? "Separate Native endpoint with selected tool groups. Describe an operation to get its exact schema; calls use the original permissions. Not for Gemini Connected Apps."
+                  : profile === "native-short"
+                    ? "Uses /mcp/native on the app-managed relay with the full native catalog. Existing scoped clients remain available under the legacy profile."
+                    : "Native clients retain the complete tool catalog and existing scoped endpoint."}
         </p>
       </div>
       <SettingsRow
         title={
-          profile === "gemini-v2"
-            ? "Gemini v2 connection"
-            : profile === "gemini"
-              ? "Gemini connection"
-              : profile === "grouped" || profile === "grouped-short"
-                ? "Grouped connection"
-                : "Native Relay"
+          hosted
+            ? "Hosted device connection"
+            : profile === "gemini-v2"
+              ? "Gemini v2 connection"
+              : profile === "gemini"
+                ? "Gemini connection"
+                : profile === "grouped" || profile === "grouped-short"
+                  ? "Grouped connection"
+                  : "Native Relay"
         }
         description={
           status?.phase === "connected"
             ? "Start sign-in in ChatGPT or Gemini, then create a code here."
-            : "Enroll and start the Native Relay before connecting an external MCP client."
+            : hosted
+              ? "Pair and start the hosted device in the local relay panel."
+              : "Enroll and start the Native Relay before connecting an external MCP client."
         }
         control={
           <Badge variant={status?.phase === "connected" ? "success" : "secondary"}>

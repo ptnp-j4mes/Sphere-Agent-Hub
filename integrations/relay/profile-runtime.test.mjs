@@ -222,3 +222,66 @@ NodeTest.test(
     await next.stopManaged();
   },
 );
+
+NodeTest.test("hosted enrollment stays independent of the managed ngrok lifecycle", async () => {
+  const observed = [];
+  const runtime = createProfileRuntime(
+    { baseDir: "/tmp/fixture-t3", backend: async () => "backend", bearer: async () => "bearer" },
+    {
+      createIngress: async ({ host }) => ({ host, alive: () => true, close: async () => {} }),
+      createController: async (options) => {
+        const hosted = options.credentialFolder.endsWith("relay-hosted");
+        NodeAssert.equal(options.dedicatedOnly, hosted);
+        const label = hosted ? "hosted" : "ngrok";
+        let phase = "stopped";
+        return {
+          state: () => ({
+            paired: hosted,
+            host: hosted ? "dev-mcp.example.com" : "ngrok.example.com",
+            phase,
+            pending: 1,
+            mcpUrl: hosted
+              ? "https://dev-mcp.example.com/user01/fixture"
+              : "https://ngrok.example.com/mcp",
+          }),
+          startOnLaunch: async () => {
+            if (hosted) {
+              phase = "connected";
+              observed.push("hosted:auto-start");
+            }
+          },
+          start: async () => {
+            phase = "connected";
+            observed.push(label + ":start");
+          },
+          stop: async () => {
+            phase = "stopped";
+            observed.push(label + ":stop");
+          },
+          close: async () => {
+            phase = "stopped";
+            observed.push(label + ":close");
+          },
+          createOAuthCode: async () => ({ code: label + "-code" }),
+        };
+      },
+      probe: async () => ({ status: "ok" }),
+    },
+  );
+  await runtime.initialize();
+  NodeAssert.equal((await runtime.diagnostics("hosted")).phase, "connected");
+  await runtime.startManaged("ngrok.example.com");
+  NodeAssert.equal(
+    (await runtime.diagnostics("hosted")).mcpUrl,
+    "https://dev-mcp.example.com/user01/fixture",
+  );
+  NodeAssert.equal((await runtime.createOAuthCode("read-only", "hosted")).code, "hosted-code");
+  await runtime.stopManaged();
+  NodeAssert.equal((await runtime.diagnostics("hosted")).phase, "connected");
+  NodeAssert.deepEqual(
+    observed.filter((x) => x.startsWith("hosted:")),
+    ["hosted:auto-start"],
+  );
+  await runtime.close();
+  NodeAssert.ok(observed.includes("hosted:close"));
+});
