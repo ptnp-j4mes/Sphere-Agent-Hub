@@ -13,7 +13,7 @@ concurrency:
 
 jobs:
   build:
-    if: github.repository == 'ptnp-j4mes/T3-Agent-Hub' && github.event.repository.private == false
+    if: github.repository_id == '1472909539' && github.event.repository.private == false
     runs-on: macos-15
     timeout-minutes: 90
     environment: agent-hub-release
@@ -185,7 +185,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          [[ "$GITHUB_REPOSITORY" == "ptnp-j4mes/T3-Agent-Hub" ]]
+          [[ "$GITHUB_REPOSITORY_ID" == "1472909539" ]]
           [[ "$(gh repo view "$GITHUB_REPOSITORY" --json visibility --jq .visibility)" == PUBLIC ]]
           version="${GITHUB_REF_NAME#v}"
           test -f "release/latest-mac.yml"
@@ -199,5 +199,5 @@ jobs:
             echo "::error::Release tag already exists; inspect it before retrying."
             exit 1
           fi
-          gh release create "$GITHUB_REF_NAME" release/* --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "T3 Agent Hub $version" --generate-notes
+          gh release create "$GITHUB_REF_NAME" release/* --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "SAH : Sphere Agent Hub $version" --generate-notes
           echo "Candidate draft prepared; production promotion is a separate reviewed workflow." >> "$GITHUB_STEP_SUMMARY"

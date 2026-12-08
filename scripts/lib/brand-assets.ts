@@ -1,4 +1,12 @@
 export const BRAND_ASSET_PATHS = {
+  agentHubDesktopIconPng: "assets/agent-hub/icon.png",
+  agentHubDesktopIconIcns: "assets/agent-hub/icon.icns",
+  agentHubWindowsIconIco: "assets/agent-hub/icon.ico",
+  agentHubWebFaviconIco: "assets/agent-hub/favicon.ico",
+  agentHubWebFavicon16Png: "assets/agent-hub/favicon-16x16.png",
+  agentHubWebFavicon32Png: "assets/agent-hub/favicon-32x32.png",
+  agentHubWebAppleTouchIconPng: "assets/agent-hub/apple-touch-icon.png",
+
   developmentIconComposerProject: "assets/dev/app-icon.icon",
   developmentIosIconPng: "assets/dev/blueprint-ios-1024.png",
   developmentUniversalIconPng: "assets/dev/blueprint-universal-1024.png",
@@ -31,7 +39,7 @@ export const BRAND_ASSET_PATHS = {
   developmentWebAppleTouchIconPng: "assets/dev/blueprint-web-apple-touch-180.png",
 } as const;
 
-export type WebAssetBrand = "development" | "nightly" | "production";
+export type WebAssetBrand = "development" | "nightly" | "production" | "agent-hub";
 
 export const WEB_ASSET_CHANNELS = ["latest", "nightly"] as const;
 
@@ -42,6 +50,7 @@ export function resolveWebAssetBrandForChannel(channel: WebAssetChannel): WebAss
 }
 
 export function resolveWebAssetBrandForPackageVersion(version: string): WebAssetBrand {
+  if (version.includes("-agenthub.")) return "agent-hub";
   return /^[^-+]+-(?:nightly|preview)\./.test(version) ? "nightly" : "production";
 }
 
@@ -58,6 +67,12 @@ const WEB_ICON_TARGET_FILENAMES = {
 } as const;
 
 const WEB_ICON_SOURCE_PATHS_BY_BRAND = {
+  "agent-hub": {
+    faviconIco: BRAND_ASSET_PATHS.agentHubWebFaviconIco,
+    favicon16Png: BRAND_ASSET_PATHS.agentHubWebFavicon16Png,
+    favicon32Png: BRAND_ASSET_PATHS.agentHubWebFavicon32Png,
+    appleTouchIconPng: BRAND_ASSET_PATHS.agentHubWebAppleTouchIconPng,
+  },
   development: {
     faviconIco: BRAND_ASSET_PATHS.developmentWebFaviconIco,
     favicon16Png: BRAND_ASSET_PATHS.developmentWebFavicon16Png,

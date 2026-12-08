@@ -133,6 +133,24 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
 }
 
 function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
+  if (APP_BASE_NAME === "T3 Agent Hub") {
+    return (
+      <span className="inline-flex w-max min-w-0 items-center gap-2 leading-none">
+        <img src="/apple-touch-icon.png" alt="" className="size-7 shrink-0 rounded-md" />
+        <span className="flex flex-col gap-0.5">
+          <span className="text-sm font-semibold tracking-tight">SAH</span>
+          <span
+            className={cn(
+              "whitespace-nowrap text-3xs",
+              onBackdrop ? "text-white/75" : "text-muted-foreground",
+            )}
+          >
+            Sphere Agent Hub
+          </span>
+        </span>
+      </span>
+    );
+  }
   return (
     // Center the visible capitals, without the font's ascender/descender space.
     // Padding keeps ascenders and round-letter overshoot inside the truncation clip.
