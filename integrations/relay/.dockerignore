@@ -11,3 +11,7 @@
 
 !ops-check.mjs
 !registry-recovery.mjs
+!portal-store.mjs
+!portal-http.mjs
+!portal-ui.mjs
+!portal-telemetry.mjs

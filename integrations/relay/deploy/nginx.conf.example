@@ -66,30 +66,3 @@ server {
     }
     location / { return 404; }
 }
-
-
-# Optional account portal: separate origin is mandatory. Never proxy tenant
-# MCP routes or tenant-controlled HTML on this hostname.
-server {
-    listen 443 ssl;
-    server_name access-dev.example.com;
-    ssl_certificate /etc/letsencrypt/live/access-dev.example.com/fullchain.pem;
-    ssl_certificate_key /etc/letsencrypt/live/access-dev.example.com/privkey.pem;
-    ssl_protocols TLSv1.2 TLSv1.3;
-    server_tokens off;
-    if ($host != $server_name) { return 421; }
-    access_log off;
-    add_header Strict-Transport-Security "max-age=31536000" always;
-    client_max_body_size 4k;
-    client_body_timeout 10s;
-    location ~ ^/(?:portal(?:/.*)?)?$ {
-        proxy_pass http://127.0.0.1:44080;
-        proxy_http_version 1.1;
-        proxy_next_upstream off;
-        proxy_set_header Host $server_name;
-        proxy_set_header Connection "";
-        proxy_cache off;
-        proxy_read_timeout 15s;
-    }
-    location / { return 404; }
-}

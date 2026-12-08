@@ -529,8 +529,8 @@ RELAY_PUBLIC_HOST=mcp-dev.example.com
 RELAY_USER_PORTAL_HOST=access-dev.example.com
 ```
 
-Both names must have DNS and valid HTTPS certificates. Use the separate
-virtual host in `deploy/nginx.conf.example` for the portal. **Do not share
+Both names must have DNS and valid HTTPS certificates. Use `deploy/nginx.conf.example` for MCP and add the separate
+virtual host in `deploy/nginx.portal.conf.example` for the portal. **Do not share
 the MCP origin with the portal:** a tenant-controlled device can send HTTP
 content through the MCP gateway. The relay refuses to start if the hostnames
 are identical. The portal hostname serves only its own pages and endpoints;
