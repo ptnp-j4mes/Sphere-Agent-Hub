@@ -23,6 +23,9 @@ import {
   hostedRootScope,
   hostedGeminiV2Scope,
   versionedGeminiRoute,
+  publishedMcpRoute,
+  hostedNativeScope,
+  shortNativeProfiles,
   filterHeaders,
   decodeBody,
 } from "./protocol.mjs";
@@ -76,6 +79,8 @@ export async function createRelay({
   multiUser = false,
   rootScope = null,
   geminiV2Scope = null,
+  nativeShortScope = null,
+  groupedShortScope = null,
   requestTimeout = TIMEOUT,
   heartbeatMs = HEARTBEAT_MS,
   streamMaxMs = STREAM_MAX_MS,
@@ -103,6 +108,18 @@ export async function createRelay({
     geminiV2Scope = hostedGeminiV2Scope(geminiV2Scope);
     if (!(await userScopeExists(state, host, geminiV2Scope)))
       throw Error("Gemini v2 device is not enrolled");
+  }
+  const shortRoutes = [];
+  for (const [profile, scope] of [
+    ["native-short", nativeShortScope],
+    ["grouped-short", groupedShortScope],
+  ]) {
+    if (scope === null) continue;
+    if (!multiUser) throw Error("Short native routes require multi-user mode");
+    hostedNativeScope(profile, scope);
+    if (!(await userScopeExists(state, host, scope)))
+      throw Error("Short native device is not enrolled");
+    shortRoutes.push({ scope, resource: shortNativeProfiles[profile].path });
   }
   const auth = (key) =>
     multiUser ? authenticateUser(state, host, key) : authenticate(state, host, key);
@@ -425,21 +442,31 @@ export async function createRelay({
         // separately enrolled device. Its old scoped route is not an alias.
         const v2Path = geminiV2Scope !== null ? versionedGeminiRoute(method, target) : null;
         const rootRequest = rootScope !== null && route(method, target);
-        const routed = v2Path
-          ? { scope: geminiV2Scope, path: v2Path }
-          : rootRequest
-            ? { scope: rootScope, path: target }
-            : multiUser
-              ? scopedRoute(method, target)
-              : route(method, target)
-                ? { scope: "", path: target }
-                : null;
+        const shortRequest = shortRoutes
+          .map(({ scope, resource }) => ({
+            scope,
+            path: publishedMcpRoute(method, target, resource),
+          }))
+          .find((r) => r.path);
+        const routed =
+          shortRequest ??
+          (v2Path
+            ? { scope: geminiV2Scope, path: v2Path }
+            : rootRequest
+              ? { scope: rootScope, path: target }
+              : multiUser
+                ? scopedRoute(method, target)
+                : route(method, target)
+                  ? { scope: "", path: target }
+                  : null);
         if (
           routed &&
+          !shortRequest &&
           !rootRequest &&
           !v2Path &&
           (routed.scope.startsWith("/gemini-root-v1/") ||
-            routed.scope.startsWith("/gemini-static-v2/"))
+            routed.scope.startsWith("/gemini-static-v2/") ||
+            Object.values(shortNativeProfiles).some((p) => routed.scope.startsWith(p.prefix)))
         )
           return reply(res, 404, "Not exposed");
         if (!routed) return reply(res, 404, "Not exposed");

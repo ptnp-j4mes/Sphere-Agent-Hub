@@ -218,40 +218,60 @@ export function hostedGeminiV2Scope(value) {
     throw Error("Gemini v2 requires a dedicated enrollment");
   return value;
 }
+export const shortNativeProfiles = Object.freeze({
+  "native-short": { prefix: "/native-root-v1/", path: "/mcp/native" },
+  "grouped-short": { prefix: "/native-grouped-root-v1/", path: "/mcp/grouped" },
+});
+export function hostedNativeScope(profile, scope) {
+  const definition = Object.hasOwn(shortNativeProfiles, profile)
+    ? shortNativeProfiles[profile]
+    : undefined;
+  if (!definition || !tenantScope(scope).startsWith(definition.prefix))
+    throw Error("Short native route requires a dedicated enrollment");
+  return scope;
+}
 export function publishedScope(scope = "") {
   if (!scope) return "";
   tenantScope(scope);
-  return scope.startsWith("/gemini-static-v2/") ? "/mcp/v2" : scope;
+  if (scope.startsWith("/gemini-static-v2/")) return "/mcp/v2";
+  return Object.values(shortNativeProfiles).find((p) => scope.startsWith(p.prefix))?.path ?? scope;
 }
-// The public v2 alias is exact, and only translated by the configured relay.
+// Public named routes are exact, and only translated by the configured relay.
 // Internal device routing retains the original allowlisted paths.
 export function versionedGeminiRoute(method, target) {
+  return publishedMcpRoute(method, target, "/mcp/v2");
+}
+export function publishedMcpRoute(method, target, resource) {
+  if (!["/mcp/v2", ...Object.values(shortNativeProfiles).map((p) => p.path)].includes(resource))
+    return null;
   if (typeof target !== "string" || target.length > 8192) return null;
   const [path, ...query] = target.split("?");
   let local;
-  if (path === "/mcp/v2") local = "/mcp";
-  else if (path === "/.well-known/oauth-protected-resource/mcp/v2")
+  if (path === resource) local = "/mcp";
+  else if (path === "/.well-known/oauth-protected-resource" + resource)
     local = "/.well-known/oauth-protected-resource/mcp";
   else if (
-    path === "/.well-known/oauth-authorization-server/mcp/v2" ||
-    path === "/mcp/v2/.well-known/oauth-authorization-server"
+    path === "/.well-known/oauth-authorization-server" + resource ||
+    path === resource + "/.well-known/oauth-authorization-server"
   )
     local = "/.well-known/oauth-authorization-server";
   else if (
-    [
-      "/mcp/v2/oauth/mcp/authorize",
-      "/mcp/v2/oauth/mcp/register",
-      "/mcp/v2/oauth/mcp/token",
-    ].includes(path)
+    ["/oauth/mcp/authorize", "/oauth/mcp/register", "/oauth/mcp/token"]
+      .map((p) => resource + p)
+      .includes(path)
   )
-    local = path.slice("/mcp/v2".length);
+    local = path.slice(resource.length);
   else return null;
   const translated = local + (query.length ? "?" + query.join("?") : "");
   return route(method, translated) ? translated : null;
 }
 export function publicUrls(host, scope = "") {
   domain(host);
-  if (scope && scope !== "/mcp/v2") tenantScope(scope);
+  if (
+    scope &&
+    !["/mcp/v2", ...Object.values(shortNativeProfiles).map((p) => p.path)].includes(scope)
+  )
+    tenantScope(scope);
   const origin = "https://" + host,
     issuer = origin + scope;
   return {

@@ -3,12 +3,12 @@
 import { createNativeController } from "./native-controller.mjs";
 import { createManagedRelay, profileFolder } from "./managed-relay.mjs";
 import { probePublicMcp } from "./ops-public-probe.mjs";
-import { domain } from "./protocol.mjs";
+import { domain, publicUrls, shortNativeProfiles } from "./protocol.mjs";
 import * as NodePath from "node:path";
 import { privateFolder, privateJSON, atomicJSON } from "./native-gateway.mjs";
 import { groupRegistryView, normalizeGroupIds } from "./tool-groups.mjs";
 
-const profiles = ["native", "gemini", "grouped", "gemini-v2"];
+const profiles = ["native", "gemini", "grouped", "gemini-v2", "native-short", "grouped-short"];
 const checked = (value = "native") => {
   if (!profiles.includes(value)) throw Error("Unsupported MCP profile");
   return value;
@@ -49,7 +49,9 @@ export function createProfileRuntime(
           ...options,
           rootPublic: profile === "gemini",
           credentialFolder: profileFolder(options.baseDir, profile),
-          ...(profile === "grouped" ? { groupIds: await readGroups() } : {}),
+          ...(["grouped", "grouped-short"].includes(profile)
+            ? { groupIds: await readGroups() }
+            : {}),
         }))();
       controllers.set(profile, promise);
       void promise.catch(() => {
@@ -119,6 +121,9 @@ export function createProfileRuntime(
       const host = ingress?.host || s.host || (await get("native")).state().host || "";
       return {
         ...s,
+        ...(host && Object.hasOwn(shortNativeProfiles, profile) && !s.mcpUrl
+          ? { mcpUrl: publicUrls(host, shortNativeProfiles[profile].path).resource }
+          : {}),
         managedHost: host,
         managedPhase: ingress ? (ingress.alive() ? "connected" : "failed") : "stopped",
       };
@@ -133,13 +138,14 @@ export function createProfileRuntime(
         if (ingress) throw Error("Stop the managed relay before changing groups");
         if (!Array.isArray(selected)) throw Error("Invalid group selection");
         const ids = normalizeGroupIds(selected);
-        const cached = controllers.get("grouped");
-        if (cached) {
+        for (const profile of ["grouped", "grouped-short"]) {
+          const cached = controllers.get(profile);
+          if (!cached) continue;
           const controller = await cached;
           if (controller.state().phase !== "stopped")
             throw Error("Stop the grouped relay before changing groups");
           await controller.close();
-          controllers.delete("grouped");
+          controllers.delete(profile);
         }
         await privateFolder(groupFolder);
         await atomicJSON(groupFile, { version: 1, selected: ids });

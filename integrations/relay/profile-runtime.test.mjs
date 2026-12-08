@@ -28,13 +28,17 @@ NodeTest.test(
         createController: async (options) => {
           NodeAssert.equal(options.backend, backend);
           NodeAssert.equal(options.bearer, bearer);
-          const profile = options.credentialFolder.endsWith("relay-gemini-v2")
-            ? "gemini-v2"
-            : options.rootPublic
-              ? "gemini"
-              : options.credentialFolder.endsWith("relay-grouped")
-                ? "grouped"
-                : "native";
+          const profile = options.credentialFolder.endsWith("relay-native-short")
+            ? "native-short"
+            : options.credentialFolder.endsWith("relay-grouped-short")
+              ? "grouped-short"
+              : options.credentialFolder.endsWith("relay-gemini-v2")
+                ? "gemini-v2"
+                : options.rootPublic
+                  ? "gemini"
+                  : options.credentialFolder.endsWith("relay-grouped")
+                    ? "grouped"
+                    : "native";
           let phase = "stopped";
           return {
             state: () => ({
@@ -44,13 +48,17 @@ NodeTest.test(
               pending: profile === "gemini" ? 1 : 0,
               mcpUrl:
                 "https://managed.example.com/" +
-                (profile === "gemini-v2"
-                  ? "mcp/v2"
-                  : profile === "gemini"
-                    ? "mcp"
-                    : profile === "grouped"
-                      ? "native-grouped-v1/fixture"
-                      : "desktop01/fixture"),
+                (profile === "native-short"
+                  ? "mcp/native"
+                  : profile === "grouped-short"
+                    ? "mcp/grouped"
+                    : profile === "gemini-v2"
+                      ? "mcp/v2"
+                      : profile === "gemini"
+                        ? "mcp"
+                        : profile === "grouped"
+                          ? "native-grouped-v1/fixture"
+                          : "desktop01/fixture"),
             }),
             startOnLaunch: async () => {},
             start: async () => {
@@ -76,6 +84,22 @@ NodeTest.test(
     await runtime.initialize();
     await runtime.startManaged("managed.example.com");
     NodeAssert.equal((await runtime.diagnostics("gemini")).phase, "connected");
+    NodeAssert.equal(
+      (await runtime.diagnostics("native-short")).mcpUrl,
+      "https://managed.example.com/mcp/native",
+    );
+    NodeAssert.equal(
+      (await runtime.diagnostics("grouped-short")).mcpUrl,
+      "https://managed.example.com/mcp/grouped",
+    );
+    NodeAssert.equal(
+      (await runtime.createOAuthCode("approval-required", "native-short")).code,
+      "native-short-code",
+    );
+    NodeAssert.equal(
+      (await runtime.createOAuthCode("approval-required", "grouped-short")).code,
+      "grouped-short-code",
+    );
     NodeAssert.equal((await runtime.diagnostics("gemini-v2")).phase, "connected");
     NodeAssert.equal(
       (await runtime.diagnostics("gemini-v2")).mcpUrl,
@@ -154,7 +178,9 @@ NodeTest.test(
         close: async () => {},
       }),
       createController: async (o) => {
-        const grouped = o.credentialFolder.endsWith("relay-grouped");
+        const grouped =
+          o.credentialFolder.endsWith("relay-grouped") ||
+          o.credentialFolder.endsWith("relay-grouped-short");
         if (grouped) seen.push(o.groupIds);
         let phase = "stopped";
         return {
@@ -188,7 +214,11 @@ NodeTest.test(
     t.after(() => next.close());
     NodeAssert.deepEqual((await next.toolGroups()).selected, ["workspace", "task"]);
     await next.startManaged("fixture.example.com");
-    NodeAssert.deepEqual(seen.at(-1), ["workspace", "task"]);
+    NodeAssert.equal(seen.length, 2);
+    NodeAssert.deepEqual(seen, [
+      ["workspace", "task"],
+      ["workspace", "task"],
+    ]);
     await next.stopManaged();
   },
 );

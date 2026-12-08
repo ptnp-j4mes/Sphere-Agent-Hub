@@ -5,25 +5,35 @@ import * as NodePath from "node:path";
 import * as NodeOS from "node:os";
 import * as NodeCrypto from "node:crypto";
 import * as NodeChildProcess from "node:child_process";
-import { domain, secret, tenantScope } from "./protocol.mjs";
+import {
+  domain,
+  secret,
+  tenantScope,
+  shortNativeProfiles,
+  hostedNativeScope,
+} from "./protocol.mjs";
 import { readCredential } from "./device.mjs";
 import { privateFolder, atomicJSON } from "./native-gateway.mjs";
 import { adoptLocalDevice } from "./registry-sqlite.mjs";
 import { createRelay } from "./relay.mjs";
 
 export function profileFolder(baseDir, profile) {
-  if (!["native", "gemini", "grouped", "gemini-v2"].includes(profile))
+  if (
+    !["native", "gemini", "grouped", "gemini-v2", "native-short", "grouped-short"].includes(profile)
+  )
     throw Error("Unsupported MCP profile");
   return NodePath.join(
     baseDir,
     "agent-hub",
-    profile === "native"
-      ? "relay"
-      : profile === "grouped"
-        ? "relay-grouped"
-        : profile === "gemini-v2"
-          ? "relay-gemini-v2"
-          : "relay-gemini",
+    Object.hasOwn(shortNativeProfiles, profile)
+      ? "relay-" + profile
+      : profile === "native"
+        ? "relay"
+        : profile === "grouped"
+          ? "relay-grouped"
+          : profile === "gemini-v2"
+            ? "relay-gemini-v2"
+            : "relay-gemini",
   );
 }
 async function ensureDevice(baseDir, host, profile) {
@@ -40,21 +50,27 @@ async function ensureDevice(baseDir, host, profile) {
       id: NodeCrypto.randomUUID(),
       key: secret(),
       scope: tenantScope(
-        "/" +
-          (profile === "native"
-            ? "desktop01"
-            : profile === "grouped"
-              ? "native-grouped-v1"
-              : profile === "gemini-v2"
-                ? "gemini-static-v2"
-                : "gemini-root-v1") +
-          "/" +
-          secret(),
+        Object.hasOwn(shortNativeProfiles, profile)
+          ? shortNativeProfiles[profile].prefix + secret()
+          : "/" +
+              (profile === "native"
+                ? "desktop01"
+                : profile === "grouped"
+                  ? "native-grouped-v1"
+                  : profile === "gemini-v2"
+                    ? "gemini-static-v2"
+                    : "gemini-root-v1") +
+              "/" +
+              secret(),
       ),
     };
     await atomicJSON(file, d);
   }
   if (d.host !== host) throw Error("Existing device hostname differs. Use its enrolled host.");
+  if (Object.hasOwn(shortNativeProfiles, profile)) {
+    hostedNativeScope(profile, d.scope);
+    return d;
+  }
   if (
     !d.scope ||
     (profile === "gemini"
@@ -63,7 +79,9 @@ async function ensureDevice(baseDir, host, profile) {
         ? !d.scope.startsWith("/native-grouped-v1/")
         : profile === "gemini-v2"
           ? !d.scope.startsWith("/gemini-static-v2/")
-          : /^\/(?:gemini(?:-root)?-v1|gemini-static-v2|native-grouped-v1)\//.test(d.scope))
+          : /^\/(?:gemini(?:-root)?-v1|gemini-static-v2|native-grouped-v1|native-root-v1|native-grouped-root-v1)\//.test(
+              d.scope,
+            ))
   )
     throw Error("Existing device is not compatible with the managed relay profile");
   return d;
@@ -152,6 +170,10 @@ export async function createManagedRelay({ baseDir, host, launchTunnel = launchN
   const native = await ensureDevice(baseDir, host, "native");
   const gemini = await ensureDevice(baseDir, host, "gemini");
   const geminiV2 = await ensureDevice(baseDir, host, "gemini-v2");
+  const nativeShort = await ensureDevice(baseDir, host, "native-short");
+  const groupedShort = await ensureDevice(baseDir, host, "grouped-short");
+  await adoptLocalDevice(folder, host, nativeShort);
+  await adoptLocalDevice(folder, host, groupedShort);
   await adoptLocalDevice(folder, host, native);
   await adoptLocalDevice(folder, host, gemini);
   await adoptLocalDevice(folder, host, geminiV2);
@@ -164,6 +186,8 @@ export async function createManagedRelay({ baseDir, host, launchTunnel = launchN
     multiUser: true,
     rootScope: gemini.scope,
     geminiV2Scope: geminiV2.scope,
+    nativeShortScope: nativeShort.scope,
+    groupedShortScope: groupedShort.scope,
     logger: () => {},
   });
   let tunnel;

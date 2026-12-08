@@ -1,6 +1,6 @@
 import { BrowserWindow, ipcMain, dialog, safeStorage } from "electron";
-import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
 import { createHarness, withDeadline } from "./controller.mjs";
 import {
   historyList,
@@ -18,8 +18,8 @@ import { loopbackPort } from "../remote/native-gateway.mjs";
 import { domain } from "../remote/protocol.mjs";
 import { normalizeGroupIds } from "../remote/tool-groups.mjs";
 import { configure as configureBridge, status as bridgeStatus } from "../dc-bridge/state.mjs";
-const here = path.dirname(fileURLToPath(import.meta.url));
-const url = pathToFileURL(path.join(here, "harness.html")).href;
+const here = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
+const url = NodeURL.pathToFileURL(NodePath.join(here, "harness.html")).href;
 const channel = "t3-standalone-harness:action";
 const integratedChannel = "desktop:agent-manager";
 export function createHarnessPanel(options) {
@@ -30,16 +30,16 @@ export function createHarnessPanel(options) {
     registered = false,
     integratedRegistered = false;
   const selectedRoots = new WeakMap();
-  const runtimeDir = path.join(options.baseDir, "agent-hub", "claude-runtime");
+  const runtimeDir = NodePath.join(options.baseDir, "agent-hub", "claude-runtime");
   const get = () =>
     controller
       ? Promise.resolve(controller)
       : (loading ??
         (loading = createHarness({
-          folder: path.join(options.baseDir, "agent-hub", "harness"),
+          folder: NodePath.join(options.baseDir, "agent-hub", "harness"),
           runtimeDir,
-          dcRuntimeDir: path.join(options.baseDir, "agent-hub", "runtime-v3"),
-          dcArchive: path.join(here, "..", "runtime.tar.gz"),
+          dcRuntimeDir: NodePath.join(options.baseDir, "agent-hub", "runtime-v3"),
+          dcArchive: NodePath.join(here, "..", "runtime.tar.gz"),
           authorizeFullAccess: hasLiveFullAccess,
           authorizeRemoteSession: (id) => hasLiveClient(id, false),
           seal: (key) => {
@@ -57,8 +57,8 @@ export function createHarnessPanel(options) {
           .finally(() => {
             loading = null;
           })));
-  const bridgeFolder = path.join(options.baseDir, "agent-hub", "dc-bridge");
-  const bridgeCli = path.join(here, "..", "dc-bridge", "cli.mjs");
+  const bridgeFolder = NodePath.join(options.baseDir, "agent-hub", "dc-bridge");
+  const bridgeCli = NodePath.join(here, "..", "dc-bridge", "cli.mjs");
   const shellQuote = (value) => "'" + String(value).replaceAll("'", "'\\''") + "'";
   const bridgeCommand = () =>
     "ELECTRON_RUN_AS_NODE=1 " +
@@ -223,7 +223,7 @@ export function createHarnessPanel(options) {
         // does not change the existing Native MCP or Harness grant.
         // Trusted desktop UI can inspect the local device's history across enrolled clients.
         // No equivalent cross-owner MCP operation is exposed.
-        const historyFolder = path.join(options.baseDir, "agent-hub", "harness");
+        const historyFolder = NodePath.join(options.baseDir, "agent-hub", "harness");
         if (operation === "conversation-list")
           return {
             ok: true,
@@ -297,7 +297,11 @@ export function createHarnessPanel(options) {
         // Reuse the native controller: no renderer-supplied endpoint, bearer or scopes.
         const pairingProfile = () => {
           const profile = params.profile ?? "native";
-          if (!["native", "gemini", "grouped", "gemini-v2"].includes(profile))
+          if (
+            !["native", "gemini", "grouped", "gemini-v2", "native-short", "grouped-short"].includes(
+              profile,
+            )
+          )
             throw Error("Unsupported MCP profile");
           return profile;
         };
@@ -921,7 +925,7 @@ export function createHarnessPanel(options) {
       minHeight: 620,
       show: false,
       webPreferences: {
-        preload: path.join(here, "harness-preload.cjs"),
+        preload: NodePath.join(here, "harness-preload.cjs"),
         sandbox: true,
         contextIsolation: true,
         nodeIntegration: false,
@@ -957,7 +961,7 @@ export function createHarnessPanel(options) {
     w.once("ready-to-show", () => {
       if (!w.isDestroyed()) w.show();
     });
-    await w.loadFile(path.join(here, "harness.html"));
+    await w.loadFile(NodePath.join(here, "harness.html"));
     if (!w.isDestroyed()) w.webContents.send("t3-standalone-harness:section", section);
   }
   return {

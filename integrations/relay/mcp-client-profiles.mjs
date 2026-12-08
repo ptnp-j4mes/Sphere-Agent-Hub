@@ -6,7 +6,7 @@ export const profileForScope = (scope) =>
     ? "gemini-v1"
     : scope.startsWith("/gemini-static-v2/")
       ? "gemini-v2"
-      : scope.startsWith("/native-grouped-v1/")
+      : scope.startsWith("/native-grouped-v1/") || scope.startsWith("/native-grouped-root-v1/")
         ? "native-grouped-v1"
         : "native";
 const text = (description) => ({ type: "string", description });

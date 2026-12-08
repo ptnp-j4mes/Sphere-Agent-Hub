@@ -391,3 +391,122 @@ NodeTest.test(
     NodeAssert.equal((await call(relay.port, "/mcp/v2")).status, 404);
   },
 );
+
+for (const [tenant, resourcePath, scopeOption, otherPath] of [
+  ["native-root-v1", "/mcp/native", "nativeShortScope", "/mcp/grouped"],
+  ["native-grouped-root-v1", "/mcp/grouped", "groupedShortScope", "/mcp/native"],
+]) {
+  NodeTest.test(
+    `short ${resourcePath} reaches its dedicated gateway, preserves exact OAuth metadata and refuses other routes`,
+    async (t) => {
+      const folder = await NodeFSP.mkdtemp(
+        NodePath.join(NodeOS.tmpdir(), "t3-native-short-route-"),
+      );
+      const state = NodePath.join(folder, "registry");
+      await privateFolder(state);
+      const v2 = await enrollUser(state, host, await issueUser(state, host, tenant));
+      const old = await enrollUser(state, host, await issueUser(state, host, "desktop01"));
+      await NodeAssert.rejects(
+        createRelay({ host, state, port: 0, multiUser: true, [scopeOption]: old.scope }),
+        /dedicated enrollment/,
+      );
+      const relay = await createRelay({
+        host,
+        state,
+        port: 0,
+        multiUser: true,
+        [scopeOption]: v2.scope,
+        logger: () => {},
+      });
+      const backend = NodeHttp.createServer((req, res) => {
+        const issuer = "https://" + req.headers.host;
+        const data =
+          req.url === "/.well-known/oauth-authorization-server"
+            ? {
+                issuer,
+                authorization_endpoint: issuer + "/oauth/mcp/authorize",
+                registration_endpoint: issuer + "/oauth/mcp/register",
+                token_endpoint: issuer + "/oauth/mcp/token",
+              }
+            : { resource: issuer + "/mcp", authorization_servers: [issuer] };
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify(data));
+      });
+      let controller;
+      t.after(async () => {
+        await controller?.close();
+        await relay.close();
+        backend.closeAllConnections();
+        if (backend.listening) await new Promise((r) => backend.close(r));
+        await NodeFSP.rm(folder, { recursive: true, force: true });
+      });
+      await new Promise((r) => backend.listen(0, "127.0.0.1", r));
+      const dir = NodePath.join(folder, "agent-hub", "relay-short");
+      await privateFolder(dir);
+      await atomicJSON(NodePath.join(dir, "credential.json"), v2);
+      controller = await createNativeController({
+        baseDir: folder,
+        credentialFolder: dir,
+        backend: async () => "http://127.0.0.1:" + backend.address().port + "/",
+        bearer: async () => {
+          throw Error("Fixture must never request a local admin credential");
+        },
+        connect: (opts) =>
+          connectDevice({
+            ...opts,
+            relayURL: "ws://127.0.0.1:" + relay.port + "/device/connect",
+            allowTestLoopback: true,
+          }),
+      });
+      await controller.start();
+      const deadline = Date.now() + 5000;
+      while (controller.state().phase !== "connected" && Date.now() < deadline)
+        await new Promise((r) => setTimeout(r, 25));
+      NodeAssert.equal(controller.state().phase, "connected");
+      NodeAssert.equal(controller.state().mcpUrl, origin + resourcePath);
+      const canonical = await call(
+        relay.port,
+        "/.well-known/oauth-authorization-server" + resourcePath,
+      );
+      const alias = await call(
+        relay.port,
+        resourcePath + "/.well-known/oauth-authorization-server",
+      );
+      NodeAssert.equal(canonical.status, 200);
+      NodeAssert.equal(alias.status, 200);
+      NodeAssert.deepEqual(alias.result, canonical.result);
+      NodeAssert.equal(canonical.result.issuer, origin + resourcePath);
+      NodeAssert.equal(canonical.result.token_endpoint, origin + resourcePath + "/oauth/mcp/token");
+      const resource = await call(
+        relay.port,
+        "/.well-known/oauth-protected-resource" + resourcePath,
+      );
+      NodeAssert.equal(resource.status, 200);
+      NodeAssert.deepEqual(resource.result, {
+        resource: origin + resourcePath,
+        authorization_servers: [origin + resourcePath],
+      });
+      const anon = await call(relay.port, resourcePath, "POST", rpc("initialize"));
+      NodeAssert.equal(anon.status, 401);
+      NodeAssert.equal(
+        anon.headers["www-authenticate"],
+        'Bearer resource_metadata="' +
+          origin +
+          "/.well-known/oauth-protected-resource" +
+          resourcePath +
+          '"',
+      );
+      for (const path of [
+        v2.scope,
+        "/mcp",
+        resourcePath + "/oauth/mcp/decision",
+        resourcePath + "/api/settings",
+        otherPath,
+      ])
+        NodeAssert.equal((await call(relay.port, path)).status, 404, path);
+      NodeAssert.equal((await call(relay.port, old.scope)).status, 503);
+      await revokeUser(state, tenant);
+      NodeAssert.equal((await call(relay.port, resourcePath)).status, 404);
+    },
+  );
+}

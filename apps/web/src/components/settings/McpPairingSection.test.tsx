@@ -112,7 +112,7 @@ it("requests only the selected supervised scope, reveals an expiring code, copie
   });
   expect(run).toHaveBeenCalledWith("manager", {
     operation: "native-pairing-code",
-    params: { access: "approval-required" },
+    params: { access: "approval-required", profile: "native-short" },
   });
   expect(
     renderer.root
@@ -272,4 +272,76 @@ it("keeps the v1 profile and pairs the versioned static Gemini v2 endpoint separ
     operation: "native-pairing-code",
     params: { profile: "gemini-v2", access: "read-only" },
   });
+});
+
+it("saves a validated custom copy URL per profile, persists it on remount, and restores the real default", async () => {
+  const values = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => values.set(key, value),
+    removeItem: (key: string) => values.delete(key),
+  });
+  const writeText = vi.fn(async () => {});
+  vi.stubGlobal("navigator", { clipboard: { writeText } });
+  const run = vi.fn(async (_action: string, input?: Record<string, unknown>) => {
+    const profile = (input?.params as { profile?: string })?.profile;
+    return {
+      ok: true,
+      data: {
+        paired: true,
+        pending: 0,
+        phase: "stopped",
+        host: "fixture.example.com",
+        mcpUrl:
+          "https://fixture.example.com/mcp/" + (profile === "grouped-short" ? "grouped" : "native"),
+      },
+    };
+  });
+  const report = vi.fn();
+  const field = () =>
+    renderer.root
+      .findAllByProps({ "aria-label": "Profile MCP URL" })
+      .find((x) => x.type === "input")!;
+  const select = async (value: string) =>
+    act(async () =>
+      renderer.root
+        .findByProps({ "aria-label": "MCP client profile" })
+        .props.onChange({ target: { value } }),
+    );
+  const type = async (value: string) =>
+    act(async () => field().props.onChange({ target: { value } }));
+  await act(async () => {
+    renderer = create(<McpPairingSection run={run} report={report} />);
+  });
+  expect(field().props.value).toBe("https://fixture.example.com/mcp/native");
+  expect(button("Save URL").props.disabled).toBe(true);
+  for (const bad of [
+    "http://fixture.example.com/mcp",
+    "https://user:pass@fixture.example.com/mcp",
+    "https://fixture.example.com/mcp?token=x",
+    "https://fixture.example.com/mcp#fragment",
+  ]) {
+    await type(bad);
+    expect(button("Save URL").props.disabled).toBe(true);
+    expect(button("Copy MCP URL").props.disabled).toBe(true);
+  }
+  await type("https://custom.example.com/mcp/native");
+  await act(async () => button("Save URL").props.onClick());
+  await act(async () => button("Copy MCP URL").props.onClick());
+  expect(writeText).toHaveBeenCalledWith("https://custom.example.com/mcp/native");
+  await select("grouped-short");
+  expect(field().props.value).toBe("https://fixture.example.com/mcp/grouped");
+  await select("native-short");
+  expect(field().props.value).toBe("https://custom.example.com/mcp/native");
+  await act(async () => renderer.unmount());
+  await act(async () => {
+    renderer = create(<McpPairingSection run={run} report={report} />);
+  });
+  expect(field().props.value).toBe("https://custom.example.com/mcp/native");
+  await act(async () => button("Reset default").props.onClick());
+  expect(field().props.value).toBe("https://fixture.example.com/mcp/native");
+  expect(values.size).toBe(0);
+  expect(run.mock.calls.every(([, input]) => input?.operation === "native-pairing-status")).toBe(
+    true,
+  );
 });

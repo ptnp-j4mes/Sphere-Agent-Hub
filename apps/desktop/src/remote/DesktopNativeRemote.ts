@@ -1,7 +1,13 @@
 import type { IpcMainInvokeEvent, WebContents } from "electron";
 import * as NodeURL from "node:url";
 
-type McpClientProfile = "native" | "gemini" | "grouped" | "gemini-v2";
+type McpClientProfile =
+  | "native"
+  | "gemini"
+  | "grouped"
+  | "gemini-v2"
+  | "native-short"
+  | "grouped-short";
 interface NativeRemoteOptions {
   readonly modulePath: string;
   readonly harnessModulePath: string;

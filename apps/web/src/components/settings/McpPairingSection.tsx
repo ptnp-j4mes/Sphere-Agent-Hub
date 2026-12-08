@@ -5,7 +5,46 @@ import { Badge } from "../ui/badge";
 import { Input } from "../ui/input";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 
-type Profile = "native" | "gemini" | "grouped" | "gemini-v2";
+const profiles = [
+  "native-short",
+  "grouped-short",
+  "gemini",
+  "gemini-v2",
+  "native",
+  "grouped",
+] as const;
+type Profile = (typeof profiles)[number];
+const urlPreferenceKey = (profile: Profile) => `t3.mcp-pairing.url.v1.${profile}`;
+const defaultPaths: Partial<Record<Profile, string>> = {
+  "native-short": "/mcp/native",
+  "grouped-short": "/mcp/grouped",
+  gemini: "/mcp",
+  "gemini-v2": "/mcp/v2",
+};
+function validMcpUrl(value: string): boolean {
+  if (value.length > 2048 || !value.startsWith("https://") || /[\s\\]/.test(value)) return false;
+  try {
+    const url = new URL(value);
+    return (
+      !!url.hostname &&
+      !url.username &&
+      !url.password &&
+      !url.search &&
+      !url.hash &&
+      value === url.origin + url.pathname
+    );
+  } catch {
+    return false;
+  }
+}
+function readSavedUrl(profile: Profile): string {
+  try {
+    const saved = localStorage.getItem(urlPreferenceKey(profile)) ?? "";
+    return validMcpUrl(saved) ? saved : "";
+  } catch {
+    return "";
+  }
+}
 type Status = {
   paired: boolean;
   phase: string;
@@ -22,7 +61,9 @@ type Props = {
 };
 
 export function McpPairingSection({ run, report }: Props) {
-  const [profile, setProfile] = useState<Profile>("native");
+  const [profile, setProfile] = useState<Profile>("native-short");
+  const [savedUrl, setSavedUrl] = useState(() => readSavedUrl("native-short"));
+  const [urlDraft, setUrlDraft] = useState<string | null>(null);
   const [host, setHost] = useState("");
   const [status, setStatus] = useState<Status | null>(null);
   const [access, setAccess] = useState("read-only");
@@ -133,10 +174,41 @@ export function McpPairingSection({ run, report }: Props) {
     }
   };
 
-  const copyUrl = async () => {
-    if (!status?.mcpUrl) return;
+  const path = defaultPaths[profile];
+  const prospective =
+    path && /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(host.trim())
+      ? `https://${host.trim().toLowerCase()}${path}`
+      : "";
+  const defaultUrl = status?.mcpUrl || prospective;
+  const effectiveUrl = savedUrl || defaultUrl;
+  const displayedUrl = urlDraft ?? effectiveUrl;
+  const urlDirty = displayedUrl !== effectiveUrl;
+  const saveUrl = () => {
+    const next = displayedUrl.trim();
+    if (!validMcpUrl(next)) return;
     try {
-      await navigator.clipboard.writeText(status.mcpUrl);
+      localStorage.setItem(urlPreferenceKey(profile), next);
+      setSavedUrl(next);
+      setUrlDraft(null);
+      setMessage("MCP URL saved for this profile.");
+    } catch {
+      setMessage("Could not save MCP URL. Try again.");
+    }
+  };
+  const resetUrl = () => {
+    try {
+      localStorage.removeItem(urlPreferenceKey(profile));
+      setSavedUrl("");
+      setUrlDraft(null);
+      setMessage("Default MCP URL restored.");
+    } catch {
+      setMessage("Could not reset MCP URL. Try again.");
+    }
+  };
+  const copyUrl = async () => {
+    if (!effectiveUrl || urlDirty) return;
+    try {
+      await navigator.clipboard.writeText(effectiveUrl);
       if (live.current) setMessage("MCP URL copied.");
     } catch {
       if (live.current) setMessage("Clipboard unavailable. Copy the MCP URL manually.");
@@ -199,46 +271,91 @@ export function McpPairingSection({ run, report }: Props) {
             value={profile}
             disabled={busy}
             onChange={(event) => {
-              setProfile(
-                event.target.value === "gemini-v2"
-                  ? "gemini-v2"
-                  : event.target.value === "gemini"
-                    ? "gemini"
-                    : event.target.value === "grouped"
-                      ? "grouped"
-                      : "native",
-              );
+              const next = profiles.find((value) => value === event.target.value);
+              if (!next) return;
+              setProfile(next);
+              setSavedUrl(readSavedUrl(next));
+              setUrlDraft(null);
               setStatus(null);
               setApproval(null);
               setMessage("");
             }}
             className="min-h-8 w-full rounded-lg border border-input bg-background px-2 text-sm text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring dark:bg-input/32"
           >
-            <option value="native">Native Full — ChatGPT / standard MCP</option>
-            <option value="grouped">Native Grouped — compact MCP catalog</option>
+            <option value="native-short">Native Full — ChatGPT / standard MCP (/mcp/native)</option>
+            <option value="grouped-short">
+              Native Grouped — compact MCP catalog (/mcp/grouped)
+            </option>
             <option value="gemini">Gemini v1 — compatibility (4 tools)</option>
             <option value="gemini-v2">Gemini v2 — static catalog (15 tools)</option>
+            <option value="native">Native Full — legacy scoped URL</option>
+            <option value="grouped">Native Grouped — legacy scoped URL</option>
           </select>
         </label>
-        {status?.mcpUrl && (
-          <div className="space-y-1.5">
-            <label className="block space-y-1.5 text-sm font-medium">
-              <span>MCP server URL</span>
-              <Input nativeInput aria-label="Profile MCP URL" readOnly value={status.mcpUrl} />
-            </label>
-            <Button size="sm" variant="outline" onClick={() => void copyUrl()}>
+        <div className="space-y-1.5">
+          <label className="block space-y-1.5 text-sm font-medium">
+            <span>MCP server URL</span>
+            <Input
+              nativeInput
+              aria-label="Profile MCP URL"
+              value={displayedUrl}
+              placeholder="https://your-domain.example/mcp"
+              autoComplete="off"
+              spellCheck={false}
+              disabled={busy}
+              onChange={(event) => setUrlDraft(event.target.value)}
+            />
+          </label>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              disabled={busy || !urlDirty || !validMcpUrl(displayedUrl.trim())}
+              onClick={saveUrl}
+            >
+              Save URL
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy || urlDirty || !effectiveUrl}
+              onClick={() => void copyUrl()}
+            >
               Copy MCP URL
             </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy || (!savedUrl && !urlDirty)}
+              onClick={resetUrl}
+            >
+              Reset default
+            </Button>
           </div>
-        )}
+          {urlDirty && (
+            <p className="text-xs text-muted-foreground">
+              {validMcpUrl(displayedUrl.trim())
+                ? "Unsaved URL changes."
+                : "Enter an HTTPS URL without credentials, query or fragment."}
+            </p>
+          )}
+          {savedUrl && savedUrl !== defaultUrl && (
+            <p className="text-xs text-muted-foreground">
+              Custom copy URL saved locally. Relay and OAuth still use the configured endpoint:{" "}
+              {defaultUrl || "not enrolled"}. A custom URL must already be routed to a compatible
+              server.
+            </p>
+          )}
+        </div>
         <p className="text-xs text-muted-foreground">
           {profile === "gemini-v2"
             ? "Uses /mcp/v2 with 15 fixed workspace and task inspection operations. Choose Supervised for jobs. Native Grouped remains separate; no generic dispatcher is exposed to Gemini."
             : profile === "gemini"
               ? "Uses the root /mcp endpoint and a compact tool catalog. Choose Supervised if you need to request source reads."
-              : profile === "grouped"
+              : profile === "grouped" || profile === "grouped-short"
                 ? "Separate Native endpoint with selected tool groups. Describe an operation to get its exact schema; calls use the original permissions. Not for Gemini Connected Apps."
-                : "Native clients retain the complete tool catalog and existing scoped endpoint."}
+                : profile === "native-short"
+                  ? "Uses /mcp/native on the app-managed relay with the full native catalog. Existing scoped clients remain available under the legacy profile."
+                  : "Native clients retain the complete tool catalog and existing scoped endpoint."}
         </p>
       </div>
       <SettingsRow
@@ -247,7 +364,7 @@ export function McpPairingSection({ run, report }: Props) {
             ? "Gemini v2 connection"
             : profile === "gemini"
               ? "Gemini connection"
-              : profile === "grouped"
+              : profile === "grouped" || profile === "grouped-short"
                 ? "Grouped connection"
                 : "Native Relay"
         }
@@ -295,7 +412,7 @@ export function McpPairingSection({ run, report }: Props) {
           >
             Create pairing code
           </Button>
-          {profile === "native" && (
+          {(profile === "native" || profile === "native-short") && (
             <Button
               size="sm"
               variant="outline"

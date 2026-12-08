@@ -438,7 +438,7 @@ Pairing. The existing Gemini v1 `/mcp` (four tools), Native Full and
 Native Grouped resources are unchanged. Connect v2 as a new app; select
 the same local OAuth scope when approving and explicitly grant the new
 session to the intended workspace. The existing single-active-grant
-policy is unchanged. Managed relay startup now probes all four profiles.
+policy is unchanged. Managed relay startup probes all enabled profiles.
 
 V2 uses a dedicated enrollment, resource, OAuth audience, and token
 ledger. Its issuer is `https://<host>/mcp/v2`. Both RFC 8414 and the
@@ -463,3 +463,26 @@ The catalog is not a guarantee of Google review approval or compatibility
 with the actual Gemini web client. Validate in Developer Mode and use
 the preserved v1 resource if discovery fails. Keep future changes on
 separate versioned resources.
+
+### App-managed short Native URLs
+
+The Connections panel now defaults to Native Full at `https://<host>/mcp/native`.
+Native Grouped is available at `https://<host>/mcp/grouped`. The app-managed
+relay enrolls both named routes independently, and retains the existing
+scoped Native Full and Native Grouped URLs under the legacy profiles.
+Gemini v1 (`/mcp`) and v2 (`/mcp/v2`) are unchanged. All six routes must pass
+readiness checks at managed startup.
+
+A short Native route has its own OAuth issuer, protected resource, private
+backend audience, and token ledger. Existing scoped OAuth sessions stay on
+their old routes; connect a new client to use a short route. Both Grouped
+profiles share the saved tool-group selection. Workspace permissions and
+local approval remain mandatory.
+
+The editable MCP server URL is a per-profile local copy preference. Save URL
+persists the validated HTTPS value, Copy MCP URL copies the saved value, and
+Reset default restores the actual generated endpoint. A custom value does
+not register a route, change an enrollment, change an OAuth audience, or
+start a tunnel. The configured endpoint remains visible when a custom URL
+is saved. A custom domain/path must be configured separately at the relay
+and its OAuth authority.

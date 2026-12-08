@@ -65,6 +65,25 @@ NodeTest.test(
     NodeAssert.match(v2.scope, /^\/gemini-static-v2\//);
     NodeAssert.notEqual(v2.key, root.key);
     NodeAssert.equal((await authenticateUser(registry, host, v2.key)).scope, v2.scope);
+    for (const [profile, path, prefix] of [
+      ["native-short", "/mcp/native", "/native-root-v1/"],
+      ["grouped-short", "/mcp/grouped", "/native-grouped-root-v1/"],
+    ]) {
+      const credential = await readCredential(
+        NodePath.join(profileFolder(home, profile), "credential.json"),
+      );
+      NodeAssert.ok(credential.scope.startsWith(prefix));
+      NodeAssert.notEqual(credential.key, native.key);
+      NodeAssert.equal(
+        (await authenticateUser(registry, host, credential.key)).scope,
+        credential.scope,
+      );
+      NodeAssert.equal(await get(path), 503);
+      NodeAssert.equal(await get("/.well-known/oauth-authorization-server" + path), 503);
+      NodeAssert.equal(await get(credential.scope), 404);
+      NodeAssert.equal(await get(path + "/api/settings"), 404);
+    }
+    NodeAssert.equal(await get(native.scope), 503);
     NodeAssert.equal(await get("/mcp/v2"), 503);
     NodeAssert.equal(await get("/.well-known/oauth-authorization-server/mcp/v2"), 503);
     NodeAssert.equal(await get("/mcp/v2/.well-known/oauth-authorization-server"), 503);
