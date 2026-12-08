@@ -117,8 +117,15 @@ try {
   });
   NodeAssert.equal(wrongHost, 421, "Unexpected Host must be rejected by ingress");
   NodeAssert.equal(forwarded, before);
+  const root = await get("/");
+  NodeAssert.equal(root.status, mode === "pair" ? 303 : 404);
+  if (mode === "pair") {
+    NodeAssert.equal(root.headers.get("location"), "https://access-dev.example.com/portal/login");
+    NodeAssert.equal(root.headers.get("set-cookie"), null);
+    NodeAssert.equal(root.headers.get("cache-control"), "no-store");
+  }
+  NodeAssert.equal(forwarded, before, "Root navigation must not reach a device");
   for (const path of [
-    "/",
     "/healthz",
     "/readyz",
     "/metrics",
