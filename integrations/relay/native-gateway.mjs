@@ -399,6 +399,26 @@ export async function createNativeGateway({
     const now = Date.now();
     for (const [id, p] of pending) if (p.expires <= now) pending.delete(id);
   }
+  // Full Access is opt-in only for an exact, named Native endpoint and a
+  // pending ChatGPT OAuth callback. Gemini Web retains its static read contract.
+  // The locally issued code is bound to that one approval ticket in memory.
+  const eligibleFullAccess = (p) =>
+    !!p &&
+    !gemini &&
+    (scope.startsWith("/native-root-v1/") || scope.startsWith("/native-grouped-root-v1/")) &&
+    callbackOK(p.auth.redirect_uri) &&
+    new URL(p.auth.redirect_uri).host === "chatgpt.com";
+  function fullAccessTicket() {
+    cleanupPending();
+    if (pending.size !== 1) return null;
+    const [ticket, approval] = pending.entries().next().value;
+    return eligibleFullAccess(approval) ? ticket : null;
+  }
+  function bindFullAccessCode(ticket, code) {
+    if (fullAccessTicket() !== ticket || typeof code !== "string" || !code || code.length > 512)
+      throw Error("Pending Full Access sign-in changed");
+    pending.get(ticket).fullAccessCodeHash = tokenHash(code);
+  }
   let localOrigin;
   async function publicRequest(req, res) {
     if (!route(req.method, req.url)) return send(res, 404, "Not exposed");
@@ -670,7 +690,11 @@ export async function createNativeGateway({
           esc(ticket) +
           "'><input type='hidden' name='csrf' value='" +
           esc(p.csrf) +
-          "'><label>Access <select name='access'><option value='read-only'>Read only</option><option value='approval-required'>Supervised (requires approval)</option></select></label><label>Local pairing code <input type='password' name='code' autocomplete='off' required maxlength='512'></label><button name='decision' value='approve'>Approve</button> <button name='decision' value='deny' formnovalidate>Reject</button></form>",
+          "'><label>Access <select name='access'><option value='read-only'>Read only</option><option value='approval-required'>Supervised (requires approval)</option>" +
+          (fullAccessTicket() === ticket
+            ? "<option value='full-access'>Full Access (trusted client only)</option>"
+            : "") +
+          "</select></label><label>Local pairing code <input type='password' name='code' autocomplete='off' required maxlength='512'></label><button name='decision' value='approve'>Approve</button> <button name='decision' value='deny' formnovalidate>Reject</button></form>",
         200,
         // Preserve Origin on same-origin browser form POSTs, without sending
         // the local approval URL (ticket) to any external origin.
@@ -686,9 +710,12 @@ export async function createNativeGateway({
     if (f.decision === "deny") decision = { _tag: "deny" };
     else if (
       f.decision === "approve" &&
-      ["read-only", "approval-required"].includes(f.access) &&
       f.code?.length > 0 &&
-      f.code.length <= 512
+      f.code.length <= 512 &&
+      (["read-only", "approval-required"].includes(f.access) ||
+        (f.access === "full-access" &&
+          fullAccessTicket() === f.ticket &&
+          equal(p.fullAccessCodeHash, tokenHash(f.code))))
     )
       decision = { _tag: "pairing-code", access: f.access, code: f.code };
     else return send(res, 400, "Invalid approval");
@@ -769,6 +796,8 @@ export async function createNativeGateway({
       publicPort: p,
       approvalPort: l,
       close,
+      fullAccessTicket,
+      bindFullAccessCode,
       pending: () => {
         cleanupPending();
         return pending.size;

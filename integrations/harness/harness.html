@@ -90,13 +90,14 @@
           <div class="actions">
             <button id="grant">Supervised access</button
             ><button id="grant-full-access">Full Access</button
-            ><button id="revoke" class="secondary">Revoke</button
+            ><button id="revoke-selected" class="secondary">Revoke selected</button
+            ><button id="revoke" class="secondary">Revoke all</button
             ><button id="close-dc" class="secondary">Close DC session</button>
           </div>
           <p class="hint">
             Supervised access requires per-operation approval. Full Access runs requests and shares
-            results automatically for one trusted Full Access OAuth client. Revoke at any time. Full
-            Access resets when T3 exits or restarts.
+            results automatically for each explicitly granted Full Access OAuth client. Revoke at
+            any time. Full Access resets when T3 exits or restarts.
           </p>
         </section>
       </aside>

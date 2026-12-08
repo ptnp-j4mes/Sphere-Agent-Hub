@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import { randomUUID } from "node:crypto";
-import { atomicJSON, existingFile } from "./store.mjs";
+import { atomicJSON, existingFile, grantViews, accessMode } from "./store.mjs";
 import {
   readPrivateJson,
   taskOperation,
@@ -67,7 +67,7 @@ export async function managerAction(controller, operation, input = {}, options =
     if (!cfg?.root) throw Error("Choose and save a workspace first");
     const owners = new Set(
       [
-        cfg.remoteSession,
+        ...grantViews(cfg).map((g) => g.remoteSession),
         ...(await controller.store.list()).filter((j) => j.root === cfg.root).map((j) => j.owner),
       ].filter(Boolean),
     );
@@ -173,7 +173,13 @@ export async function managerAction(controller, operation, input = {}, options =
             grantActive: !!cfg?.remoteSession,
             grantLive:
               Array.isArray(clients) && cfg?.remoteSession
-                ? clients.some((c) => c.id === cfg.remoteSession)
+                ? grantViews(cfg).every((g) =>
+                    clients.some(
+                      (c) =>
+                        c.id === g.remoteSession &&
+                        (accessMode(g) !== "full-access" || c.fullAccess === true),
+                    ),
+                  )
                 : null,
           },
           workspaceConfigured: !!root,
@@ -210,7 +216,7 @@ export async function managerAction(controller, operation, input = {}, options =
         const owners = [
           ...new Set(
             [
-              cfg?.remoteSession,
+              ...grantViews(cfg).map((g) => g.remoteSession),
               ...(await controller.store.list()).filter((j) => j.root === root).map((j) => j.owner),
             ].filter(Boolean),
           ),

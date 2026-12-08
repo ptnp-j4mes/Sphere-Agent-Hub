@@ -1,7 +1,7 @@
 /** Host-only operational snapshot. Never include request payloads, paths,
  * owner identifiers, provider errors, file content, or model outputs. */
 import { AGENT_OPERATIONS } from "./agent-runtime.mjs";
-import { autoJob, accessMode } from "./store.mjs";
+import { autoJob, accessMode, grantConfig, grantViews } from "./store.mjs";
 import { historyCallMetrics, agentProgressMetadata } from "./conversation-history.mjs";
 const RUNNING = new Set([
   "planning",
@@ -113,9 +113,8 @@ function row(job, cfg, now) {
     operation: OPS.has(job.agentRequest?.operation) ? job.agentRequest.operation : null,
     accessMode: job.automationId ? "full-access" : "approval-required",
     currentGrant:
-      !!cfg?.remoteSession &&
-      job.owner === cfg.remoteSession &&
-      job.profile === cfg.profile &&
+      !!grantConfig(cfg, job.owner) &&
+      job.profile === grantConfig(cfg, job.owner)?.profile &&
       (!job.automationId || autoJob(job, cfg)),
     recoveryState: RECOVERY.has(job.recoveryState) ? job.recoveryState : null,
     reason: reason(job),
@@ -133,14 +132,16 @@ function row(job, cfg, now) {
 export function collectJournal(jobs, cfg, capacity, now = Date.now()) {
   const scope = cfg?.root
     ? cfg.remoteSession
-      ? "current-session"
+      ? grantViews(cfg).length > 1
+        ? "current-sessions"
+        : "current-session"
       : "local-workspace"
     : "no-workspace";
   const scoped = jobs.filter(
     (j) =>
       cfg?.root &&
       j.root === cfg.root &&
-      (!cfg.remoteSession || j.owner === cfg.remoteSession) &&
+      (!cfg.remoteSession || !!grantConfig(cfg, j.owner)) &&
       ID.test(j.id),
   );
   const rows = scoped
@@ -308,15 +309,21 @@ function oauthEvidence(raw, cfg, now) {
   const rows = Array.isArray(raw)
     ? raw.filter((c) => typeof c?.id === "string" && Date.parse(c.expiresAt) > now)
     : null;
-  const session = rows?.find((c) => c.id === cfg?.remoteSession);
-  const full = accessMode(cfg) === "full-access";
-  const live = !!session && (!full || session.fullAccess === true);
+  const grants = grantViews(cfg);
+  const sessions = grants.map((g) =>
+    rows?.find(
+      (c) => c.id === g.remoteSession && (accessMode(g) !== "full-access" || c.fullAccess === true),
+    ),
+  );
+  const full = grants.length > 0 && grants.every((g) => accessMode(g) === "full-access");
+  const live = granted && sessions.every(Boolean);
+  const earliest = live ? sessions.map((s) => s.expiresAt).sort()[0] : null;
   return {
     state: !rows ? "unknown" : !granted ? "not-granted" : live ? "granted" : "invalid-grant",
     grantActive: granted,
     grantLive: rows ? (granted ? live : null) : null,
     accessMode: granted ? (full ? "full-access" : "approval-required") : null,
-    expiresAt: live ? iso(session.expiresAt) : null,
+    expiresAt: live ? iso(earliest) : null,
     activeClients: rows?.length ?? null,
   };
 }
@@ -333,6 +340,10 @@ export async function observeRuntime(controller, cfg, options = {}) {
   for (const key of ["root", "profile", "remoteSession", "fullAccessGrant", "accessMode"])
     if (current?.[key] !== cfg?.[key])
       throw Error("Workspace or grant changed; refresh diagnostics.");
+  if (
+    JSON.stringify(current?.additionalGrants ?? []) !== JSON.stringify(cfg?.additionalGrants ?? [])
+  )
+    throw Error("Workspace or grant changed; refresh diagnostics.");
   const now = Date.now(),
     backend = backendEvidence(rawBackend),
     relay = relayEvidence(rawRelay),

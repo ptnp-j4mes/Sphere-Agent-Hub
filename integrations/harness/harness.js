@@ -53,6 +53,12 @@ function runtimeFields() {
   el("runtime").textContent =
     mode === "mcp-driven" ? "MCP Driven / No model calls" : "Optional model runtime";
 }
+function activeGrants(config) {
+  return (
+    config?.remoteGrants ??
+    (config?.remoteSession ? [{ id: config.remoteSession, accessMode: config.accessMode }] : [])
+  );
+}
 function renderJob(j) {
   job = j;
   el("detail").hidden = !j;
@@ -153,8 +159,7 @@ function renderJob(j) {
   el("resume").disabled =
     busy ||
     !!state?.active ||
-    state?.config?.accessMode !== "full-access" ||
-    state?.config?.remoteSession !== j.owner;
+    !activeGrants(state?.config).some((g) => g.id === j.owner && g.accessMode === "full-access");
   el("ack-recovery").hidden =
     !["needs_reapproval", "needs_reconciliation"].includes(j.recoveryState) ||
     typeof j.revision !== "number";
@@ -185,12 +190,14 @@ function render(s) {
     initialized = true;
   }
   runtimeFields();
-  el("grant-status").textContent = s.config?.remoteSession
-    ? s.config.accessMode === "full-access"
-      ? "Full Access active · automatic execution and output"
-      : "Supervised access · one MCP client granted"
+  const grants = activeGrants(s.config);
+  const full = grants.filter((g) => g.accessMode === "full-access").length;
+  el("grant-status").textContent = grants.length
+    ? `${grants.length} active workspace grant(s) · ${full} Full Access`
     : "Not granted";
-  el("grant-status").classList.toggle("full-access", s.config?.accessMode === "full-access");
+  el("grant-status").classList.toggle("full-access", full > 0);
+  el("revoke-selected").disabled =
+    busy || !!s.active || !grants.some((g) => g.id === el("session").value);
   const scheduler = s.scheduler;
   el("scheduler-status").textContent = scheduler
     ? [
@@ -303,6 +310,7 @@ el("revoke").onclick = () =>
   void call("revoke").catch((e) => {
     el("message").textContent = e.message ?? "Revoke failed";
   });
+el("revoke-selected").onclick = () => void action("revoke", { id: el("session").value });
 el("close-dc").onclick = () => void action("close-dc");
 el("create").onclick = async () => {
   const r = await action("create", {

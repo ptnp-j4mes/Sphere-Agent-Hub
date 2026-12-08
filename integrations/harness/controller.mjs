@@ -14,6 +14,9 @@ import {
   commandDirectory,
   accessMode,
   autoJob,
+  grantViews,
+  grantConfig,
+  MAX_REMOTE_GRANTS,
 } from "./store.mjs";
 import { PROVIDERS, generate } from "./models.mjs";
 import { MCP_MODE, MCP_MODEL, planHash } from "./mcp-driven.mjs";
@@ -230,16 +233,65 @@ async function createHarnessWithLease(
       );
     }
   }
-  const dc = createDcGateway({ runtimeDir: dcRuntimeDir, archive: dcArchive, guard });
-  const external = createExternalGateway({
-    runtimeDir: dcRuntimeDir,
-    archive: dcArchive,
-    folder,
-    guard: async (job) => {
-      await guard(job);
-      if (await store.cancelRequested(job.id)) throw Error("External MCP request cancelled");
-    },
-  });
+  // Each live grant owns its worker and process handles. Stages are still
+  // serialized globally; switching clients does not destroy their handles.
+  function scopedGateway(factory) {
+    const gateways = new Map();
+    return {
+      async call(job, ...args) {
+        await guard(job);
+        const key = JSON.stringify([job.owner, job.profile, job.root]);
+        if (!gateways.has(key)) {
+          if (gateways.size >= MAX_REMOTE_GRANTS) throw Error("Workspace worker limit reached");
+          gateways.set(key, { owner: job.owner, gateway: factory() });
+        }
+        return gateways.get(key).gateway.call(job, ...args);
+      },
+      async close(owner) {
+        const entries = [...gateways].filter(
+          ([, entry]) => owner === undefined || entry.owner === owner,
+        );
+        for (const [key] of entries) gateways.delete(key);
+        await Promise.all(entries.map(([, entry]) => entry.gateway.close()));
+      },
+    };
+  }
+  const dc = scopedGateway(() =>
+    createDcGateway({ runtimeDir: dcRuntimeDir, archive: dcArchive, guard }),
+  );
+  const external = scopedGateway(() =>
+    createExternalGateway({
+      runtimeDir: dcRuntimeDir,
+      archive: dcArchive,
+      folder,
+      guard: async (job) => {
+        await guard(job);
+        if (await store.cancelRequested(job.id)) throw Error("External MCP request cancelled");
+      },
+    }),
+  );
+  function withGrants(config, views, emptyProfile = config.profile) {
+    const { additionalGrants: _old, ...base } = config;
+    const fields = (g) => ({
+      remoteSession: g.remoteSession,
+      profile: g.profile,
+      accessMode: accessMode(g),
+      fullAccessGrant: g.fullAccessGrant ?? null,
+    });
+    return views.length
+      ? {
+          ...base,
+          ...fields(views[0]),
+          ...(views.length > 1 ? { additionalGrants: views.slice(1).map(fields) } : {}),
+        }
+      : {
+          ...base,
+          remoteSession: null,
+          profile: emptyProfile,
+          accessMode: "approval-required",
+          fullAccessGrant: null,
+        };
+  }
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   // Keep a bounded original observation window for live DC process handles.
   // This does not start a watcher, poll a process, or change DC authorization.
@@ -312,17 +364,16 @@ async function createHarnessWithLease(
   // A crash/restart must not replay old queued remote shell commands.
   // Full Access is a live-app grant; enable it again for a fresh epoch.
   const previous = await store.config();
-  if (accessMode(previous) === "full-access") {
-    await saveConfig({
-      ...previous,
-      remoteSession: null,
-      accessMode: "approval-required",
-      fullAccessGrant: null,
-      profile: randomUUID(),
-    });
-    await recordSessionEvent(folder, previous, "SessionEnd").catch(() => {});
-  } else if (previous?.remoteSession)
-    await recordSessionEvent(folder, previous, "SessionStart").catch(() => {});
+  const previousGrants = grantViews(previous);
+  const survivingGrants = previousGrants.filter((g) => accessMode(g) !== "full-access");
+  if (previousGrants.length !== survivingGrants.length)
+    await saveConfig(withGrants(previous, survivingGrants, randomUUID()));
+  for (const grant of previousGrants)
+    await recordSessionEvent(
+      folder,
+      grant,
+      accessMode(grant) === "full-access" ? "SessionEnd" : "SessionStart",
+    ).catch(() => {});
   // Never replay interrupted execution. Only recover records whose existing lock can be acquired.
   for (const j of await store.list())
     if (RUNNING.has(j.phase) || j.postPending)
@@ -416,7 +467,8 @@ async function createHarnessWithLease(
       if (!unchanged) {
         await dc.close();
         await external.close();
-        await recordSessionEvent(folder, old, "SessionEnd").catch(() => {});
+        for (const grant of grantViews(old))
+          await recordSessionEvent(folder, grant, "SessionEnd").catch(() => {});
       }
       if (closed) throw Error("Harness is closing");
       await saveConfig({
@@ -428,64 +480,103 @@ async function createHarnessWithLease(
         remoteSession: unchanged ? (old.remoteSession ?? null) : null,
         accessMode: unchanged ? accessMode(old) : "approval-required",
         fullAccessGrant: unchanged ? (old.fullAccessGrant ?? null) : null,
+        ...(unchanged && old.additionalGrants ? { additionalGrants: old.additionalGrants } : {}),
       });
       if (!unchanged) await retireStaleAutomaticJobs();
     } finally {
       changing = false;
     }
   }
-  async function setRemote(session, mode = "approval-required") {
-    if (changing || closed || (session && active)) throw Error("Finish the running stage first");
+  async function setRemote(session, mode = "approval-required", { append = false, revokeId } = {}) {
+    if (changing || closed || (session && active) || (revokeId && active))
+      throw Error("Finish the running stage first; Revoke all is available for immediate stop");
     if (!["approval-required", "full-access"].includes(mode))
       throw Error("Unsupported access mode");
-    if (session !== null && (typeof session !== "string" || !session || session.length > 256))
+    const validSession = (id) => typeof id === "string" && !!id && id.length <= 256;
+    if (
+      (session !== null && !validSession(session)) ||
+      (revokeId !== undefined && (!validSession(revokeId) || session !== null))
+    )
       throw Error("Invalid OAuth session");
     changing = true;
     try {
       const c = await store.config();
       if (!c) throw Error("Configure harness first");
-      const nextMode = session ? mode : "approval-required";
+      const old = grantViews(c);
+      if (append && c.provider !== MCP_MODE) throw Error("Multiple grants require MCP Driven mode");
       if (
-        nextMode === "full-access" &&
+        session &&
+        mode === "full-access" &&
         (c.provider !== MCP_MODE || !(await verifyFullAccess(session)))
       )
         throw Error("An active Full Access OAuth session is required");
       if (
         session &&
-        nextMode !== "full-access" &&
+        mode !== "full-access" &&
         authorizeRemoteSession &&
         !(await verifyAuthorization(authorizeRemoteSession, session))
       )
         throw Error("An active OAuth session is required");
       if (closed) throw Error("Harness is closing");
-      // Revoke is allowed while a task is running. Stop the task immediately,
-      // invalidate its grant before closing the persistent DC worker.
-      if (!session) active?.abort.abort();
-      const changed =
-        c.remoteSession !== session || accessMode(c) !== nextMode || nextMode === "full-access";
-      if (changed) {
-        const next = {
+      if (!session && !revokeId) active?.abort.abort();
+      let next;
+      if (!session) next = revokeId ? old.filter((g) => g.remoteSession !== revokeId) : [];
+      else {
+        const prior = grantConfig(c, session);
+        if (
+          prior &&
+          accessMode(prior) === mode &&
+          mode !== "full-access" &&
+          (append || old.length === 1)
+        )
+          return;
+        if (append && !prior && old.length >= MAX_REMOTE_GRANTS)
+          throw Error("Workspace grant limit reached");
+        const rotate =
+          mode === "full-access" ||
+          (prior && accessMode(prior) === "full-access") ||
+          (append && !prior && old.length > 0) ||
+          (!append && accessMode(c) === "full-access");
+        const grant = {
           ...c,
+          additionalGrants: undefined,
           remoteSession: session,
-          accessMode: nextMode,
-          fullAccessGrant: nextMode === "full-access" ? randomUUID() : null,
-          profile:
-            accessMode(c) === "full-access" || nextMode === "full-access"
-              ? randomUUID()
-              : c.profile,
+          profile: rotate ? randomUUID() : (prior?.profile ?? c.profile),
+          accessMode: mode,
+          fullAccessGrant: mode === "full-access" ? randomUUID() : null,
         };
-        await saveConfig(next);
-        await dc.close();
-        await external.close();
-        await retireStaleAutomaticJobs();
-        await recordSessionEvent(folder, c, "SessionEnd").catch(() => {});
-        await recordSessionEvent(folder, next, "SessionStart").catch(() => {});
+        next = append
+          ? prior
+            ? old.map((g) => (g.remoteSession === session ? grant : g))
+            : [...old, grant]
+          : [grant];
       }
+      const same = (a, b) =>
+        a?.remoteSession === b?.remoteSession &&
+        a?.profile === b?.profile &&
+        accessMode(a) === accessMode(b) &&
+        (a?.fullAccessGrant ?? null) === (b?.fullAccessGrant ?? null);
+      const ended = old.filter((g) => !next.some((n) => same(g, n)));
+      const started = next.filter((g) => !old.some((o) => same(g, o)));
+      if (!ended.length && !started.length) return;
+      const emptyProfile = ended.some((g) => accessMode(g) === "full-access")
+        ? randomUUID()
+        : c.profile;
+      await saveConfig(withGrants(c, next, emptyProfile));
+      for (const grant of ended) {
+        await dc.close(grant.remoteSession);
+        await external.close(grant.remoteSession);
+        await recordSessionEvent(folder, grant, "SessionEnd").catch(() => {});
+      }
+      await retireStaleAutomaticJobs();
+      for (const grant of started)
+        await recordSessionEvent(folder, grant, "SessionStart").catch(() => {});
     } finally {
       changing = false;
     }
   }
-  function assertGrant(job, c) {
+  function assertGrant(job, config) {
+    const c = job.owner ? grantConfig(config, job.owner) : config;
     if (
       closed ||
       changing ||
@@ -496,20 +587,18 @@ async function createHarnessWithLease(
       (job.automationId && !autoJob(job, c))
     )
       throw Error("Workspace, model profile or remote grant changed; create a new task");
+    return c;
   }
   async function guard(job) {
-    let c = await store.config();
-    assertGrant(job, c);
+    let c = assertGrant(job, await store.config());
     if (job.automationId) {
       if (!(await verifyFullAccess(job.owner)))
         throw Error("Full Access OAuth session expired or revoked");
-      c = await store.config();
-      assertGrant(job, c);
+      c = assertGrant(job, await store.config());
     } else if (job.owner && authorizeRemoteSession) {
       if (!(await verifyAuthorization(authorizeRemoteSession, job.owner)))
         throw Error("OAuth session expired or revoked");
-      c = await store.config();
-      assertGrant(job, c);
+      c = assertGrant(job, await store.config());
     }
     return c;
   }
@@ -1183,44 +1272,39 @@ async function createHarnessWithLease(
   async function advanceAutomatic() {
     if (active || changing || closed) return;
     const c = await store.config();
-    if (accessMode(c) !== "full-access") {
-      if (c?.remoteSession && authorizeRemoteSession) {
-        if (!(await verifyAuthorization(authorizeRemoteSession, c.remoteSession))) {
-          const fresh = await store.config();
-          if (
-            !active &&
-            !changing &&
-            !closed &&
-            fresh?.remoteSession === c.remoteSession &&
-            fresh.profile === c.profile &&
-            accessMode(fresh) !== "full-access"
-          )
-            await setRemote(null);
-        }
-      }
-      schedulerState("not-granted");
-      return;
-    }
-    // Transport failure is not proof of revocation. Fail closed, report it,
-    // and retry the check; a confirmed revoked/expired session is still revoked.
-    if (scheduler.state !== "authorization-unavailable") schedulerState("checking-authorization");
-    if (!(await verifyFullAccess(c.remoteSession))) {
+    const grants = grantViews(c);
+    const fullGrants = grants.filter((g) => accessMode(g) === "full-access");
+    if (fullGrants.length && scheduler.state !== "authorization-unavailable")
+      schedulerState("checking-authorization");
+    // Check each grant independently. A stale or revoked client cannot
+    // invalidate another client's grant; transient failures pause dispatch.
+    const results = await Promise.all(
+      grants.map(async (grant) => ({
+        grant,
+        allowed:
+          accessMode(grant) === "full-access"
+            ? await verifyFullAccess(grant.remoteSession)
+            : authorizeRemoteSession
+              ? await verifyAuthorization(authorizeRemoteSession, grant.remoteSession)
+              : true,
+      })),
+    );
+    for (const { grant, allowed } of results) {
+      if (allowed) continue;
+      const fresh = grantConfig(await store.config(), grant.remoteSession);
       if (
         !active &&
         !changing &&
         !closed &&
-        autoJob(
-          {
-            automationId: c.fullAccessGrant,
-            owner: c.remoteSession,
-            profile: c.profile,
-            root: c.root,
-            mode: MCP_MODE,
-          },
-          await store.config(),
-        )
+        fresh?.profile === grant.profile &&
+        fresh?.fullAccessGrant === grant.fullAccessGrant &&
+        accessMode(fresh) === accessMode(grant)
       )
-        await setRemote(null);
+        await setRemote(null, "approval-required", { revokeId: grant.remoteSession });
+      schedulerState("not-granted");
+      return;
+    }
+    if (!fullGrants.length) {
       schedulerState("not-granted");
       return;
     }
@@ -1400,7 +1484,8 @@ async function createHarnessWithLease(
       if (active || changing || closed) throw Error("Finish the running stage first");
       changing = true;
       try {
-        const c = await store.config();
+        const job = await store.get(id);
+        const c = grantConfig(await store.config(), job.owner);
         if (accessMode(c) !== "full-access" || !(await verifyFullAccess(c.remoteSession)))
           throw Error("Current local Full Access grant required for recovery");
         return await store.resumeUnstarted(
@@ -1488,6 +1573,10 @@ async function createHarnessWithLease(
               hasKey: !!c.sealedKey,
               remoteSession: c.remoteSession,
               accessMode: accessMode(c),
+              remoteGrants: grantViews(c).map((g) => ({
+                id: g.remoteSession,
+                accessMode: accessMode(g),
+              })),
             }
           : null,
         scheduler: {
@@ -1558,15 +1647,12 @@ async function createHarnessWithLease(
         active?.abort.abort();
         while (changing) await sleep(20);
         const c = await store.config();
-        if (accessMode(c) === "full-access")
-          await saveConfig({
-            ...c,
-            remoteSession: null,
-            accessMode: "approval-required",
-            fullAccessGrant: null,
-            profile: randomUUID(),
-          });
-        await recordSessionEvent(folder, c, "SessionEnd").catch(() => {});
+        const grants = grantViews(c);
+        const surviving = grants.filter((g) => accessMode(g) !== "full-access");
+        if (grants.length !== surviving.length)
+          await saveConfig(withGrants(c, surviving, randomUUID()));
+        for (const grant of grants)
+          await recordSessionEvent(folder, grant, "SessionEnd").catch(() => {});
         await dc.close();
         await external.close();
         if (autoTick) await autoTick;

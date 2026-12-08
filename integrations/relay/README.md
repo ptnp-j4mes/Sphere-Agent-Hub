@@ -356,8 +356,8 @@ audience and ledger even though the two profiles share the primary
 auth database. Existing isolated-rehearsal Gemini sessions cannot be
 imported: reconnect once against the app-owned authority. No signing
 keys or session tokens are copied. Native and Gemini can be connected
-concurrently; the existing Harness policy permits one active workspace
-grant at a time. Select and configure a workspace in Runtime & Workspace,
+concurrently. MCP Driven supports up to eight individually approved workspace
+sessions with isolated job ownership and worker handles; stages are serialized. Select and configure a workspace in Runtime & Workspace,
 load OAuth sessions, and explicitly grant the selected session in
 Connections. Supervised source reads create jobs; approve and share them
 in the existing task UI. The read-only OAuth scope does not permit
@@ -415,7 +415,7 @@ operation itself or bypass validation. Tool results, structured content, images
 and errors use the native response format. Disabled groups, cross-group
 actions, unknown operations and direct native names are rejected. The grouped
 device has a separate OAuth audience, route and token ledger. The Harness
-continues to permit one active workspace grant at a time. The grouped catalog
+supports separate grants per OAuth session in MCP Driven mode. The grouped catalog
 reduces discovery payload size, but describing an unfamiliar action requires
 an additional request.
 
@@ -437,8 +437,8 @@ Select **Gemini v2 — static catalog (15 tools)** in Connections → MCP
 Pairing. The existing Gemini v1 `/mcp` (four tools), Native Full and
 Native Grouped resources are unchanged. Connect v2 as a new app; select
 the same local OAuth scope when approving and explicitly grant the new
-session to the intended workspace. The existing single-active-grant
-policy is unchanged. Managed relay startup probes all enabled profiles.
+session to the intended workspace. Gemini static profiles may coexist with
+Native workspace grants, but do not gain Full Access pairing or additional tools. Managed relay startup probes all enabled profiles.
 
 V2 uses a dedicated enrollment, resource, OAuth audience, and token
 ledger. Its issuer is `https://<host>/mcp/v2`. Both RFC 8414 and the

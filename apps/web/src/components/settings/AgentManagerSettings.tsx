@@ -145,6 +145,7 @@ type RuntimeConfig = {
   hasKey: boolean;
   remoteSession: string | null;
   accessMode: string;
+  remoteGrants?: { id: string; accessMode: string }[];
 };
 type Job = {
   id: string;
@@ -3281,10 +3282,9 @@ function AccessGatewayPanel(p: ContextProps) {
           </>
         )}
         <Text>
-          Both routes use the same T3 runtime. The current workspace allows one active Harness grant
-          at a time. Switch the grant when changing clients. A saved credential is not proof of a
-          live OAuth session. Disabling the bridge removes its local credential; revoke its OAuth
-          session in Connections separately.
+          Both routes use the same T3 runtime. MCP Driven supports multiple individually approved
+          workspace grants. A saved credential is not proof of a live OAuth session. Disabling the
+          bridge removes its local credential; revoke its OAuth session in Connections separately.
         </Text>
       </Box>
     </SettingsSection>
@@ -3319,7 +3319,7 @@ function RemoteAccessPanel(p: ContextProps) {
     };
   }, [p.run]);
   const action = async (a: string, input: Record<string, unknown> = {}) => {
-    const interrupt = a === "revoke";
+    const interrupt = a === "revoke" && input.id === undefined;
     if (actionLock.current && !interrupt) return;
     if (!interrupt) {
       actionLock.current = true;
@@ -3343,14 +3343,24 @@ function RemoteAccessPanel(p: ContextProps) {
       }
     }
   };
+  const grants =
+    state?.config?.remoteGrants ??
+    (state?.config?.remoteSession
+      ? [{ id: state.config.remoteSession, accessMode: state.config.accessMode }]
+      : []);
+  const selected = clients.find((c) => c.id === client);
   return (
     <SettingsSection id="mcp-remote-access" title="MCP workspace access">
       <SettingsRow
         title="Current grant"
-        description={state?.config?.accessMode ?? "Not configured"}
+        description={
+          grants.length
+            ? `${grants.length} active OAuth workspace grant${grants.length === 1 ? "" : "s"}`
+            : "Not configured"
+        }
         control={
           <Badge variant={state?.config?.remoteSession ? "success" : "secondary"}>
-            {state?.config?.remoteSession ? "Active" : "Not granted"}
+            {grants.length ? "Active" : "Not granted"}
           </Badge>
         }
       />
@@ -3372,9 +3382,35 @@ function RemoteAccessPanel(p: ContextProps) {
             disabled={!state?.config?.remoteSession}
             onClick={() => void action("revoke")}
           >
-            Revoke access
+            Revoke all access
           </Button>
         </Buttons>
+        {grants.map((g) => {
+          const session = clients.find((c) => c.id === g.id);
+          return (
+            <SettingsRow
+              key={g.id}
+              title={session?.label ?? `OAuth session ${g.id.slice(0, 8)}`}
+              description={
+                g.accessMode === "full-access"
+                  ? "Full Access · live app grant"
+                  : session?.supervised === false
+                    ? "Read only"
+                    : "Supervised"
+              }
+              control={
+                <Button
+                  size="sm"
+                  variant="destructive-outline"
+                  disabled={actionBusy || !!state?.active}
+                  onClick={() => void action("revoke", { id: g.id })}
+                >
+                  Revoke
+                </Button>
+              }
+            />
+          );
+        })}
         <Field label="OAuth client">
           <Choice
             label="OAuth client"
@@ -3387,7 +3423,11 @@ function RemoteAccessPanel(p: ContextProps) {
                   [
                     c.id,
                     c.label +
-                      (c.supervised === false ? " · Read only" : " · Supervised") +
+                      (c.fullAccess
+                        ? " · Full Access eligible"
+                        : c.supervised === false
+                          ? " · Read only"
+                          : " · Supervised") +
                       " · " +
                       c.id.slice(0, 8),
                   ] as const,
@@ -3407,7 +3447,7 @@ function RemoteAccessPanel(p: ContextProps) {
             }
             onClick={() => void action("grant", { id: client })}
           >
-            Grant supervised
+            {selected?.supervised === false ? "Grant workspace (read only)" : "Grant supervised"}
           </Button>
           <Button
             size="sm"
@@ -3432,8 +3472,10 @@ function RemoteAccessPanel(p: ContextProps) {
           </Button>
         </Buttons>
         <Text>
-          Full Access can run commands and modify files with OS permissions. Every grant requires
-          native confirmation.
+          Each MCP Driven client has its own grant. Full Access requires a Full Access OAuth session
+          and native confirmation; read-only clients cannot be promoted here. Full Access can run
+          commands and modify files with OS permissions. Changes to the shared workspace affect all
+          clients.
         </Text>
       </Box>
     </SettingsSection>
@@ -3728,8 +3770,12 @@ function RuntimePanel(p: ContextProps) {
                   disabled={
                     actionBusy ||
                     !!state?.active ||
-                    state?.config?.accessMode !== "full-access" ||
-                    state?.config?.remoteSession !== job.owner
+                    !(
+                      state?.config?.remoteGrants ??
+                      (state?.config?.remoteSession
+                        ? [{ id: state.config.remoteSession, accessMode: state.config.accessMode }]
+                        : [])
+                    ).some((g) => g.id === job.owner && g.accessMode === "full-access")
                   }
                   onClick={() =>
                     void action("resume-unstarted", { id: job.id, expectedRevision: job.revision })

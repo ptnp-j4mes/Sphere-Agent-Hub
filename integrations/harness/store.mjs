@@ -96,13 +96,63 @@ export const accessMode = (c) =>
   !!c.remoteSession
     ? "full-access"
     : "approval-required";
-export const autoJob = (job, c) =>
-  accessMode(c) === "full-access" &&
-  job?.automationId === c.fullAccessGrant &&
-  job.owner === c.remoteSession &&
-  job.profile === c.profile &&
-  job.root === c.root &&
-  job.mode === MCP_MODE;
+// The legacy primary grant stays readable for older local integrations. Each
+// additional session receives a separate profile and automation epoch. Never
+// resolve a remote operation against the primary grant of a different owner.
+export const MAX_REMOTE_GRANTS = 8;
+export function grantViews(config) {
+  if (!config) return [];
+  const { additionalGrants, ...base } = config;
+  const views = base.remoteSession ? [base] : [];
+  if (additionalGrants === undefined) return views;
+  if (
+    !Array.isArray(additionalGrants) ||
+    additionalGrants.length >= MAX_REMOTE_GRANTS ||
+    !base.remoteSession ||
+    base.provider !== MCP_MODE
+  )
+    throw Error("Invalid additional workspace grants");
+  const owners = new Set(views.map((v) => v.remoteSession));
+  const profiles = new Set(views.map((v) => v.profile));
+  for (const row of additionalGrants) {
+    if (
+      !row ||
+      typeof row.remoteSession !== "string" ||
+      !row.remoteSession ||
+      row.remoteSession.length > 256 ||
+      owners.has(row.remoteSession) ||
+      !ID.test(row.profile ?? "") ||
+      profiles.has(row.profile) ||
+      !["approval-required", "full-access"].includes(row.accessMode) ||
+      (row.accessMode === "full-access"
+        ? !ID.test(row.fullAccessGrant ?? "")
+        : row.fullAccessGrant !== null)
+    )
+      throw Error("Invalid additional workspace grant");
+    owners.add(row.remoteSession);
+    profiles.add(row.profile);
+    views.push({
+      ...base,
+      remoteSession: row.remoteSession,
+      profile: row.profile,
+      accessMode: row.accessMode,
+      fullAccessGrant: row.fullAccessGrant,
+    });
+  }
+  return views;
+}
+export const grantConfig = (config, owner) =>
+  owner ? grantViews(config).find((v) => v.remoteSession === owner) : undefined;
+export function autoJob(job, config) {
+  const c = grantConfig(config, job?.owner);
+  return (
+    accessMode(c) === "full-access" &&
+    job.automationId === c.fullAccessGrant &&
+    job.profile === c.profile &&
+    job.root === c.root &&
+    job.mode === MCP_MODE
+  );
+}
 function requireAccess(c, access) {
   if (access === "read-only" || (accessMode(c) === "full-access" && access !== "full-access"))
     throw Error("OAuth access ceiling does not permit this operation");
@@ -536,10 +586,12 @@ export async function createStore(folder) {
   }
   async function create(input, owner = null, access = "approval-required", clientRequestId) {
     return lock("admission", async () => {
-      const c = await config();
-      if (!c?.root || !c.provider || !c.model) throw Error("Configure the harness locally first");
+      const base = await config();
+      if (!base?.root || !base.provider || !base.model)
+        throw Error("Configure the harness locally first");
+      const c = owner === null ? base : grantConfig(base, owner);
       if (owner !== null) {
-        if (c.remoteSession !== owner) throw Error("Remote harness access not granted");
+        if (!c) throw Error("Remote harness access not granted");
         requireAccess(c, access);
       }
       if (c.provider === MCP_MODE && !owner)
@@ -779,7 +831,7 @@ export async function createStore(folder) {
   async function resumeUnstarted(id, expectedRevision, owner, profile, grantId) {
     return lock("admission", () =>
       lock(id, async () => {
-        const c = await config(),
+        const c = grantConfig(await config(), owner),
           job = await readJSON(jobFile(id));
         if (
           !c ||
@@ -843,8 +895,8 @@ export async function createStore(folder) {
     );
   }
   async function grant(owner) {
-    const c = await config();
-    if (!owner || c?.remoteSession !== owner) throw Error("Remote harness access not granted");
+    const c = grantConfig(await config(), owner);
+    if (!c) throw Error("Remote harness access not granted");
     return c;
   }
   function owned(job, c, owner) {
@@ -953,9 +1005,9 @@ export async function createStore(folder) {
       );
       // The grant may change between admission and delivery. No historical
       // artifacts are implicitly disclosed, even to the same OAuth owner.
-      const current = await config();
+      const current = grantConfig(await config(), owner);
       if (
-        current?.remoteSession !== owner ||
+        !current ||
         current.root !== job.root ||
         current.profile !== job.profile ||
         (job.automationId && !autoJob(job, current))
@@ -1281,8 +1333,8 @@ export async function createStore(folder) {
       return job;
     const until = Date.now() + waitMs;
     async function readCurrent() {
-      const c = await config();
-      if (c?.remoteSession !== owner) return historicalJob(job);
+      const c = grantConfig(await config(), owner);
+      if (!c) return historicalJob(job);
       const current = await get(job.id);
       if (current.owner !== owner || current.root !== c.root || !autoJob(current, c))
         return historicalJob(job);

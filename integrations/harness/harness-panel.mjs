@@ -379,6 +379,7 @@ export function createHarnessPanel(options) {
               phase: typeof state?.phase === "string" ? state.phase : "unavailable",
               pending:
                 Number.isSafeInteger(state?.pending) && state.pending > 0 ? state.pending : 0,
+              fullAccessPairing: state?.fullAccessPairing === true,
               ...(typeof state?.host === "string" ? { host: state.host } : {}),
               ...(typeof state?.mcpUrl === "string" ? { mcpUrl: state.mcpUrl } : {}),
               ...(typeof state?.managedHost === "string" ? { managedHost: state.managedHost } : {}),
@@ -396,7 +397,7 @@ export function createHarnessPanel(options) {
         if (operation === "native-pairing-code") {
           const access = params.access;
           if (
-            !["read-only", "approval-required"].includes(access) ||
+            !["read-only", "approval-required", "full-access"].includes(access) ||
             !options.createNativeOAuthCode
           )
             throw Error("Unsupported native pairing access");
@@ -405,14 +406,26 @@ export function createHarnessPanel(options) {
           if (current?.phase !== "connected" || !current.pending)
             return { ok: false, message: "Start an MCP sign-in first. No pending OAuth approval." };
           if (
+            access === "full-access" &&
+            (!["native-short", "grouped-short"].includes(profile) ||
+              current.fullAccessPairing !== true)
+          )
+            throw Error(
+              "Full Access pairing requires one pending ChatGPT sign-in on a named Native endpoint",
+            );
+          if (
             !(await confirm(
-              "Create a one-time MCP pairing code?",
+              access === "full-access"
+                ? "Create Full Access OAuth pairing code?"
+                : "Create a one-time MCP pairing code?",
               "Only continue if you initiated the pending " +
                 profile +
                 " sign-in. Scope: " +
-                (access === "read-only" ? "Read only" : "Supervised (requires approval)") +
-                ". The code does not grant a workspace or Full Access.",
-              "Create code",
+                (access === "full-access"
+                  ? "Full Access OAuth. This client can operate T3, modify environment settings and source control. A separate workspace grant can enable automatic commands with your OS permissions. The code is bound to this pending ChatGPT sign-in and does not itself grant a workspace."
+                  : (access === "read-only" ? "Read only" : "Supervised (requires approval)") +
+                    ". The code does not grant a workspace or Full Access."),
+              access === "full-access" ? "Create Full Access code" : "Create code",
             ))
           )
             return { ok: true, cancelled: true };
@@ -568,7 +581,9 @@ export function createHarnessPanel(options) {
             "Grant access",
           )
         )
-          await c.setRemote(chosen.id);
+          await c.setRemote(chosen.id, "approval-required", {
+            append: cfg?.provider === "mcp-driven",
+          });
       } else if (action === "grant-full-access") {
         const chosen = (await clients()).find((s) => s.id === input.id);
         const cfg = (await c.status()).config;
@@ -584,9 +599,16 @@ export function createHarnessPanel(options) {
             "Enable Full Access",
           )
         )
-          await c.setRemote(chosen.id, "full-access");
-      } else if (action === "revoke") await c.setRemote(null);
-      else if (action === "close-dc") {
+          await c.setRemote(chosen.id, "full-access", { append: true });
+      } else if (action === "revoke") {
+        if (input.id !== undefined && typeof input.id !== "string")
+          throw Error("Invalid OAuth session");
+        await c.setRemote(
+          null,
+          "approval-required",
+          input.id === undefined ? {} : { revokeId: input.id },
+        );
+      } else if (action === "close-dc") {
         if (
           await confirm(
             "Close the native DC session?",
