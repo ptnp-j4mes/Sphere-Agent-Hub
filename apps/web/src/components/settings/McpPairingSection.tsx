@@ -5,7 +5,7 @@ import { Badge } from "../ui/badge";
 import { Input } from "../ui/input";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 
-type Profile = "native" | "gemini";
+type Profile = "native" | "gemini" | "grouped";
 type Status = {
   paired: boolean;
   phase: string;
@@ -90,7 +90,7 @@ export function McpPairingSection({ run, report }: Props) {
     if (operation === "native-pairing-code") setApproval(null);
     try {
       const scoped =
-        operation === "native-pairing-code" && profile === "gemini"
+        operation === "native-pairing-code" && profile !== "native"
           ? { ...params, profile }
           : params;
       const result = await run("manager", { operation, params: scoped });
@@ -159,8 +159,8 @@ export function McpPairingSection({ run, report }: Props) {
           </Badge>
         </div>
         <p className="text-xs text-muted-foreground">
-          Start both MCP profiles on this T3 backend. Uses your configured ngrok account; no
-          separate test backend or Terminal. Stops when T3 quits.
+          Start all MCP profiles on this T3 backend. Uses your configured ngrok account; no separate
+          test backend or Terminal. Stops when T3 quits.
         </p>
         <label className="block space-y-1.5 text-sm font-medium">
           <span>Public hostname</span>
@@ -199,14 +199,21 @@ export function McpPairingSection({ run, report }: Props) {
             value={profile}
             disabled={busy}
             onChange={(event) => {
-              setProfile(event.target.value === "gemini" ? "gemini" : "native");
+              setProfile(
+                event.target.value === "gemini"
+                  ? "gemini"
+                  : event.target.value === "grouped"
+                    ? "grouped"
+                    : "native",
+              );
               setStatus(null);
               setApproval(null);
               setMessage("");
             }}
             className="min-h-8 w-full rounded-lg border border-input bg-background px-2 text-sm text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring dark:bg-input/32"
           >
-            <option value="native">Native — ChatGPT / standard MCP</option>
+            <option value="native">Native Full — ChatGPT / standard MCP</option>
+            <option value="grouped">Native Grouped — compact MCP catalog</option>
             <option value="gemini">Gemini — compatibility (4 tools)</option>
           </select>
         </label>
@@ -224,11 +231,19 @@ export function McpPairingSection({ run, report }: Props) {
         <p className="text-xs text-muted-foreground">
           {profile === "gemini"
             ? "Uses the root /mcp endpoint and a compact tool catalog. Choose Supervised if you need to request source reads."
-            : "Native clients retain the complete tool catalog and existing scoped endpoint."}
+            : profile === "grouped"
+              ? "Separate Native endpoint with selected tool groups. Describe an operation to get its exact schema; calls use the original permissions. Not for Gemini Connected Apps."
+              : "Native clients retain the complete tool catalog and existing scoped endpoint."}
         </p>
       </div>
       <SettingsRow
-        title={profile === "gemini" ? "Gemini connection" : "Native Relay"}
+        title={
+          profile === "gemini"
+            ? "Gemini connection"
+            : profile === "grouped"
+              ? "Grouped connection"
+              : "Native Relay"
+        }
         description={
           status?.phase === "connected"
             ? "Start sign-in in ChatGPT or Gemini, then create a code here."

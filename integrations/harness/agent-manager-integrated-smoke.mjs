@@ -190,6 +190,52 @@ try {
     );
     assert.equal(rootStatus.ok, true);
     assert.equal(rootStatus.data.managedPhase, "stopped");
+    await profile.selectOption("grouped");
+    await panel.getByText("Grouped connection", { exact: true }).waitFor();
+    const registry = page.locator("#mcp-tool-groups");
+    await registry.getByRole("heading", { name: "MCP Tool Group Manager", exact: true }).waitFor();
+    await registry.getByText("178 tools", { exact: true }).waitFor();
+    await registry.getByText("15/15 groups", { exact: true }).waitFor();
+    const terminal = registry.getByLabel("Enable Terminal", { exact: true });
+    await terminal.uncheck();
+    await registry.getByText("14/15 groups", { exact: true }).waitFor();
+    // Cancel once, then approve the explicit local preference in synthetic HOME.
+    await registry.getByRole("button", { name: "Save groups", exact: true }).click();
+    await page.waitForFunction(() =>
+      Array.from(document.querySelectorAll("#mcp-tool-groups button")).some(
+        (b) => b.textContent?.trim() === "Save groups" && !b.disabled,
+      ),
+    );
+    assert.equal(await terminal.isChecked(), false);
+    await electron.evaluate(({ dialog }) => {
+      dialog.showMessageBox = async () => ({ response: 1 });
+    });
+    await registry.getByRole("button", { name: "Save groups", exact: true }).click();
+    await registry
+      .getByText(
+        "Saved. Start the managed relay, then sync or reconnect the Native Grouped client.",
+        { exact: true },
+      )
+      .waitFor();
+    const pref = JSON.parse(
+      await fs.readFile(path.join(base, "agent-hub", "relay-grouped", "groups.v1.json"), "utf8"),
+    );
+    assert.equal(pref.selected.length, 14);
+    assert.equal(pref.selected.includes("terminal"), false);
+    const view = await page.evaluate(() =>
+      window.desktopBridge.agentManager({
+        action: "manager",
+        input: { operation: "native-tool-groups", params: {} },
+      }),
+    );
+    assert.equal(view.ok, true);
+    assert.equal(view.data.total, 178);
+    assert.equal(view.data.geminiCount, 4);
+    assert.equal(view.data.selected.includes("terminal"), false);
+    await registry.getByRole("button", { name: "Select all", exact: true }).click();
+    await registry.getByRole("button", { name: "Save groups", exact: true }).click();
+    await registry.getByText("15/15 groups", { exact: true }).waitFor();
+
     await profile.selectOption("native");
     await electron.evaluate(({ dialog }) => {
       dialog.showMessageBox = async () => ({ response: 1 });

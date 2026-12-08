@@ -1,0 +1,285 @@
+{
+  "version": 1,
+  "groups": [
+    {
+      "id": "workspace",
+      "label": "Workspace",
+      "description": "Projects, environment and workspace browsing",
+      "operations": [
+        "t3_dc_list_directory",
+        "t3_desktop_list_files",
+        "t3_environment_preferences_update",
+        "t3_environment_read",
+        "t3_harness_browse",
+        "t3_project_clone",
+        "t3_project_create",
+        "t3_project_delete",
+        "t3_project_list",
+        "t3_project_read",
+        "t3_project_update"
+      ]
+    },
+    {
+      "id": "file_read",
+      "label": "File Read",
+      "description": "Read source, file metadata and snapshots",
+      "operations": [
+        "t3_commander_read_lines",
+        "t3_context_read",
+        "t3_dc_get_file_info",
+        "t3_dc_read_file",
+        "t3_dc_read_multiple_files",
+        "t3_desktop_read_text",
+        "t3_harness_batch_snapshot",
+        "t3_harness_snapshot"
+      ]
+    },
+    {
+      "id": "file_write",
+      "label": "File Write",
+      "description": "File creation, editing, movement and reviewed patch requests",
+      "operations": [
+        "t3_commander_edit_files",
+        "t3_dc_create_directory",
+        "t3_dc_edit_block",
+        "t3_dc_move_file",
+        "t3_dc_write_file",
+        "t3_desktop_request_write",
+        "t3_harness_request",
+        "t3_harness_request_batch",
+        "t3_harness_submit_batch_plan",
+        "t3_harness_submit_batch_result",
+        "t3_harness_submit_plan",
+        "t3_harness_submit_result"
+      ]
+    },
+    {
+      "id": "search",
+      "label": "Search",
+      "description": "File, content, symbol and search-session operations",
+      "operations": [
+        "t3_commander_search",
+        "t3_commander_suggest_match",
+        "t3_context_code_intelligence",
+        "t3_context_search",
+        "t3_dc_get_more_search_results",
+        "t3_dc_list_searches",
+        "t3_dc_start_search",
+        "t3_dc_stop_search",
+        "t3_thread_search"
+      ]
+    },
+    {
+      "id": "terminal",
+      "label": "Terminal",
+      "description": "Owned processes, terminal output and recipes",
+      "operations": [
+        "t3_commander_list_processes",
+        "t3_commander_read_process_output",
+        "t3_commander_start_process",
+        "t3_commander_terminate_process",
+        "t3_dc_force_terminate",
+        "t3_dc_interact_with_process",
+        "t3_dc_kill_process",
+        "t3_dc_list_processes",
+        "t3_dc_list_sessions",
+        "t3_dc_read_process_output",
+        "t3_dc_start_process",
+        "t3_desktop_list_recipes",
+        "t3_desktop_request_recipe"
+      ]
+    },
+    {
+      "id": "git",
+      "label": "Git",
+      "description": "Pull request links, watches and review guides",
+      "operations": [
+        "link_pull_request",
+        "list_thread_pull_requests",
+        "read_pull_request_guide",
+        "unlink_pull_request",
+        "unwatch_pull_request",
+        "watch_pull_request",
+        "write_pull_request_guides"
+      ]
+    },
+    {
+      "id": "agent",
+      "label": "Agent",
+      "description": "Agent workflows, threads and explicit model delegation",
+      "operations": [
+        "create_threads",
+        "delegate_task",
+        "t3_agent_loop",
+        "t3_plugin_run",
+        "t3_plugins_list",
+        "t3_subagents_run",
+        "t3_thread_configuration",
+        "t3_thread_configure",
+        "t3_thread_fork",
+        "t3_thread_interrupt",
+        "t3_thread_launch",
+        "t3_thread_list",
+        "t3_thread_merge_back",
+        "t3_thread_organize",
+        "t3_thread_read",
+        "t3_thread_send",
+        "t3_thread_transfers",
+        "t3_thread_update",
+        "t3_thread_wait",
+        "t3_workflow_run",
+        "t3_workflow_stop"
+      ]
+    },
+    {
+      "id": "task",
+      "label": "Task",
+      "description": "Job, task, queue, scheduled task and approval lifecycle",
+      "operations": [
+        "delete_scheduled_task",
+        "list_scheduled_tasks",
+        "run_scheduled_task_now",
+        "schedule_task",
+        "t3_agent_cancel",
+        "t3_agent_get_result",
+        "t3_dc_get_result",
+        "t3_dc_list_requests",
+        "t3_desktop_action_status",
+        "t3_harness_get",
+        "t3_harness_list",
+        "t3_pending_request_list",
+        "t3_pending_request_read",
+        "t3_pending_request_respond",
+        "t3_queue_cancel",
+        "t3_queue_edit",
+        "t3_queue_list",
+        "t3_queue_promote_to_steer",
+        "t3_queue_read",
+        "t3_queue_reorder",
+        "t3_task_create",
+        "t3_task_get",
+        "t3_task_handoff",
+        "t3_task_list",
+        "t3_task_update",
+        "task_cancel",
+        "task_status",
+        "update_scheduled_task"
+      ]
+    },
+    {
+      "id": "context",
+      "label": "Context",
+      "description": "Context collection, compaction and conversation history",
+      "operations": [
+        "t3_context_collect",
+        "t3_context_compact",
+        "t3_context_parallel",
+        "t3_conversation_append",
+        "t3_conversation_archive",
+        "t3_conversation_bind",
+        "t3_conversation_create",
+        "t3_conversation_current",
+        "t3_conversation_export",
+        "t3_conversation_get",
+        "t3_conversation_list",
+        "t3_conversation_resume",
+        "t3_conversation_search",
+        "t3_conversation_summary"
+      ]
+    },
+    {
+      "id": "skills",
+      "label": "Skills",
+      "description": "Discover and load registered skills and resources",
+      "operations": [
+        "t3_skills_list",
+        "t3_skills_load",
+        "t3_skills_read_resource",
+        "t3_skills_search"
+      ]
+    },
+    {
+      "id": "hooks",
+      "label": "Hooks",
+      "description": "Inspect hook configuration and status",
+      "operations": ["t3_hooks_list", "t3_hooks_status"]
+    },
+    {
+      "id": "checkpoint",
+      "label": "Checkpoint",
+      "description": "Checkpoints and worktree lifecycle",
+      "operations": [
+        "t3_agent_worktree_create",
+        "t3_agent_worktree_list",
+        "t3_checkpoint_create",
+        "t3_checkpoint_list",
+        "t3_checkpoint_restore",
+        "t3_worktree_handoff",
+        "t3_worktree_list",
+        "t3_worktree_status"
+      ]
+    },
+    {
+      "id": "mcp",
+      "label": "MCP",
+      "description": "External MCP discovery and owned request lifecycle",
+      "operations": [
+        "t3_mcp_call",
+        "t3_mcp_cancel",
+        "t3_mcp_discover",
+        "t3_mcp_get_result",
+        "t3_mcp_list_servers"
+      ]
+    },
+    {
+      "id": "document",
+      "label": "Document & Preview",
+      "description": "Documents, attachments, previews and device sessions",
+      "operations": [
+        "device_close",
+        "device_list",
+        "device_open",
+        "device_screenshot",
+        "html_preview",
+        "html_render",
+        "preview_click",
+        "preview_dialog",
+        "preview_drag",
+        "preview_evaluate",
+        "preview_hover",
+        "preview_navigate",
+        "preview_open",
+        "preview_press",
+        "preview_recording_start",
+        "preview_recording_stop",
+        "preview_resize",
+        "preview_scroll",
+        "preview_select",
+        "preview_set_appearance",
+        "preview_snapshot",
+        "preview_status",
+        "preview_type",
+        "preview_upload",
+        "preview_wait_for",
+        "t3_attachment_discard",
+        "t3_attachment_prepare_upload",
+        "t3_dc_write_pdf",
+        "t3_preview_close",
+        "t3_preview_list",
+        "t3_thread_send_attachments"
+      ]
+    },
+    {
+      "id": "diagnostics",
+      "label": "Diagnostics",
+      "description": "Runtime capabilities, DC usage and secret-request workflow",
+      "operations": [
+        "orchestrator_capabilities",
+        "request_secret",
+        "t3_dc_get_config",
+        "t3_dc_get_recent_tool_calls",
+        "t3_dc_get_usage_stats"
+      ]
+    }
+  ]
+}

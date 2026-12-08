@@ -16,6 +16,7 @@ import { claudeRuntime } from "./models.mjs";
 import { readLines, replaceExact } from "./commander/engine.mjs";
 import { loopbackPort } from "../remote/native-gateway.mjs";
 import { domain } from "../remote/protocol.mjs";
+import { normalizeGroupIds } from "../remote/tool-groups.mjs";
 import { configure as configureBridge, status as bridgeStatus } from "../dc-bridge/state.mjs";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const url = pathToFileURL(path.join(here, "harness.html")).href;
@@ -296,9 +297,42 @@ export function createHarnessPanel(options) {
         // Reuse the native controller: no renderer-supplied endpoint, bearer or scopes.
         const pairingProfile = () => {
           const profile = params.profile ?? "native";
-          if (!["native", "gemini"].includes(profile)) throw Error("Unsupported MCP profile");
+          if (!["native", "gemini", "grouped"].includes(profile))
+            throw Error("Unsupported MCP profile");
           return profile;
         };
+        if (operation === "native-tool-groups") {
+          if (!options.toolGroups) throw Error("Tool groups unavailable");
+          return { ok: true, data: await options.toolGroups() };
+        }
+        if (operation === "native-tool-groups-save") {
+          if (
+            !options.toolGroups ||
+            !options.configureToolGroups ||
+            !Array.isArray(params.selected)
+          )
+            throw Error("Invalid group selection");
+          const selected = normalizeGroupIds(params.selected);
+          const state = await options.toolGroups();
+          if (!state.editable || (await c.status()).active)
+            return {
+              ok: false,
+              message: "Stop the managed relay and finish active work before changing tool groups.",
+            };
+          if (
+            !(await confirm(
+              "Save Native Grouped tool selection?",
+              selected.length +
+                " of " +
+                state.groups.length +
+                " groups will be exposed on the next managed relay start. Existing grouped OAuth sessions will be subject to the new tool selection; workspace grants and permissions still apply. Native Full and Gemini are unchanged.",
+              "Save groups",
+            ))
+          )
+            return { ok: true, cancelled: true };
+          await options.configureToolGroups(selected);
+          return { ok: true, data: await options.toolGroups() };
+        }
         if (operation === "native-managed-start") {
           if (!options.startManagedRelay) throw Error("Managed relay unavailable");
           const host = domain(params.host);
@@ -307,7 +341,7 @@ export function createHarnessPanel(options) {
           if (
             !(await confirm(
               "Start public MCP relay?",
-              "Expose the Native and Gemini MCP endpoints through your existing ngrok account at https://" +
+              "Expose Native Full, Native Grouped and Gemini MCP endpoints through your existing ngrok account at https://" +
                 host +
                 ". This does not grant access to any workspace. Existing OAuth sessions remain subject to local permissions.",
               "Start relay",
@@ -324,7 +358,7 @@ export function createHarnessPanel(options) {
           if (
             !(await confirm(
               "Stop public MCP relay?",
-              "Disconnect both public MCP profiles. Existing workspace grants are unchanged.",
+              "Disconnect all public MCP profiles. Existing workspace grants are unchanged.",
               "Stop relay",
             ))
           )

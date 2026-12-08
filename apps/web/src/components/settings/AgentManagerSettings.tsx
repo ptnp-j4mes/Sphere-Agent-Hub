@@ -61,6 +61,7 @@ import {
 import { SettingsPageContainer, SettingsSection, SettingsRow } from "./settingsLayout";
 import { APP_BASE_NAME } from "~/branding";
 import { McpPairingSection } from "./McpPairingSection";
+import { McpToolGroupsSection } from "./McpToolGroupsSection";
 
 const TABS = [
   { id: "overview", label: "Overview", icon: LayoutDashboardIcon },
@@ -3972,6 +3973,7 @@ export function AgentConnectionsSettings() {
         </p>
       )}
       <McpPairingSection run={run} report={report} />
+      <McpToolGroupsSection run={run} report={report} />
       {props ? (
         <>
           <AccessGatewayPanel {...props} />

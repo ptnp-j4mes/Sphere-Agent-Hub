@@ -138,6 +138,8 @@ export function createNativePanel(options) {
     },
     startManaged: async (host) => runtime.startManaged(host),
     stopManaged: async () => runtime.stopManaged(),
+    toolGroups: async () => runtime.toolGroups(),
+    configureToolGroups: async (selected) => runtime.configureGroups(selected),
     close: async () => {
       disposed = true;
       if (registered) {

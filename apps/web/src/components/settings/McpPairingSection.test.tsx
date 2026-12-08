@@ -193,3 +193,44 @@ it("selects the Gemini profile and requests managed relay start from Connections
     params: { profile: "gemini", access: "read-only" },
   });
 });
+
+it("pairs the separate grouped profile without switching the existing Native endpoint", async () => {
+  const run = vi.fn(async (_action: string, input?: Record<string, unknown>) => {
+    if (input?.operation === "native-pairing-status")
+      return {
+        ok: true,
+        data: {
+          phase: "connected",
+          paired: true,
+          pending: 1,
+          mcpUrl:
+            input.params && (input.params as { profile?: string }).profile === "grouped"
+              ? "https://fixture.example.com/native-grouped-v1/fixture"
+              : "https://fixture.example.com/desktop01/fixture",
+        },
+      };
+    return {
+      ok: true,
+      data: { code: "grouped-code", expiresAt: new Date(Date.now() + 300000).toISOString() },
+    };
+  });
+  await act(async () => {
+    renderer = create(<McpPairingSection run={run} report={vi.fn()} />);
+  });
+  await act(() =>
+    renderer.root
+      .findByProps({ "aria-label": "MCP client profile" })
+      .props.onChange({ target: { value: "grouped" } }),
+  );
+  expect(run).toHaveBeenCalledWith("manager", {
+    operation: "native-pairing-status",
+    params: { profile: "grouped" },
+  });
+  await act(async () => {
+    await button("Create pairing code").props.onClick();
+  });
+  expect(run).toHaveBeenCalledWith("manager", {
+    operation: "native-pairing-code",
+    params: { profile: "grouped", access: "read-only" },
+  });
+});

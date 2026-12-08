@@ -995,6 +995,14 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["ChatGPT Gemini OAuth pairing code Native Relay ngrok approval"],
   },
   {
+    id: "mcp-tool-groups",
+    title: "MCP Tool Group Manager",
+    to: "/settings/connections",
+    desktopOnly: true,
+    agentHubOnly: true,
+    searchTerms: ["Grouped tools catalog registry Native Gemini compatibility schema operations"],
+  },
+  {
     id: "mcp-access-gateway",
     title: "Access Gateway",
     to: "/settings/connections",

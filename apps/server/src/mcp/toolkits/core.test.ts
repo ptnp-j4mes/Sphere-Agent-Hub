@@ -63,6 +63,7 @@ import { DeviceToolkit } from "./device/tools.ts";
 import { DesktopCommanderToolkit } from "./desktopCommander/tools.ts";
 import { HarnessToolkit } from "./harness/tools.ts";
 import { ConversationToolkit } from "../McpConversationHistory.ts";
+import groupRegistry from "../../../../../integrations/relay/tool-groups.v1.json" with { type: "json" };
 
 const layerOrchestratorToolkit = McpHttpServer.layerOrchestratorToolkit.pipe(
   Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
@@ -131,6 +132,9 @@ it("publishes unique tool names with reference-free object-root inputs", () => {
       }
     }
   }
+  const groupedNames = groupRegistry.groups.flatMap((group) => group.operations);
+  expect(new Set(groupedNames).size).toBe(groupedNames.length);
+  expect([...groupedNames].sort()).toEqual([...names].sort());
   expect(names.has("t3_thread_launch")).toBe(true);
   expect(names.has("t3_thread_start")).toBe(false);
 });

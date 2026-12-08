@@ -4,8 +4,11 @@ import { createNativeController } from "./native-controller.mjs";
 import { createManagedRelay, profileFolder } from "./managed-relay.mjs";
 import { probePublicMcp } from "./ops-public-probe.mjs";
 import { domain } from "./protocol.mjs";
+import * as NodePath from "node:path";
+import { privateFolder, privateJSON, atomicJSON } from "./native-gateway.mjs";
+import { groupRegistryView, normalizeGroupIds } from "./tool-groups.mjs";
 
-const profiles = ["native", "gemini"];
+const profiles = ["native", "gemini", "grouped"];
 const checked = (value = "native") => {
   if (!profiles.includes(value)) throw Error("Unsupported MCP profile");
   return value;
@@ -20,6 +23,20 @@ export function createProfileRuntime(
   } = {},
 ) {
   const controllers = new Map();
+  const groupFolder = profileFolder(options.baseDir, "grouped");
+  const groupFile = NodePath.join(groupFolder, "groups.v1.json");
+  async function readGroups() {
+    let pref;
+    try {
+      pref = await privateJSON(groupFile, 4096);
+    } catch (error) {
+      if (error.code === "ENOENT") return normalizeGroupIds();
+      throw error;
+    }
+    if (pref?.version !== 1 || !Array.isArray(pref.selected))
+      throw Error("Unsupported tool group preference");
+    return normalizeGroupIds(pref.selected);
+  }
   let ingress = null,
     transition = null,
     closing = false,
@@ -27,11 +44,13 @@ export function createProfileRuntime(
   function get(profile = "native") {
     checked(profile);
     if (!controllers.has(profile)) {
-      const promise = createController({
-        ...options,
-        rootPublic: profile === "gemini",
-        credentialFolder: profileFolder(options.baseDir, profile),
-      });
+      const promise = (async () =>
+        createController({
+          ...options,
+          rootPublic: profile === "gemini",
+          credentialFolder: profileFolder(options.baseDir, profile),
+          ...(profile === "grouped" ? { groupIds: await readGroups() } : {}),
+        }))();
       controllers.set(profile, promise);
       void promise.catch(() => {
         if (controllers.get(profile) === promise) controllers.delete(profile);
@@ -104,6 +123,27 @@ export function createProfileRuntime(
         managedPhase: ingress ? (ingress.alive() ? "connected" : "failed") : "stopped",
       };
     },
+    toolGroups: async () => ({
+      ...groupRegistryView(),
+      selected: await readGroups(),
+      editable: !ingress && !transition && !closing,
+    }),
+    configureGroups: (selected) =>
+      exclusive(async () => {
+        if (ingress) throw Error("Stop the managed relay before changing groups");
+        if (!Array.isArray(selected)) throw Error("Invalid group selection");
+        const ids = normalizeGroupIds(selected);
+        const cached = controllers.get("grouped");
+        if (cached) {
+          const controller = await cached;
+          if (controller.state().phase !== "stopped")
+            throw Error("Stop the grouped relay before changing groups");
+          await controller.close();
+          controllers.delete("grouped");
+        }
+        await privateFolder(groupFolder);
+        await atomicJSON(groupFile, { version: 1, selected: ids });
+      }),
     createOAuthCode: async (access, profile = "native") => {
       available();
       return (await get(checked(profile))).createOAuthCode(access);
@@ -126,14 +166,17 @@ export function createProfileRuntime(
           // eslint-disable-next-line no-unmodified-loop-condition -- App shutdown can change closing during await.
           while (!closing && ingress.alive() && Date.now() < deadline) {
             if (pair.every((c) => c.state().phase === "connected")) {
-              const nativeScope = new URL(pair[0].state().mcpUrl).pathname;
-              const results = await Promise.all([probe(host, nativeScope), probe(host, "")]);
+              const results = await Promise.all(
+                pair.map((c, i) =>
+                  probe(host, profiles[i] === "gemini" ? "" : new URL(c.state().mcpUrl).pathname),
+                ),
+              );
               if (results.every((r) => r.status === "ok") && !closing && ingress.alive()) return;
             }
             await sleep(500);
           }
           throw Error(
-            "Managed relay did not establish both public MCP routes. Check ngrok and domain availability.",
+            "Managed relay did not establish all public MCP routes. Check ngrok and domain availability.",
           );
         } catch (error) {
           await clearIngress().catch(() => {});

@@ -36,6 +36,8 @@ describe("Agent Manager desktop sender policy", () => {
       "native-pairing-code",
       "native-managed-start",
       "native-managed-stop",
+      "native-tool-groups",
+      "native-tool-groups-save",
     ]) {
       expect(isTrustedManagerRenderer(event, history(op))).toBe(false);
     }
@@ -76,6 +78,8 @@ describe("Connections route capability boundary", () => {
       "native-pairing-code",
       "native-managed-start",
       "native-managed-stop",
+      "native-tool-groups",
+      "native-tool-groups-save",
       "dc-bridge-status",
       "dc-bridge-enable",
       "dc-bridge-disable",

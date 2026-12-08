@@ -3898,6 +3898,8 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
       "protocol.mjs",
       "native-gateway.mjs",
       "mcp-client-profiles.mjs",
+      "tool-groups.mjs",
+      "tool-groups.v1.json",
       "native-controller.mjs",
       "native-panel.mjs",
       "profile-runtime.mjs",

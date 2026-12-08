@@ -369,3 +369,63 @@ change or a conflicting enrollment fails closed; existing credentials
 are not silently overwritten. This path is a private developer
 deployment, not a cloud account service. The current Gemini contract
 does not expose file edits or arbitrary terminal/agent execution.
+
+### Native Grouped MCP (v1)
+
+The desktop Connections page now has three profiles: **Native Full** (the
+unchanged native catalog), **Native Grouped** (a separate scoped native MCP
+resource), and **Gemini compatibility** (the unchanged root four-operation
+catalog). The versioned `tool-groups.v1.json` registry partitions all 178
+registered native operations into 15 groups. The server core contract test
+compares it to the actual exported toolkits, and the grouped gateway rejects
+catalog drift, duplicate names, missing tools and unsupported pagination.
+
+In **Settings → Connections → MCP Tool Group Manager**, select the groups
+you want available on the grouped endpoint while the managed relay is stopped,
+then confirm Save groups locally. Start the managed relay, choose Native
+Grouped in MCP Pairing, and connect a standard MCP client with its separate
+URL. Sync/reconnect grouped clients after changing the selection. The group
+preference is stored in private desktop state, not provided by external callers.
+The original Native Full URL and Gemini root URL are unchanged. Existing
+grouped OAuth sessions are affected by locally confirmed changes; OAuth
+permissions, original handler validation, workspace grants, and local approval
+remain authoritative. No selection creates a workspace grant.
+
+The grouped tools use a finite action enum. Example for standard native clients:
+
+```json
+{ "name": "t3_group_file_read", "arguments": { "mode": "describe", "action": "t3_context_read" } }
+```
+
+```json
+{
+  "name": "t3_group_file_read",
+  "arguments": {
+    "mode": "call",
+    "action": "t3_context_read",
+    "arguments": { "file": "src/example.ts", "waitMs": 0 }
+  }
+}
+```
+
+Describe returns the original registered input schema and annotations from
+the authenticated backend. Call forwards the exact selected operation and
+arguments through the original MCP handler; the gateway does not execute the
+operation itself or bypass validation. Tool results, structured content, images
+and errors use the native response format. Disabled groups, cross-group
+actions, unknown operations and direct native names are rejected. The grouped
+device has a separate OAuth audience, route and token ledger. The Harness
+continues to permit one active workspace grant at a time. The grouped catalog
+reduces discovery payload size, but describing an unfamiliar action requires
+an additional request.
+
+**Do not use Native Grouped as a Gemini Connected App.** Google's Connected
+Apps integration policies require static atomic operations and prohibit generic
+runtime dispatchers and autonomous agent-to-agent integrations. The Gemini
+root contract remains the four known compatibility operations, with no
+arbitrary grouped dispatch. Any expanded Gemini contract needs a separate
+reviewed, versioned static catalog and actual Gemini Developer Mode validation.
+All 178 operations are retained in Native, not promised as callable from Gemini.
+
+Local verification: `npm test --prefix integrations/relay` plus
+`vp test run apps/server/src/mcp/toolkits/core.test.ts`.

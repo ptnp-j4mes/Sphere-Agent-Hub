@@ -5,6 +5,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { createNativeGateway } from "./native-gateway.mjs";
+import registry from "./tool-groups.v1.json" with { type: "json" };
 
 const host = "profiles.example.com";
 const callback = "https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-fixture";
@@ -26,7 +27,18 @@ const original = [
     inputSchema: { type: "object" },
   },
 ];
-async function fixture(t, user) {
+async function fixture(t, user, groupIds) {
+  const grouped = user === "native-grouped-v1";
+  const catalog = grouped
+    ? registry.groups.flatMap((g) =>
+        g.operations.map((name) => ({
+          name,
+          description: "Fixture operation",
+          inputSchema: { type: "object", properties: { path: { type: "string" } } },
+          annotations: { readOnlyHint: name === "t3_harness_browse" },
+        })),
+      )
+    : original;
   const folder = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-client-profile-"));
   const token = "fixture-token-" + user;
   const forwarded = [];
@@ -53,7 +65,7 @@ async function fixture(t, user) {
           },
         };
       } else if (rpc.method === "tools/list") {
-        result = { jsonrpc: "2.0", id: rpc.id, result: { tools: original } };
+        result = { jsonrpc: "2.0", id: rpc.id, result: { tools: catalog } };
       } else if (rpc.method === "tools/call") {
         result = {
           jsonrpc: "2.0",
@@ -83,6 +95,7 @@ async function fixture(t, user) {
     host,
     scope: "/" + user + "/" + "x".repeat(43),
     folder,
+    groupIds,
     backend: async () => "http://127.0.0.1:" + server.address().port + "/",
   });
   t.after(async () => {
@@ -210,5 +223,68 @@ NodeTest.test(
       id: "owned-job",
     });
     NodeAssert.equal(call.data.result.isError, false);
+  },
+);
+
+NodeTest.test(
+  "grouped endpoint advertises only selected groups and dispatches original operations without weakening the backend result",
+  async (t) => {
+    const f = await fixture(t, "native-grouped-v1", ["workspace", "task"]);
+    const native = await fixture(t, "desktop01");
+    const gemini = await fixture(t, "gemini-v1");
+    for (const x of [f, native, gemini]) NodeAssert.equal((await x.mint()).status, 200);
+    const list = await f.rpc("tools/list");
+    NodeAssert.equal(list.status, 200);
+    NodeAssert.deepEqual(
+      list.data.result.tools.map((t) => t.name),
+      ["t3_group_workspace", "t3_group_task"],
+    );
+    NodeAssert.ok(list.bytes < 10000);
+    NodeAssert.equal(list.data.result.tools[0].annotations.readOnlyHint, false);
+    NodeAssert.equal(list.data.result.tools[0].annotations.destructiveHint, true);
+    const schema = await f.rpc("tools/call", {
+      name: "t3_group_workspace",
+      arguments: { mode: "describe", action: "t3_harness_browse" },
+    });
+    NodeAssert.equal(JSON.parse(schema.data.result.content[0].text).name, "t3_harness_browse");
+    const count = f.forwarded.length;
+    for (const params of [
+      {
+        name: "t3_group_terminal",
+        arguments: {
+          mode: "call",
+          action: "t3_commander_start_process",
+          arguments: { command: "pwd" },
+        },
+      },
+      { name: "t3_harness_browse", arguments: {} },
+      {
+        name: "t3_group_workspace",
+        arguments: { mode: "call", action: "t3_agent_loop", arguments: {} },
+      },
+    ])
+      NodeAssert.equal((await f.rpc("tools/call", params)).data.error.code, -32602);
+    NodeAssert.equal(f.forwarded.length, count);
+    const call = await f.rpc("tools/call", {
+      name: "t3_group_workspace",
+      arguments: { mode: "call", action: "t3_harness_browse", arguments: { path: "src" } },
+    });
+    NodeAssert.equal(call.data.result.structuredContent.phase, "queued");
+    NodeAssert.deepEqual(f.forwarded.at(-1).params, {
+      name: "t3_harness_browse",
+      arguments: { path: "src" },
+    });
+    NodeAssert.equal((await f.rpc("tools/list", {}, native.token)).status, 401);
+    NodeAssert.equal((await native.rpc("tools/list", {}, f.token)).status, 401);
+    NodeAssert.equal(
+      (
+        await gemini.rpc("tools/call", {
+          name: "t3_group_workspace",
+          arguments: { mode: "call", action: "t3_harness_browse" },
+        })
+      ).data.error.code,
+      -32602,
+    );
+    NodeAssert.deepEqual((await native.rpc("tools/list")).data.result.tools, original);
   },
 );

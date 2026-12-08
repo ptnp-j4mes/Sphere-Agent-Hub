@@ -1,3 +1,4 @@
+import { admitGroupedRequest, adaptGroupedResponse, normalizeGroupIds } from "./tool-groups.mjs";
 // Native desktop OAuth/MCP gateway. No CLI process or administrator token
 // is used for public requests. Only T3 can issue and revoke MCP sessions.
 import * as NodeHttp from "node:http";
@@ -200,6 +201,7 @@ export async function createNativeGateway({
   host,
   scope = "",
   rootPublic = false,
+  groupIds,
   folder,
   backend,
   publicPort = 0,
@@ -212,16 +214,21 @@ export async function createNativeGateway({
   const urls = publicUrls(host, rootPublic ? "" : scope),
     origin = urls.origin;
   const profile = profileForScope(scope);
+  const grouped = profile === "native-grouped-v1";
+  const selected = grouped ? normalizeGroupIds(groupIds) : undefined;
+  if (!grouped && groupIds !== undefined)
+    throw Error("Tool groups require the native grouped profile");
   // Both profiles may now share the primary T3 OAuth authority. Give the
   // root profile its own backend-only audience, so an authorization code,
   // refresh credential or bearer cannot be exchanged on the native route.
   // This name is never resolved on the network and never advertised publicly.
-  const backendHost = rootPublic
-    ? NodeCrypto.createHash("sha256")
-        .update(host + "\0" + scope)
-        .digest("hex")
-        .slice(0, 32) + ".t3-mcp.invalid"
-    : host;
+  const backendHost =
+    rootPublic || grouped
+      ? NodeCrypto.createHash("sha256")
+          .update(host + "\0" + scope)
+          .digest("hex")
+          .slice(0, 32) + ".t3-mcp.invalid"
+      : host;
   const backendOrigin = "https://" + backendHost;
 
   // The backend issues its normal origin-bound authorization codes. On a
@@ -432,7 +439,16 @@ export async function createNativeGateway({
         ])
           headerOnce(req, key);
         let data = req.method === "POST" ? await body(req) : undefined;
-        let profileRequest;
+        let profileRequest, groupedRequest;
+        if (grouped && data !== undefined) {
+          if (!/^application\/json(?:\s*;|\s*$)/i.test(headerOnce(req, "content-type") ?? ""))
+            return send(res, 415, "Unsupported media type");
+          const admission = admitGroupedRequest(data, selected);
+          if (admission.error) return json(res, admission.status, admission.error);
+          if (admission.kind === "list" || admission.kind === "describe")
+            groupedRequest = admission;
+          data = admission.data;
+        }
         if (profile === "gemini-v1" && data !== undefined) {
           // Keep the backend's HTTP/media checks for accepted requests, and
           // reject hidden tools even if their names are known by the client.
@@ -459,9 +475,8 @@ export async function createNativeGateway({
           const headers = filterHeaders(upstreamResponse.headers, "response");
           if (scope && upstreamResponse.statusCode === 401) headers["www-authenticate"] = challenge;
           if (
-            profileRequest &&
             upstreamResponse.statusCode === 200 &&
-            adaptsGeminiResponse(profileRequest.method)
+            (groupedRequest || (profileRequest && adaptsGeminiResponse(profileRequest.method)))
           ) {
             // Native T3 stateful POSTs return JSON. Bound the buffered adapter
             // response and fail closed on a format this profile cannot handle.
@@ -482,7 +497,11 @@ export async function createNativeGateway({
             let adapted;
             try {
               adapted = Buffer.from(
-                JSON.stringify(adaptGeminiResponse(profileRequest, Buffer.concat(chunks))),
+                JSON.stringify(
+                  groupedRequest
+                    ? adaptGroupedResponse(groupedRequest, Buffer.concat(chunks))
+                    : adaptGeminiResponse(profileRequest, Buffer.concat(chunks)),
+                ),
               );
             } catch {
               return send(res, 502, "Invalid profile response");

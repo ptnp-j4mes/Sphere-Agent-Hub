@@ -1,7 +1,7 @@
 import type { IpcMainInvokeEvent, WebContents } from "electron";
 import * as NodeURL from "node:url";
 
-type McpClientProfile = "native" | "gemini";
+type McpClientProfile = "native" | "gemini" | "grouped";
 interface NativeRemoteOptions {
   readonly modulePath: string;
   readonly harnessModulePath: string;
@@ -9,6 +9,8 @@ interface NativeRemoteOptions {
   readonly backend: () => Promise<string>;
   readonly bearer: () => Promise<string>;
   readonly relayStatus?: (profile?: McpClientProfile) => Promise<unknown>;
+  readonly toolGroups?: () => Promise<unknown>;
+  readonly configureToolGroups?: (selected: string[]) => Promise<void>;
   readonly startManagedRelay?: (host: string) => Promise<void>;
   readonly stopManagedRelay?: () => Promise<void>;
   readonly openNativeRelay?: () => Promise<void>;
@@ -23,6 +25,8 @@ interface NativeRemotePanel {
   readonly initialize: () => Promise<unknown>;
   readonly close: () => Promise<void>;
   readonly diagnostics?: (profile?: McpClientProfile) => Promise<unknown>;
+  readonly toolGroups?: () => Promise<unknown>;
+  readonly configureToolGroups?: (selected: string[]) => Promise<void>;
   readonly startManaged?: (host: string) => Promise<void>;
   readonly stopManaged?: () => Promise<void>;
   readonly createOAuthCode?: (
@@ -68,6 +72,8 @@ const connectionOperations = new Set([
   "native-pairing-code",
   "native-managed-start",
   "native-managed-stop",
+  "native-tool-groups",
+  "native-tool-groups-save",
   "dc-bridge-status",
   "dc-bridge-enable",
   "dc-bridge-disable",
@@ -106,7 +112,7 @@ export function isTrustedManagerRenderer(event: IpcMainInvokeEvent, request?: un
       (/^#\/settings\/agent-manager\/?(?:[?#]|$)/.test(u.hash) ||
         (/^#\/settings\/connections\/?(?:[?#]|$)/.test(u.hash) && isConnectionRequest(request)) ||
         (!/^#\/(?:settings|usage|pull-requests)(?:[/?#]|$)/.test(u.hash) &&
-          (u.hash === "" || /^#\//.test(u.hash)) &&
+          (u.hash === "" || u.hash.startsWith("#/")) &&
           isHistoryRequest(request))) &&
       !u.username &&
       !u.password
@@ -155,6 +161,16 @@ function harness(): Promise<NativeRemotePanel> {
         ...options,
         isTrustedManagerRenderer,
         relayStatus: async (profile) => (await remote()).diagnostics?.(profile),
+        toolGroups: async () => {
+          const read = (await remote()).toolGroups;
+          if (!read) throw Error("Tool groups unavailable");
+          return read();
+        },
+        configureToolGroups: async (selected) => {
+          const save = (await remote()).configureToolGroups;
+          if (!save) throw Error("Tool groups unavailable");
+          await save(selected);
+        },
         startManagedRelay: async (host) => {
           const start = (await remote()).startManaged;
           if (!start) throw Error("Managed relay unavailable");

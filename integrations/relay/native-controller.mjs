@@ -82,6 +82,7 @@ export async function createNativeController({
   makeGateway = createNativeGateway,
   rootPublic = false,
   credentialFolder,
+  groupIds,
   onChange = () => {},
   backendProbeMs = BACKEND_PROBE_MS,
 }) {
@@ -328,6 +329,7 @@ export async function createNativeController({
         host: credential.host,
         scope: credential.scope ?? "",
         rootPublic,
+        ...(groupIds === undefined ? {} : { groupIds }),
         folder,
         backend,
         onApproval: changed,

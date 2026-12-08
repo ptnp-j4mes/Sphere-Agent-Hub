@@ -37,6 +37,7 @@ describe("Connection settings navigation", () => {
   it("routes MCP pairing, gateway, remote grants, server management and health search results to Connections", () => {
     for (const id of [
       "mcp-pairing",
+      "mcp-tool-groups",
       "mcp-access-gateway",
       "mcp-remote-access",
       "agent-mcp-servers",

@@ -12,8 +12,12 @@ import { adoptLocalDevice } from "./registry-sqlite.mjs";
 import { createRelay } from "./relay.mjs";
 
 export function profileFolder(baseDir, profile) {
-  if (!["native", "gemini"].includes(profile)) throw Error("Unsupported MCP profile");
-  return NodePath.join(baseDir, "agent-hub", profile === "native" ? "relay" : "relay-gemini");
+  if (!["native", "gemini", "grouped"].includes(profile)) throw Error("Unsupported MCP profile");
+  return NodePath.join(
+    baseDir,
+    "agent-hub",
+    profile === "native" ? "relay" : profile === "grouped" ? "relay-grouped" : "relay-gemini",
+  );
 }
 async function ensureDevice(baseDir, host, profile) {
   const folder = profileFolder(baseDir, profile);
@@ -29,7 +33,14 @@ async function ensureDevice(baseDir, host, profile) {
       id: NodeCrypto.randomUUID(),
       key: secret(),
       scope: tenantScope(
-        "/" + (profile === "native" ? "desktop01" : "gemini-root-v1") + "/" + secret(),
+        "/" +
+          (profile === "native"
+            ? "desktop01"
+            : profile === "grouped"
+              ? "native-grouped-v1"
+              : "gemini-root-v1") +
+          "/" +
+          secret(),
       ),
     };
     await atomicJSON(file, d);
@@ -39,7 +50,9 @@ async function ensureDevice(baseDir, host, profile) {
     !d.scope ||
     (profile === "gemini"
       ? !d.scope.startsWith("/gemini-root-v1/")
-      : /^\/gemini(?:-root)?-v1\//.test(d.scope))
+      : profile === "grouped"
+        ? !d.scope.startsWith("/native-grouped-v1/")
+        : /^\/(?:gemini(?:-root)?-v1|native-grouped-v1)\//.test(d.scope))
   )
     throw Error("Existing device is not compatible with the managed relay profile");
   return d;
@@ -129,6 +142,7 @@ export async function createManagedRelay({ baseDir, host, launchTunnel = launchN
   const gemini = await ensureDevice(baseDir, host, "gemini");
   await adoptLocalDevice(folder, host, native);
   await adoptLocalDevice(folder, host, gemini);
+  await adoptLocalDevice(folder, host, await ensureDevice(baseDir, host, "grouped"));
   const relay = await createRelay({
     host,
     state: folder,
