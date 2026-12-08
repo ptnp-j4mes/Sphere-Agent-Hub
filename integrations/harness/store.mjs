@@ -21,6 +21,7 @@ export const MAX_FILE = 24 * 1024;
 export const MAX_JOBS = 100;
 const MAX_FULL_ACCESS_JOBS = 256;
 const MAX_ARCHIVED_JOBS = 4096;
+const JOURNAL_SCAN_CONCURRENCY = 64;
 const ADMISSION_TIMEOUT_MS = 2500;
 const MAX_LOCAL_ADMISSION_WAITERS = 128;
 const admissionQueues = new Map();
@@ -439,11 +440,12 @@ export async function createStore(folder) {
     const entries = (await fs.readdir(jobs)).filter(
       (entry) => entry.endsWith(".json") && ID.test(entry.slice(0, -5)),
     );
-    // Keep the admission lock hold time bounded under full-journal scans.
-    // Each read still passes through get() and its identity validation.
-    for (let offset = 0; offset < entries.length; offset += 16) {
+    // A full journal is rescanned for each admission. Larger bounded read
+    // windows reduce per-window disk latency while preserving the lock deadline.
+    // Every record still passes through get() and its identity validation.
+    for (let offset = 0; offset < entries.length; offset += JOURNAL_SCAN_CONCURRENCY) {
       const settled = await Promise.allSettled(
-        entries.slice(offset, offset + 16).map(async (entry) => {
+        entries.slice(offset, offset + JOURNAL_SCAN_CONCURRENCY).map(async (entry) => {
           try {
             return await get(entry.slice(0, -5));
           } catch (e) {
