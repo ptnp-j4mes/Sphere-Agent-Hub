@@ -90,7 +90,7 @@ Keychain token can prevent update checks. To recover the legacy updater, provisi
 a fresh fine-grained token scoped to the repository with Contents: read-only,
 replace the password in macOS Keychain Access (service `T3 Agent Hub Update Token`,
 account matching the repository in the installed client, e.g.
-`ptnp-j4mes/T3-Commander-Hub`), and restart the app. Never share the token.
+`ptnp-j4mes/T3-Commander-Hub` for a legacy installation; the current public repository is `ptnp-j4mes/Sphere-Agent-Hub`), and restart the app. Never share the token.
 Alternatively, download and manually install the verified public signed DMG;
 public release downloads do not require a token. New public-feed clients do
 not need the legacy Keychain token.
