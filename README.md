@@ -1,8 +1,8 @@
-# T3 Commander Hub
+# SAH : Sphere Agent Hub
 
 **A standalone, MCP-driven agent harness for local software development.**
 
-T3 Commander Hub combines T3 Code's desktop experience with a T3-owned execution runtime, an embedded Desktop Commander engine, and a self-hosted MCP relay. An external model such as ChatGPT provides reasoning and planning over MCP; T3 manages local tools, workflow state, permissions, approvals, and execution.
+Sphere Agent Hub combines T3 Code's desktop experience with a T3-owned execution runtime, an embedded Desktop Commander engine, and a self-hosted MCP relay. An external model such as ChatGPT provides reasoning and planning over MCP; T3 manages local tools, workflow state, permissions, approvals, and execution.
 
 In **MCP Driven** mode, no Claude Code CLI, Claude Agent SDK, Codex CLI, separate Desktop Commander server, model login, or model API key is required by T3.
 

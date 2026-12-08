@@ -39,6 +39,25 @@ describe("branding", () => {
     expect(branding.APP_DISPLAY_NAME).toBe("T3 Code (Nightly)");
   });
 
+  it("keeps the legacy Agent Hub identifier separate from the display name", async () => {
+    Object.defineProperty(globalThis, "window", {
+      configurable: true,
+      value: {
+        desktopBridge: {
+          getAppBranding: () => ({
+            baseName: "T3 Agent Hub",
+            stageLabel: "Alpha",
+            displayName: "SAH : Sphere Agent Hub (Alpha)",
+          }),
+        },
+      },
+    });
+    const branding = await import("./branding");
+    expect(branding.APP_BASE_NAME).toBe("T3 Agent Hub");
+    expect(branding.APP_DISPLAY_BASE_NAME).toBe("SAH : Sphere Agent Hub");
+    expect(branding.APP_DISPLAY_NAME).toBe("SAH : Sphere Agent Hub (Alpha)");
+  });
+
   it("normalizes hosted app channel metadata", async () => {
     vi.stubEnv("VITE_HOSTED_APP_CHANNEL", "nightly");
 

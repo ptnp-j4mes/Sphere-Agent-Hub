@@ -292,6 +292,17 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     });
   });
 
+  it("uses the supplied SAH icons for Agent Hub without changing other channels", () => {
+    const version = "0.0.45-agenthub.20261208.1";
+    assert.deepStrictEqual(resolveDesktopBuildIconAssets(version), {
+      macIconPng: BRAND_ASSET_PATHS.agentHubDesktopIconPng,
+      macIconIcns: BRAND_ASSET_PATHS.agentHubDesktopIconIcns,
+      linuxIconPng: BRAND_ASSET_PATHS.agentHubDesktopIconPng,
+      windowsIconIco: BRAND_ASSET_PATHS.agentHubWindowsIconIco,
+    });
+    assert.equal(resolveDesktopWebAssetBrand(version), "agent-hub");
+  });
+
   it("switches the bundled splash and favicon branding for nightly versions", () => {
     assert.equal(resolveDesktopWebAssetBrand("0.0.17"), "production");
     assert.equal(resolveDesktopWebAssetBrand("0.0.17-nightly.20260413.42"), "nightly");
@@ -391,20 +402,28 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         {
           provider: "github",
           owner: "ptnp-j4mes",
-          repo: "T3-Agent-Hub",
+          repo: "Sphere-Agent-Hub",
           private: false,
           releaseType: "release",
           channel: "latest",
         },
       ]);
       assert.equal(config.forceCodeSigning, true);
+      assert.equal(config.appId, "local.t3.agenthub");
+      assert.equal(config.productName, "T3 Agent Hub");
+      assert.equal(config.artifactName, "T3-Agent-Hub-${version}-${arch}.${ext}");
+      assert.equal(
+        (config.mac as { extendInfo: { CFBundleDisplayName: string } }).extendInfo
+          .CFBundleDisplayName,
+        "SAH : Sphere Agent Hub",
+      );
       assert.equal(config.detectUpdateChannel, false);
     }).pipe(
       Effect.provide(
         ConfigProvider.layer(
           ConfigProvider.fromEnv({
             env: {
-              T3_AGENT_HUB_UPDATE_REPOSITORY: "ptnp-j4mes/T3-Agent-Hub",
+              T3_AGENT_HUB_UPDATE_REPOSITORY: "ptnp-j4mes/Sphere-Agent-Hub",
               GITHUB_REPOSITORY: "owner/upstream",
             },
           }),

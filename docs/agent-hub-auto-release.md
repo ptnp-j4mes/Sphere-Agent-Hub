@@ -1,4 +1,4 @@
-# T3 Agent Hub public auto-release (macOS ARM64)
+# SAH : Sphere Agent Hub public auto-release (macOS ARM64)
 
 ## Release contract
 
@@ -6,7 +6,7 @@ Agent Hub is isolated from upstream T3 Code stable/nightly channels. Local
 preview builds continue to omit the update feed by default. Only explicitly
 configured, signed macOS Agent Hub builds have a public GitHub feed.
 
-The official public repository is ptnp-j4mes/T3-Agent-Hub. Keep its latest
+The official public repository is ptnp-j4mes/Sphere-Agent-Hub. Keep its latest
 GitHub release dedicated to Agent Hub; publish upstream T3 Code releases to a
 different repository. No user credential or private state may enter release assets.
 The signing workflow verifies the update manifest, ZIP, DMG and blockmaps and creates a draft. A separate reviewed promotion workflow changes the live feed.
