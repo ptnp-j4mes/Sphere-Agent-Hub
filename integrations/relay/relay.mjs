@@ -492,6 +492,14 @@ export async function createRelay({
           return reply(res, 404, "Not exposed");
         }
         if (req.headers.host !== host) return reply(res, 421, "Host not allowed");
+        // A browser visiting the MCP origin can reach the isolated account portal,
+        // without exposing portal sessions or HTML on the tenant MCP origin.
+        // Never derive the destination from request headers or query parameters.
+        if (portal && target.split("?")[0] === "/" && (method === "GET" || method === "HEAD"))
+          return reply(res, 303, "", {
+            location: `https://${portalHost}/portal/login`,
+            "referrer-policy": "no-referrer",
+          });
         if (target === "/readyz" && method === "GET") {
           let ready = false;
           for (const a of active.values()) if (await stillAuthorized(a)) ready = true;

@@ -535,7 +535,12 @@ the MCP origin with the portal:** a tenant-controlled device can send HTTP
 content through the MCP gateway. The relay refuses to start if the hostnames
 are identical. The portal hostname serves only its own pages and endpoints;
 it never forwards MCP, OAuth or device connections. Keep port 44080 private
-behind the trusted TLS reverse proxy.
+behind the trusted TLS reverse proxy. When the portal is enabled, opening the
+MCP hostname at `/` redirects to `https://<RELAY_USER_PORTAL_HOST>/portal/login`.
+Apply the exact-root location from the updated MCP Nginx configuration (or
+forward only the root path to the relay in an equivalent TLS ingress). The
+portal stays disabled by default; `/` returns 404 until it is enabled. MCP,
+OAuth and device routes keep their existing behavior.
 
 Build the relay and provision accounts from the trusted operator terminal:
 

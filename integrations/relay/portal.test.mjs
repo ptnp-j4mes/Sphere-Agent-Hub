@@ -132,6 +132,20 @@ async function fixture(t, options = {}) {
 }
 test("separate origins, default off, and authentication required", async (t) => {
   const f = await fixture(t);
+  for (const [path, method] of [
+    ["/", "GET"],
+    ["/", "HEAD"],
+    ["/?next=https://untrusted.example", "GET"],
+  ]) {
+    const root = await request(f.port, path, { hostname: host, method });
+    assert.equal(root.status, 303);
+    assert.equal(root.headers.location, origin + "/portal/login");
+    assert.equal(root.headers["cache-control"], "no-store");
+    assert.equal(root.headers["referrer-policy"], "no-referrer");
+    assert.equal(root.headers["set-cookie"], undefined);
+  }
+  assert.equal((await request(f.port, "/", { hostname: host, method: "POST" })).status, 404);
+  assert.equal((await request(f.port, "/", { hostname: "untrusted.example" })).status, 421);
   assert.equal((await request(f.port, "/portal", { hostname: host })).status, 404);
   assert.equal((await request(f.port, "/mcp")).status, 404);
   assert.equal((await request(f.port, "/portal")).headers.location, "/portal/login");
@@ -150,6 +164,7 @@ test("separate origins, default off, and authentication required", async (t) => 
   );
   const off = await fixture(t, { userPortal: false });
   assert.equal((await request(off.port, "/portal")).status, 421);
+  assert.equal((await request(off.port, "/", { hostname: host })).status, 404);
 });
 test("account isolation, CSRF, roles, password rotation and revocation", async (t) => {
   const f = await fixture(t);
