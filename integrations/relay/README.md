@@ -429,3 +429,37 @@ All 178 operations are retained in Native, not promised as callable from Gemini.
 
 Local verification: `npm test --prefix integrations/relay` plus
 `vp test run apps/server/src/mcp/toolkits/core.test.ts`.
+
+### Gemini Static v2
+
+The managed desktop relay additionally exposes `https://<host>/mcp/v2`.
+Select **Gemini v2 — static catalog (15 tools)** in Connections → MCP
+Pairing. The existing Gemini v1 `/mcp` (four tools), Native Full and
+Native Grouped resources are unchanged. Connect v2 as a new app; select
+the same local OAuth scope when approving and explicitly grant the new
+session to the intended workspace. The existing single-active-grant
+policy is unchanged. Managed relay startup now probes all four profiles.
+
+V2 uses a dedicated enrollment, resource, OAuth audience, and token
+ledger. Its issuer is `https://<host>/mcp/v2`. Both RFC 8414 and the
+Google path-appended metadata route resolve to this exact issuer. Only
+the configured device can serve the public v2 alias. A separate relay
+deployment can pin the exact dedicated enrollment with
+`RELAY_MULTI_USER=1` and `RELAY_GEMINI_V2_SCOPE`.
+
+The fixed catalog contains 15 individual inspection operations drawn
+from six of the shared registry's groups: Workspace (1), File Read (3),
+Search (3), Task (5), Context (1), Checkpoint (2). The Group Manager
+shows which native operations appear in each Gemini version. Native
+Grouped continues to expose all selected native groups. Gemini v2 does
+not expose the grouped dispatcher, terminal commands, edits, arbitrary
+MCP calls or autonomous agent execution. Native group selection does not
+alter the static versioned catalog. New requests that create inspection
+jobs have a conservative write/destructive annotation and return a
+durable receipt with waitMs fixed to zero; the original backend still
+checks authorization, approval and output sharing.
+
+The catalog is not a guarantee of Google review approval or compatibility
+with the actual Gemini web client. Validate in Developer Mode and use
+the preserved v1 resource if discovery fails. Keep future changes on
+separate versioned resources.

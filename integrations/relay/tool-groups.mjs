@@ -2,12 +2,10 @@
 // versioned registry and still go through the original MCP tool handler.
 import registry from "./tool-groups.v1.json" with { type: "json" };
 
-const GEMINI_NAMES = new Set([
-  "t3_harness_browse",
-  "t3_harness_list",
-  "t3_agent_get_result",
-  "t3_context_read",
-]);
+import { geminiCatalog } from "./mcp-client-profiles.mjs";
+
+const GEMINI_NAMES = new Set(geminiCatalog("gemini-v1").map((t) => t.name));
+const GEMINI_V2_NAMES = new Set(geminiCatalog("gemini-v2").map((t) => t.name));
 const groups = registry.groups;
 const ids = groups.map((g) => g.id);
 const names = groups.flatMap((g) => g.operations);
@@ -17,7 +15,7 @@ if (
   registry.version !== 1 ||
   ids.length !== new Set(ids).size ||
   names.length !== nameSet.size ||
-  [...GEMINI_NAMES].some((n) => !nameSet.has(n))
+  [...GEMINI_NAMES, ...GEMINI_V2_NAMES].some((n) => !nameSet.has(n))
 )
   throw Error("Invalid grouped MCP registry");
 
@@ -26,11 +24,16 @@ export function groupRegistryView() {
     version: registry.version,
     total: names.length,
     geminiCount: GEMINI_NAMES.size,
+    geminiV2Count: GEMINI_V2_NAMES.size,
     groups: groups.map((g) => ({
       id: g.id,
       label: g.label,
       description: g.description,
-      operations: g.operations.map((name) => ({ name, gemini: GEMINI_NAMES.has(name) })),
+      operations: g.operations.map((name) => ({
+        name,
+        gemini: GEMINI_NAMES.has(name),
+        geminiV2: GEMINI_V2_NAMES.has(name),
+      })),
     })),
   };
 }

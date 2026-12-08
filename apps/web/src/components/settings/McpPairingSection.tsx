@@ -5,7 +5,7 @@ import { Badge } from "../ui/badge";
 import { Input } from "../ui/input";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 
-type Profile = "native" | "gemini" | "grouped";
+type Profile = "native" | "gemini" | "grouped" | "gemini-v2";
 type Status = {
   paired: boolean;
   phase: string;
@@ -200,11 +200,13 @@ export function McpPairingSection({ run, report }: Props) {
             disabled={busy}
             onChange={(event) => {
               setProfile(
-                event.target.value === "gemini"
-                  ? "gemini"
-                  : event.target.value === "grouped"
-                    ? "grouped"
-                    : "native",
+                event.target.value === "gemini-v2"
+                  ? "gemini-v2"
+                  : event.target.value === "gemini"
+                    ? "gemini"
+                    : event.target.value === "grouped"
+                      ? "grouped"
+                      : "native",
               );
               setStatus(null);
               setApproval(null);
@@ -214,7 +216,8 @@ export function McpPairingSection({ run, report }: Props) {
           >
             <option value="native">Native Full — ChatGPT / standard MCP</option>
             <option value="grouped">Native Grouped — compact MCP catalog</option>
-            <option value="gemini">Gemini — compatibility (4 tools)</option>
+            <option value="gemini">Gemini v1 — compatibility (4 tools)</option>
+            <option value="gemini-v2">Gemini v2 — static catalog (15 tools)</option>
           </select>
         </label>
         {status?.mcpUrl && (
@@ -229,20 +232,24 @@ export function McpPairingSection({ run, report }: Props) {
           </div>
         )}
         <p className="text-xs text-muted-foreground">
-          {profile === "gemini"
-            ? "Uses the root /mcp endpoint and a compact tool catalog. Choose Supervised if you need to request source reads."
-            : profile === "grouped"
-              ? "Separate Native endpoint with selected tool groups. Describe an operation to get its exact schema; calls use the original permissions. Not for Gemini Connected Apps."
-              : "Native clients retain the complete tool catalog and existing scoped endpoint."}
+          {profile === "gemini-v2"
+            ? "Uses /mcp/v2 with 15 fixed workspace and task inspection operations. Choose Supervised for jobs. Native Grouped remains separate; no generic dispatcher is exposed to Gemini."
+            : profile === "gemini"
+              ? "Uses the root /mcp endpoint and a compact tool catalog. Choose Supervised if you need to request source reads."
+              : profile === "grouped"
+                ? "Separate Native endpoint with selected tool groups. Describe an operation to get its exact schema; calls use the original permissions. Not for Gemini Connected Apps."
+                : "Native clients retain the complete tool catalog and existing scoped endpoint."}
         </p>
       </div>
       <SettingsRow
         title={
-          profile === "gemini"
-            ? "Gemini connection"
-            : profile === "grouped"
-              ? "Grouped connection"
-              : "Native Relay"
+          profile === "gemini-v2"
+            ? "Gemini v2 connection"
+            : profile === "gemini"
+              ? "Gemini connection"
+              : profile === "grouped"
+                ? "Grouped connection"
+                : "Native Relay"
         }
         description={
           status?.phase === "connected"

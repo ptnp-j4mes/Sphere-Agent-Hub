@@ -12,7 +12,18 @@ const rpc = (method, params = {}) =>
 NodeTest.test(
   "all native tools are assigned once; Gemini remains a four-operation static contract",
   () => {
-    const { groups, total, geminiCount } = groupRegistryView();
+    const { groups, total, geminiCount, geminiV2Count } = groupRegistryView();
+    NodeAssert.equal(geminiV2Count, 15);
+    NodeAssert.equal(groups.flatMap((g) => g.operations).filter((o) => o.geminiV2).length, 15);
+    NodeAssert.ok(
+      groups
+        .find((g) => g.id === "search")
+        .operations.some((o) => o.name === "t3_context_search" && o.geminiV2),
+    );
+    NodeAssert.equal(
+      groups.find((g) => g.id === "terminal").operations.filter((o) => o.geminiV2).length,
+      0,
+    );
     NodeAssert.equal(groups.length, 15);
     NodeAssert.equal(total, 178);
     NodeAssert.equal(geminiCount, 4);

@@ -12,11 +12,18 @@ import { adoptLocalDevice } from "./registry-sqlite.mjs";
 import { createRelay } from "./relay.mjs";
 
 export function profileFolder(baseDir, profile) {
-  if (!["native", "gemini", "grouped"].includes(profile)) throw Error("Unsupported MCP profile");
+  if (!["native", "gemini", "grouped", "gemini-v2"].includes(profile))
+    throw Error("Unsupported MCP profile");
   return NodePath.join(
     baseDir,
     "agent-hub",
-    profile === "native" ? "relay" : profile === "grouped" ? "relay-grouped" : "relay-gemini",
+    profile === "native"
+      ? "relay"
+      : profile === "grouped"
+        ? "relay-grouped"
+        : profile === "gemini-v2"
+          ? "relay-gemini-v2"
+          : "relay-gemini",
   );
 }
 async function ensureDevice(baseDir, host, profile) {
@@ -38,7 +45,9 @@ async function ensureDevice(baseDir, host, profile) {
             ? "desktop01"
             : profile === "grouped"
               ? "native-grouped-v1"
-              : "gemini-root-v1") +
+              : profile === "gemini-v2"
+                ? "gemini-static-v2"
+                : "gemini-root-v1") +
           "/" +
           secret(),
       ),
@@ -52,7 +61,9 @@ async function ensureDevice(baseDir, host, profile) {
       ? !d.scope.startsWith("/gemini-root-v1/")
       : profile === "grouped"
         ? !d.scope.startsWith("/native-grouped-v1/")
-        : /^\/(?:gemini(?:-root)?-v1|native-grouped-v1)\//.test(d.scope))
+        : profile === "gemini-v2"
+          ? !d.scope.startsWith("/gemini-static-v2/")
+          : /^\/(?:gemini(?:-root)?-v1|gemini-static-v2|native-grouped-v1)\//.test(d.scope))
   )
     throw Error("Existing device is not compatible with the managed relay profile");
   return d;
@@ -140,8 +151,10 @@ export async function createManagedRelay({ baseDir, host, launchTunnel = launchN
   await privateFolder(folder);
   const native = await ensureDevice(baseDir, host, "native");
   const gemini = await ensureDevice(baseDir, host, "gemini");
+  const geminiV2 = await ensureDevice(baseDir, host, "gemini-v2");
   await adoptLocalDevice(folder, host, native);
   await adoptLocalDevice(folder, host, gemini);
+  await adoptLocalDevice(folder, host, geminiV2);
   await adoptLocalDevice(folder, host, await ensureDevice(baseDir, host, "grouped"));
   const relay = await createRelay({
     host,
@@ -150,6 +163,7 @@ export async function createManagedRelay({ baseDir, host, launchTunnel = launchN
     port: 0,
     multiUser: true,
     rootScope: gemini.scope,
+    geminiV2Scope: geminiV2.scope,
     logger: () => {},
   });
   let tunnel;

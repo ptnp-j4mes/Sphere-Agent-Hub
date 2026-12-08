@@ -1,4 +1,4 @@
-// One desktop backend, two explicit OAuth and tool exposure profiles. The
+// One desktop backend with separate OAuth and tool exposure profiles. The
 // managed ingress is owned by this app; starting it never grants a workspace.
 import { createNativeController } from "./native-controller.mjs";
 import { createManagedRelay, profileFolder } from "./managed-relay.mjs";
@@ -8,7 +8,7 @@ import * as NodePath from "node:path";
 import { privateFolder, privateJSON, atomicJSON } from "./native-gateway.mjs";
 import { groupRegistryView, normalizeGroupIds } from "./tool-groups.mjs";
 
-const profiles = ["native", "gemini", "grouped"];
+const profiles = ["native", "gemini", "grouped", "gemini-v2"];
 const checked = (value = "native") => {
   if (!profiles.includes(value)) throw Error("Unsupported MCP profile");
   return value;

@@ -213,9 +213,45 @@ export function hostedRootScope(value) {
     throw Error("Root route requires a dedicated hosted profile enrollment");
   return value;
 }
+export function hostedGeminiV2Scope(value) {
+  if (!tenantScope(value).startsWith("/gemini-static-v2/"))
+    throw Error("Gemini v2 requires a dedicated enrollment");
+  return value;
+}
+export function publishedScope(scope = "") {
+  if (!scope) return "";
+  tenantScope(scope);
+  return scope.startsWith("/gemini-static-v2/") ? "/mcp/v2" : scope;
+}
+// The public v2 alias is exact, and only translated by the configured relay.
+// Internal device routing retains the original allowlisted paths.
+export function versionedGeminiRoute(method, target) {
+  if (typeof target !== "string" || target.length > 8192) return null;
+  const [path, ...query] = target.split("?");
+  let local;
+  if (path === "/mcp/v2") local = "/mcp";
+  else if (path === "/.well-known/oauth-protected-resource/mcp/v2")
+    local = "/.well-known/oauth-protected-resource/mcp";
+  else if (
+    path === "/.well-known/oauth-authorization-server/mcp/v2" ||
+    path === "/mcp/v2/.well-known/oauth-authorization-server"
+  )
+    local = "/.well-known/oauth-authorization-server";
+  else if (
+    [
+      "/mcp/v2/oauth/mcp/authorize",
+      "/mcp/v2/oauth/mcp/register",
+      "/mcp/v2/oauth/mcp/token",
+    ].includes(path)
+  )
+    local = path.slice("/mcp/v2".length);
+  else return null;
+  const translated = local + (query.length ? "?" + query.join("?") : "");
+  return route(method, translated) ? translated : null;
+}
 export function publicUrls(host, scope = "") {
   domain(host);
-  if (scope) tenantScope(scope);
+  if (scope && scope !== "/mcp/v2") tenantScope(scope);
   const origin = "https://" + host,
     issuer = origin + scope;
   return {

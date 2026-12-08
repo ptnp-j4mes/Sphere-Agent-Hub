@@ -7,7 +7,8 @@ import * as NodeHttp from "node:http";
 import { readCredential } from "./device.mjs";
 import { privateFolder, atomicJSON, createNativeGateway } from "./native-gateway.mjs";
 import { authenticateUser } from "./registry-sqlite.mjs";
-import { secret } from "./protocol.mjs";
+import { secret, publicUrls } from "./protocol.mjs";
+import * as protocol from "./protocol.mjs";
 import { createManagedRelay, profileFolder } from "./managed-relay.mjs";
 const host = "managed-fixture.example.com";
 NodeTest.test(
@@ -37,6 +38,7 @@ NodeTest.test(
     };
     const start = () => createManagedRelay({ baseDir: home, host, launchTunnel });
     const first = await start();
+    t.after(() => first.close());
     const root = await readCredential(
       NodePath.join(profileFolder(home, "gemini"), "credential.json"),
     );
@@ -57,6 +59,17 @@ NodeTest.test(
         );
         r.on("error", reject);
       });
+    const v2 = await readCredential(
+      NodePath.join(profileFolder(home, "gemini-v2"), "credential.json"),
+    );
+    NodeAssert.match(v2.scope, /^\/gemini-static-v2\//);
+    NodeAssert.notEqual(v2.key, root.key);
+    NodeAssert.equal((await authenticateUser(registry, host, v2.key)).scope, v2.scope);
+    NodeAssert.equal(await get("/mcp/v2"), 503);
+    NodeAssert.equal(await get("/.well-known/oauth-authorization-server/mcp/v2"), 503);
+    NodeAssert.equal(await get("/mcp/v2/.well-known/oauth-authorization-server"), 503);
+    NodeAssert.equal(await get(v2.scope), 404);
+    NodeAssert.equal(await get("/mcp/v2/api/settings"), 404);
     NodeAssert.equal(await get("/mcp"), 503);
     NodeAssert.equal(await get(root.scope), 404);
     NodeAssert.equal(await get("/oauth/mcp/decision"), 404);
@@ -134,3 +147,42 @@ NodeTest.test(
     NodeAssert.deepEqual(resource.data.authorization_servers, ["https://" + host]);
   },
 );
+
+NodeTest.test("Gemini v2 exact published paths never alias an admin API", () => {
+  const urls = publicUrls(host, "/mcp/v2");
+  NodeAssert.equal(urls.resource, "https://" + host + "/mcp/v2");
+  NodeAssert.equal(urls.issuer, urls.resource);
+  NodeAssert.equal(
+    urls.authorizationMetadata,
+    "https://" + host + "/.well-known/oauth-authorization-server/mcp/v2",
+  );
+  for (const [method, path, want] of [
+    ["GET", "/mcp/v2", "/mcp"],
+    ["POST", "/mcp/v2", "/mcp"],
+    ["DELETE", "/mcp/v2", "/mcp"],
+    [
+      "GET",
+      "/.well-known/oauth-protected-resource/mcp/v2",
+      "/.well-known/oauth-protected-resource/mcp",
+    ],
+    [
+      "GET",
+      "/.well-known/oauth-authorization-server/mcp/v2",
+      "/.well-known/oauth-authorization-server",
+    ],
+    [
+      "GET",
+      "/mcp/v2/.well-known/oauth-authorization-server",
+      "/.well-known/oauth-authorization-server",
+    ],
+    ["GET", "/mcp/v2/oauth/mcp/authorize?state=abc", "/oauth/mcp/authorize?state=abc"],
+    ["POST", "/mcp/v2/oauth/mcp/token", "/oauth/mcp/token"],
+    ["POST", "/mcp/v2/oauth/mcp/register", "/oauth/mcp/register"],
+    ["GET", "/mcp/v2/", "not exposed"],
+    ["GET", "/mcp/v2?x=1", "not exposed"],
+    ["GET", "/mcp/v2/oauth/mcp/decision", "not exposed"],
+    ["POST", "/mcp/v2/.well-known/oauth-authorization-server", "not exposed"],
+    ["GET", "/mcp/v2/../api/settings", "not exposed"],
+  ])
+    NodeAssert.equal(protocol.versionedGeminiRoute(method, path) ?? "not exposed", want, path);
+});

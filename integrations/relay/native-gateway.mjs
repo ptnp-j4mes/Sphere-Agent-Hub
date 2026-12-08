@@ -16,6 +16,7 @@ import {
   domain,
   route,
   publicUrls,
+  publishedScope,
   hostedRootScope,
   filterHeaders,
   MAX_BODY,
@@ -211,10 +212,11 @@ export async function createNativeGateway({
   host = domain(host);
   if (rootPublic !== false && rootPublic !== true) throw Error("Invalid hosted root option");
   if (rootPublic) hostedRootScope(scope);
-  const urls = publicUrls(host, rootPublic ? "" : scope),
+  const urls = publicUrls(host, rootPublic ? "" : publishedScope(scope)),
     origin = urls.origin;
   const profile = profileForScope(scope);
   const grouped = profile === "native-grouped-v1";
+  const gemini = profile === "gemini-v1" || profile === "gemini-v2";
   const selected = grouped ? normalizeGroupIds(groupIds) : undefined;
   if (!grouped && groupIds !== undefined)
     throw Error("Tool groups require the native grouped profile");
@@ -223,7 +225,7 @@ export async function createNativeGateway({
   // refresh credential or bearer cannot be exchanged on the native route.
   // This name is never resolved on the network and never advertised publicly.
   const backendHost =
-    rootPublic || grouped
+    rootPublic || grouped || profile === "gemini-v2"
       ? NodeCrypto.createHash("sha256")
           .update(host + "\0" + scope)
           .digest("hex")
@@ -412,7 +414,7 @@ export async function createNativeGateway({
           !auth?.startsWith("Bearer ") ||
           !(ledger[tokenHash(auth.slice(7))] > Date.now() / 1000)
         ) {
-          if (profile === "gemini-v1")
+          if (gemini)
             return send(
               res,
               401,
@@ -427,6 +429,8 @@ export async function createNativeGateway({
             );
           return send(res, 401, "Authentication required", { "www-authenticate": challenge });
         }
+        if (profile === "gemini-v2" && req.method === "GET")
+          return send(res, 405, "GET streaming unavailable", { allow: "POST, DELETE" });
         const requestOrigin = headerOnce(req, "origin");
         if (requestOrigin && ![origin, "https://chatgpt.com"].includes(requestOrigin))
           return send(res, 403, "Origin not allowed");
@@ -449,12 +453,12 @@ export async function createNativeGateway({
             groupedRequest = admission;
           data = admission.data;
         }
-        if (profile === "gemini-v1" && data !== undefined) {
+        if (gemini && data !== undefined) {
           // Keep the backend's HTTP/media checks for accepted requests, and
           // reject hidden tools even if their names are known by the client.
           if (!/^application\/json(?:\s*;|\s*$)/i.test(headerOnce(req, "content-type") ?? ""))
             return send(res, 415, "Unsupported media type");
-          const admission = admitGeminiRequest(data);
+          const admission = admitGeminiRequest(data, profile);
           if (admission.error) return json(res, admission.status, admission.error);
           profileRequest = admission.request;
           data = admission.data;
@@ -500,7 +504,7 @@ export async function createNativeGateway({
                 JSON.stringify(
                   groupedRequest
                     ? adaptGroupedResponse(groupedRequest, Buffer.concat(chunks))
-                    : adaptGeminiResponse(profileRequest, Buffer.concat(chunks)),
+                    : adaptGeminiResponse(profileRequest, Buffer.concat(chunks), profile),
                 ),
               );
             } catch {

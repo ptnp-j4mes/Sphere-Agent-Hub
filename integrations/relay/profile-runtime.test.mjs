@@ -28,11 +28,13 @@ NodeTest.test(
         createController: async (options) => {
           NodeAssert.equal(options.backend, backend);
           NodeAssert.equal(options.bearer, bearer);
-          const profile = options.rootPublic
-            ? "gemini"
-            : options.credentialFolder.endsWith("relay-grouped")
-              ? "grouped"
-              : "native";
+          const profile = options.credentialFolder.endsWith("relay-gemini-v2")
+            ? "gemini-v2"
+            : options.rootPublic
+              ? "gemini"
+              : options.credentialFolder.endsWith("relay-grouped")
+                ? "grouped"
+                : "native";
           let phase = "stopped";
           return {
             state: () => ({
@@ -42,11 +44,13 @@ NodeTest.test(
               pending: profile === "gemini" ? 1 : 0,
               mcpUrl:
                 "https://managed.example.com/" +
-                (profile === "gemini"
-                  ? "mcp"
-                  : profile === "grouped"
-                    ? "native-grouped-v1/fixture"
-                    : "desktop01/fixture"),
+                (profile === "gemini-v2"
+                  ? "mcp/v2"
+                  : profile === "gemini"
+                    ? "mcp"
+                    : profile === "grouped"
+                      ? "native-grouped-v1/fixture"
+                      : "desktop01/fixture"),
             }),
             startOnLaunch: async () => {},
             start: async () => {
@@ -72,6 +76,15 @@ NodeTest.test(
     await runtime.initialize();
     await runtime.startManaged("managed.example.com");
     NodeAssert.equal((await runtime.diagnostics("gemini")).phase, "connected");
+    NodeAssert.equal((await runtime.diagnostics("gemini-v2")).phase, "connected");
+    NodeAssert.equal(
+      (await runtime.diagnostics("gemini-v2")).mcpUrl,
+      "https://managed.example.com/mcp/v2",
+    );
+    NodeAssert.equal(
+      (await runtime.createOAuthCode("approval-required", "gemini-v2")).code,
+      "gemini-v2-code",
+    );
     NodeAssert.equal((await runtime.diagnostics("grouped")).phase, "connected");
     NodeAssert.equal((await runtime.toolGroups()).editable, false);
     await NodeAssert.rejects(runtime.configureGroups(["workspace"]), /stop/i);
@@ -90,6 +103,7 @@ NodeTest.test(
     await runtime.stopManaged();
     NodeAssert.equal((await runtime.diagnostics("native")).managedPhase, "stopped");
     NodeAssert.equal((await runtime.diagnostics("gemini")).phase, "stopped");
+    NodeAssert.equal((await runtime.diagnostics("gemini-v2")).phase, "stopped");
     NodeAssert.equal((await runtime.diagnostics("grouped")).phase, "stopped");
     NodeAssert.equal(events.filter((x) => x === "ingress:close").length, 1);
     await runtime.close();

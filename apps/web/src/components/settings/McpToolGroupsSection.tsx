@@ -4,12 +4,13 @@ import { Button } from "../ui/button";
 import { Badge } from "../ui/badge";
 import { SettingsSection } from "./settingsLayout";
 
-type Operation = { name: string; gemini: boolean };
+type Operation = { name: string; gemini: boolean; geminiV2?: boolean };
 type Group = { id: string; label: string; description: string; operations: Operation[] };
 type Registry = {
   version: number;
   total: number;
   geminiCount: number;
+  geminiV2Count?: number;
   groups: Group[];
   selected: string[];
   editable: boolean;
@@ -122,9 +123,14 @@ export function McpToolGroupsSection({ run, report }: Props) {
                 </p>
               </div>
               <div className="rounded-lg border border-border p-3">
-                <p className="text-xs text-muted-foreground">Gemini compatibility</p>
-                <p className="text-lg font-semibold tabular-nums">{registry.geminiCount} tools</p>
-                <p className="text-xs text-muted-foreground">Fixed catalog</p>
+                <p className="text-xs text-muted-foreground">Gemini static</p>
+                <p className="text-lg font-semibold tabular-nums">
+                  {registry.geminiV2Count ?? registry.geminiCount} tools
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  v1: {registry.geminiCount} · v2: {registry.geminiV2Count ?? "unavailable"} · fixed
+                  catalogs
+                </p>
               </div>
             </div>
             <p className="text-xs leading-relaxed text-muted-foreground">
@@ -165,7 +171,7 @@ export function McpToolGroupsSection({ run, report }: Props) {
             </div>
             <div className="grid gap-2 sm:grid-cols-2">
               {visible.map((g) => {
-                const geminiCount = g.operations.filter((o) => o.gemini).length;
+                const geminiCount = g.operations.filter((o) => o.geminiV2 ?? o.gemini).length;
                 return (
                   <div key={g.id} className="min-w-0 rounded-lg border border-border p-3">
                     <div className="flex items-center justify-between gap-2">
@@ -201,7 +207,8 @@ export function McpToolGroupsSection({ run, report }: Props) {
                               className="flex flex-wrap items-center gap-1.5 break-all"
                             >
                               <code className="min-w-0">{o.name}</code>
-                              {o.gemini && <Badge variant="secondary">Gemini</Badge>}
+                              {o.gemini && <Badge variant="secondary">Gemini v1</Badge>}
+                              {o.geminiV2 && <Badge variant="secondary">Gemini v2</Badge>}
                             </div>
                           ))}
                       </div>

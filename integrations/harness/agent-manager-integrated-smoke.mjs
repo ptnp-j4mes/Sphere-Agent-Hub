@@ -190,6 +190,17 @@ try {
     );
     assert.equal(rootStatus.ok, true);
     assert.equal(rootStatus.data.managedPhase, "stopped");
+    await profile.selectOption("gemini-v2");
+    await panel.getByText("Gemini v2 connection", { exact: true }).waitFor();
+    const v2Status = await page.evaluate(() =>
+      window.desktopBridge.agentManager({
+        action: "manager",
+        input: { operation: "native-pairing-status", params: { profile: "gemini-v2" } },
+      }),
+    );
+    assert.equal(v2Status.ok, true);
+    assert.equal(v2Status.data.managedPhase, "stopped");
+
     await profile.selectOption("grouped");
     await panel.getByText("Grouped connection", { exact: true }).waitFor();
     const registry = page.locator("#mcp-tool-groups");
@@ -231,6 +242,7 @@ try {
     assert.equal(view.ok, true);
     assert.equal(view.data.total, 178);
     assert.equal(view.data.geminiCount, 4);
+    assert.equal(view.data.geminiV2Count, 15);
     assert.equal(view.data.selected.includes("terminal"), false);
     await registry.getByRole("button", { name: "Select all", exact: true }).click();
     await registry.getByRole("button", { name: "Save groups", exact: true }).click();

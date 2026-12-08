@@ -28,7 +28,7 @@ const original = [
   },
 ];
 async function fixture(t, user, groupIds) {
-  const grouped = user === "native-grouped-v1";
+  const grouped = user === "native-grouped-v1" || user === "gemini-static-v2";
   const catalog = grouped
     ? registry.groups.flatMap((g) =>
         g.operations.map((name) => ({
@@ -286,5 +286,108 @@ NodeTest.test(
       -32602,
     );
     NodeAssert.deepEqual((await native.rpc("tools/list")).data.result.tools, original);
+  },
+);
+
+NodeTest.test(
+  "Gemini v2 exposes only fifteen fixed atomic operations and v1 stays unchanged",
+  async (t) => {
+    const v2 = await fixture(t, "gemini-static-v2"),
+      v1 = await fixture(t, "gemini-v1");
+    await v2.mint();
+    await v1.mint();
+    const list = await v2.rpc("tools/list");
+    NodeAssert.equal(list.status, 200);
+    const expected = [
+      "t3_harness_browse",
+      "t3_harness_list",
+      "t3_agent_get_result",
+      "t3_context_read",
+      "t3_context_search",
+      "t3_context_collect",
+      "t3_context_code_intelligence",
+      "t3_commander_read_lines",
+      "t3_commander_search",
+      "t3_harness_get",
+      "t3_harness_snapshot",
+      "t3_checkpoint_list",
+      "t3_agent_worktree_list",
+      "t3_task_list",
+      "t3_task_get",
+    ];
+    NodeAssert.deepEqual(
+      list.data.result.tools.map((t) => t.name),
+      expected,
+    );
+    NodeAssert.ok(list.bytes < 20000);
+    for (const tool of list.data.result.tools) {
+      NodeAssert.equal(tool.inputSchema.type, "object");
+      NodeAssert.equal(tool.inputSchema.additionalProperties, false);
+      NodeAssert.equal("outputSchema" in tool, false);
+      NodeAssert.doesNotMatch(JSON.stringify(tool), /"(?:anyOf|oneOf|allOf|\$ref|action|mode)"/);
+      if (!tool.annotations.readOnlyHint) NodeAssert.equal(tool.annotations.destructiveHint, true);
+    }
+    NodeAssert.deepEqual(
+      (await v1.rpc("tools/list")).data.result.tools.map((t) => t.name),
+      names,
+    );
+    NodeAssert.equal(
+      (await v1.rpc("tools/call", { name: "t3_context_search", arguments: { query: "fixture" } }))
+        .data.error.code,
+      -32602,
+    );
+    NodeAssert.equal((await v2.rpc("tools/list", {}, v1.token)).status, 401);
+    NodeAssert.equal((await v1.rpc("tools/list", {}, v2.token)).status, 401);
+  },
+);
+NodeTest.test(
+  "Gemini v2 admits bounded typed operations and never forwards hidden tools or extra arguments",
+  async (t) => {
+    const f = await fixture(t, "gemini-static-v2");
+    await f.mint();
+    const before = f.forwarded.length;
+    for (const params of [
+      { name: "t3_group_workspace", arguments: { mode: "call", action: "t3_harness_browse" } },
+      { name: "t3_commander_start_process", arguments: { command: "pwd" } },
+      { name: "t3_agent_loop", arguments: {} },
+      { name: "t3_mcp_call", arguments: {} },
+      { name: "t3_context_search", arguments: { query: "fixture", waitMs: 12000 } },
+      { name: "t3_context_search", arguments: { query: "" } },
+      { name: "t3_context_code_intelligence", arguments: { file: "sample.ts", kind: "execute" } },
+      {
+        name: "t3_commander_read_lines",
+        arguments: { id: "job", sourceHash: "hash", length: 201 },
+      },
+      { name: "t3_commander_search", arguments: { ids: ["a", "a"], query: "x" } },
+      { name: "t3_commander_search", arguments: { ids: [], query: "x" } },
+      { name: "t3_commander_search", arguments: { ids: [1], query: "x" } },
+      { name: "t3_task_get", arguments: { id: "x", includeHistorical: true } },
+    ])
+      NodeAssert.equal((await f.rpc("tools/call", params)).data.error.code, -32602, params.name);
+    NodeAssert.equal(f.forwarded.length, before);
+    const search = await f.rpc("tools/call", {
+      name: "t3_context_search",
+      arguments: { query: "fixture", path: "src", clientRequestId: "fixed" },
+    });
+    NodeAssert.equal(search.status, 200);
+    NodeAssert.deepEqual(f.forwarded.at(-1).params.arguments, {
+      query: "fixture",
+      path: "src",
+      clientRequestId: "fixed",
+      waitMs: 0,
+    });
+    NodeAssert.deepEqual(JSON.parse(search.data.result.content[0].text), {
+      phase: "queued",
+      id: "owned-job",
+    });
+    await f.rpc("tools/call", {
+      name: "t3_commander_search",
+      arguments: { ids: ["one", "two"], query: "hello", maxResults: 10 },
+    });
+    NodeAssert.deepEqual(f.forwarded.at(-1).params.arguments, {
+      ids: ["one", "two"],
+      query: "hello",
+      maxResults: 10,
+    });
   },
 );

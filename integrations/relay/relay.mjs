@@ -21,6 +21,8 @@ import {
   route,
   scopedRoute,
   hostedRootScope,
+  hostedGeminiV2Scope,
+  versionedGeminiRoute,
   filterHeaders,
   decodeBody,
 } from "./protocol.mjs";
@@ -73,6 +75,7 @@ export async function createRelay({
   logger = log,
   multiUser = false,
   rootScope = null,
+  geminiV2Scope = null,
   requestTimeout = TIMEOUT,
   heartbeatMs = HEARTBEAT_MS,
   streamMaxMs = STREAM_MAX_MS,
@@ -94,6 +97,12 @@ export async function createRelay({
     rootScope = hostedRootScope(rootScope);
     if (!(await userScopeExists(state, host, rootScope)))
       throw Error("Hosted root device is not enrolled");
+  }
+  if (geminiV2Scope !== null) {
+    if (!multiUser) throw Error("Gemini v2 requires multi-user mode");
+    geminiV2Scope = hostedGeminiV2Scope(geminiV2Scope);
+    if (!(await userScopeExists(state, host, geminiV2Scope)))
+      throw Error("Gemini v2 device is not enrolled");
   }
   const auth = (key) =>
     multiUser ? authenticateUser(state, host, key) : authenticate(state, host, key);
@@ -414,15 +423,24 @@ export async function createRelay({
         }
         // A root resource maps to precisely one administrator-selected,
         // separately enrolled device. Its old scoped route is not an alias.
+        const v2Path = geminiV2Scope !== null ? versionedGeminiRoute(method, target) : null;
         const rootRequest = rootScope !== null && route(method, target);
-        const routed = rootRequest
-          ? { scope: rootScope, path: target }
-          : multiUser
-            ? scopedRoute(method, target)
-            : route(method, target)
-              ? { scope: "", path: target }
-              : null;
-        if (routed && !rootRequest && routed.scope.startsWith("/gemini-root-v1/"))
+        const routed = v2Path
+          ? { scope: geminiV2Scope, path: v2Path }
+          : rootRequest
+            ? { scope: rootScope, path: target }
+            : multiUser
+              ? scopedRoute(method, target)
+              : route(method, target)
+                ? { scope: "", path: target }
+                : null;
+        if (
+          routed &&
+          !rootRequest &&
+          !v2Path &&
+          (routed.scope.startsWith("/gemini-root-v1/") ||
+            routed.scope.startsWith("/gemini-static-v2/"))
+        )
           return reply(res, 404, "Not exposed");
         if (!routed) return reply(res, 404, "Not exposed");
         if (multiUser && !(await userScopeExists(state, host, routed.scope)))
@@ -649,6 +667,7 @@ if (process.argv[1] && import.meta.url === NodeURL.pathToFileURL(process.argv[1]
     port: Number(process.env.RELAY_PORT ?? 44080),
     multiUser: process.env.RELAY_MULTI_USER === "1",
     rootScope: process.env.RELAY_ROOT_SCOPE || null,
+    geminiV2Scope: process.env.RELAY_GEMINI_V2_SCOPE || null,
     monitorPort:
       process.env.RELAY_MONITOR_PORT === undefined ? null : Number(process.env.RELAY_MONITOR_PORT),
   });

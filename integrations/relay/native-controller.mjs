@@ -15,6 +15,7 @@ import {
   validSecret,
   tenantScope,
   publicUrls,
+  publishedScope as publicScopeForDevice,
   hostedRootScope,
   STABLE_CONNECTION_MS,
   BACKEND_PROBE_MS,
@@ -92,7 +93,7 @@ export async function createNativeController({
       hostedRootScope(c.scope);
       return "";
     }
-    return c.scope ?? "";
+    return publicScopeForDevice(c.scope ?? "");
   };
   const folder = credentialFolder ?? NodePath.join(baseDir, "agent-hub", "relay");
   await privateFolder(folder);

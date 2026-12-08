@@ -303,3 +303,91 @@ NodeTest.test(
     NodeAssert.equal(nativeCalls, 2);
   },
 );
+
+NodeTest.test(
+  "versioned public Gemini route reaches its enrolled gateway and publishes exact metadata",
+  async (t) => {
+    const folder = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-gemini-v2-route-"));
+    const state = NodePath.join(folder, "registry");
+    await privateFolder(state);
+    const v2 = await enrollUser(state, host, await issueUser(state, host, "gemini-static-v2"));
+    const relay = await createRelay({
+      host,
+      state,
+      port: 0,
+      multiUser: true,
+      geminiV2Scope: v2.scope,
+      logger: () => {},
+    });
+    const backend = NodeHttp.createServer((req, res) => {
+      const issuer = "https://" + req.headers.host;
+      const data =
+        req.url === "/.well-known/oauth-authorization-server"
+          ? {
+              issuer,
+              authorization_endpoint: issuer + "/oauth/mcp/authorize",
+              registration_endpoint: issuer + "/oauth/mcp/register",
+              token_endpoint: issuer + "/oauth/mcp/token",
+            }
+          : { resource: issuer + "/mcp", authorization_servers: [issuer] };
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify(data));
+    });
+    let controller;
+    t.after(async () => {
+      await controller?.close();
+      await relay.close();
+      backend.closeAllConnections();
+      if (backend.listening) await new Promise((r) => backend.close(r));
+      await NodeFSP.rm(folder, { recursive: true, force: true });
+    });
+    await new Promise((r) => backend.listen(0, "127.0.0.1", r));
+    const dir = NodePath.join(folder, "agent-hub", "relay-gemini-v2");
+    await privateFolder(dir);
+    await atomicJSON(NodePath.join(dir, "credential.json"), v2);
+    controller = await createNativeController({
+      baseDir: folder,
+      credentialFolder: dir,
+      backend: async () => "http://127.0.0.1:" + backend.address().port + "/",
+      bearer: async () => {
+        throw Error("Fixture must never request a local admin credential");
+      },
+      connect: (opts) =>
+        connectDevice({
+          ...opts,
+          relayURL: "ws://127.0.0.1:" + relay.port + "/device/connect",
+          allowTestLoopback: true,
+        }),
+    });
+    await controller.start();
+    const deadline = Date.now() + 5000;
+    while (controller.state().phase !== "connected" && Date.now() < deadline)
+      await new Promise((r) => setTimeout(r, 25));
+    NodeAssert.equal(controller.state().phase, "connected");
+    NodeAssert.equal(controller.state().mcpUrl, origin + "/mcp/v2");
+    const canonical = await call(relay.port, "/.well-known/oauth-authorization-server/mcp/v2");
+    const alias = await call(relay.port, "/mcp/v2/.well-known/oauth-authorization-server");
+    NodeAssert.equal(canonical.status, 200);
+    NodeAssert.equal(alias.status, 200);
+    NodeAssert.deepEqual(alias.result, canonical.result);
+    NodeAssert.equal(canonical.result.issuer, origin + "/mcp/v2");
+    NodeAssert.equal(canonical.result.token_endpoint, origin + "/mcp/v2/oauth/mcp/token");
+    const resource = await call(relay.port, "/.well-known/oauth-protected-resource/mcp/v2");
+    NodeAssert.equal(resource.status, 200);
+    NodeAssert.deepEqual(resource.result, {
+      resource: origin + "/mcp/v2",
+      authorization_servers: [origin + "/mcp/v2"],
+    });
+    const anon = await call(relay.port, "/mcp/v2", "POST", rpc("initialize"));
+    NodeAssert.equal(anon.status, 401);
+    NodeAssert.equal(anon.result.error, "invalid_token");
+    NodeAssert.equal(
+      anon.headers["www-authenticate"],
+      'Bearer resource_metadata="' + origin + '/.well-known/oauth-protected-resource/mcp/v2"',
+    );
+    for (const path of [v2.scope, "/mcp", "/mcp/v2/oauth/mcp/decision", "/mcp/v2/api/settings"])
+      NodeAssert.equal((await call(relay.port, path)).status, 404, path);
+    await revokeUser(state, "gemini-static-v2");
+    NodeAssert.equal((await call(relay.port, "/mcp/v2")).status, 404);
+  },
+);

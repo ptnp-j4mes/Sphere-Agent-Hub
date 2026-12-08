@@ -234,3 +234,42 @@ it("pairs the separate grouped profile without switching the existing Native end
     params: { profile: "grouped", access: "read-only" },
   });
 });
+
+it("keeps the v1 profile and pairs the versioned static Gemini v2 endpoint separately", async () => {
+  const run = vi.fn(async (_action: string, input?: Record<string, unknown>) => {
+    if (input?.operation === "native-pairing-status")
+      return {
+        ok: true,
+        data: {
+          phase: "connected",
+          paired: true,
+          pending: 1,
+          mcpUrl: "https://fixture.example.com/mcp/v2",
+        },
+      };
+    return {
+      ok: true,
+      data: { code: "v2-fixture-code", expiresAt: new Date(Date.now() + 300000).toISOString() },
+    };
+  });
+  await act(async () => {
+    renderer = create(<McpPairingSection run={run} report={vi.fn()} />);
+  });
+  const profile = renderer.root.findByProps({ "aria-label": "MCP client profile" });
+  expect(renderer.root.findAllByType("option").some((o) => o.props.value === "gemini")).toBe(true);
+  expect(renderer.root.findAllByType("option").some((o) => o.props.value === "gemini-v2")).toBe(
+    true,
+  );
+  await act(async () => profile.props.onChange({ target: { value: "gemini-v2" } }));
+  expect(run).toHaveBeenCalledWith("manager", {
+    operation: "native-pairing-status",
+    params: { profile: "gemini-v2" },
+  });
+  await act(async () => {
+    await button("Create pairing code").props.onClick();
+  });
+  expect(run).toHaveBeenCalledWith("manager", {
+    operation: "native-pairing-code",
+    params: { profile: "gemini-v2", access: "read-only" },
+  });
+});

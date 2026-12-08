@@ -297,7 +297,7 @@ export function createHarnessPanel(options) {
         // Reuse the native controller: no renderer-supplied endpoint, bearer or scopes.
         const pairingProfile = () => {
           const profile = params.profile ?? "native";
-          if (!["native", "gemini", "grouped"].includes(profile))
+          if (!["native", "gemini", "grouped", "gemini-v2"].includes(profile))
             throw Error("Unsupported MCP profile");
           return profile;
         };
@@ -341,7 +341,7 @@ export function createHarnessPanel(options) {
           if (
             !(await confirm(
               "Start public MCP relay?",
-              "Expose Native Full, Native Grouped and Gemini MCP endpoints through your existing ngrok account at https://" +
+              "Expose Native Full, Native Grouped and Gemini v1/v2 MCP endpoints through your existing ngrok account at https://" +
                 host +
                 ". This does not grant access to any workspace. Existing OAuth sessions remain subject to local permissions.",
               "Start relay",
