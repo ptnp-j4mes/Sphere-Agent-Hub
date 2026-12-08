@@ -7,6 +7,7 @@ import {
   approvalVfxReady,
 } from "./approval-vfx.mjs";
 import { admitGroupedRequest, adaptGroupedResponse, normalizeGroupIds } from "./tool-groups.mjs";
+import { dedicatedPortalScope, portalSessionId } from "./portal-telemetry.mjs";
 // Native desktop OAuth/MCP gateway. No CLI process or administrator token
 // is used for public requests. Only T3 can issue and revoke MCP sessions.
 import * as NodeHttp from "node:http";
@@ -399,6 +400,41 @@ export async function createNativeGateway({
   // replay reaches the authoritative backend and revokes the entire family.
   // Never keep raw credentials. Access and refresh hashes use separate domains.
   const refreshHash = (token) => "r:" + tokenHash(token);
+  const portalEnabled = dedicatedPortalScope(scope);
+  const portalResource = backendOrigin + "/mcp";
+  const portalKey = (token) => {
+    const sid = portalEnabled ? portalSessionId(token, portalResource) : null;
+    return sid ? "s:" + sid : null;
+  };
+  // Session markers carry no credentials and do not authorize calls.
+  function markPortalSession(next, token, expires) {
+    const key = portalKey(token);
+    if (!key) return;
+    if (
+      !Object.hasOwn(next, key) &&
+      Object.keys(next).filter((k) => k.startsWith("s:")).length >= 256
+    )
+      return;
+    next[key] = Math.max(next[key] ?? 0, expires);
+  }
+  function observePortalToken(token) {
+    const key = portalKey(token);
+    if (!key || ledger[key] > Date.now() / 1000) return;
+    const write = ledgerQueue.then(async () => {
+      const expires = ledger[tokenHash(token)];
+      if (!(expires > Date.now() / 1000) || ledger[key] > Date.now() / 1000) return;
+      const next = { ...ledger };
+      markPortalSession(next, token, expires);
+      if (!Object.hasOwn(next, key)) return;
+      await atomicJSON(ledgerFile, next);
+      ledger = next;
+    });
+    ledgerQueue = write.catch(() => {});
+  }
+  const portalSessionIds = () =>
+    Object.entries(ledger)
+      .filter(([key, expires]) => key.startsWith("s:") && expires > Date.now() / 1000)
+      .map(([key]) => key.slice(2));
   function addTokens(response, refreshing = false) {
     const result = ledgerQueue.then(async () => {
       const {
@@ -430,7 +466,13 @@ export async function createNativeGateway({
       next[tokenHash(token)] = now + Math.min(30 * 86400, ttl);
       if (refresh !== undefined)
         next[refreshHash(refresh)] = now + Math.min(30 * 86400, refreshTtl);
-      if (Object.keys(next).length > 4096) throw new Error("Token ledger full");
+      markPortalSession(
+        next,
+        token,
+        now + Math.min(30 * 86400, refresh === undefined ? ttl : refreshTtl),
+      );
+      if (Object.keys(next).filter((key) => !key.startsWith("s:")).length > 4096)
+        throw new Error("Token ledger full");
       await atomicJSON(ledgerFile, next);
       ledger = next;
     });
@@ -559,6 +601,7 @@ export async function createNativeGateway({
             );
           return send(res, 401, "Authentication required", { "www-authenticate": challenge });
         }
+        observePortalToken(auth.slice(7));
         if (profile === "gemini-v2" && req.method === "GET")
           return send(res, 405, "GET streaming unavailable", { allow: "POST, DELETE" });
         const requestOrigin = headerOnce(req, "origin");
@@ -965,6 +1008,7 @@ export async function createNativeGateway({
       close,
       fullAccessTicket,
       bindFullAccessCode,
+      portalSessionIds,
       pending: () => {
         cleanupPending();
         return pending.size;

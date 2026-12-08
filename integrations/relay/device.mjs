@@ -52,6 +52,7 @@ export function connectDevice({
   relayURL,
   allowTestLoopback = false,
   onEvent = () => {},
+  portalSnapshot,
   heartbeatMs = HEARTBEAT_MS,
   requestTimeout = TIMEOUT,
   streamMaxMs = STREAM_MAX_MS,
@@ -73,7 +74,11 @@ export function connectDevice({
     throw new Error("Refusing insecure or unexpected relay URL");
   const pending = new Map();
   const ws = new WebSocket(url, {
-    headers: { Host: host, Authorization: "Bearer " + credential.key },
+    headers: {
+      Host: host,
+      Authorization: "Bearer " + credential.key,
+      ...(typeof portalSnapshot === "function" ? { "x-sah-portal-version": "1" } : {}),
+    },
     maxPayload: MAX_FRAME,
     perMessageDeflate: false,
     handshakeTimeout: 10000,
@@ -178,11 +183,30 @@ export function connectDevice({
   ws.on("pong", () => {
     alive = true;
   });
+  let snapshotBusy = false,
+    snapshotAt = 0;
   ws.on("message", (raw) => {
     try {
       const m = JSON.parse(raw.toString());
       if (!m || typeof m.id !== "string" || !/^[a-f0-9-]{36}$/.test(m.id))
         throw new Error("Invalid frame");
+      if (m.type === "portal_snapshot" && typeof portalSnapshot === "function") {
+        if (snapshotBusy || Date.now() - snapshotAt < 2000) return;
+        snapshotBusy = true;
+        snapshotAt = Date.now();
+        Promise.resolve()
+          .then(portalSnapshot)
+          .catch(() => null)
+          .then((data) => {
+            if (ws.readyState === WebSocket.OPEN)
+              send({ type: "portal_snapshot_result", id: m.id, data });
+          })
+          .catch(() => {})
+          .finally(() => {
+            snapshotBusy = false;
+          });
+        return;
+      }
       if (m.type === "cancel") {
         stopJob(m.id);
         return;

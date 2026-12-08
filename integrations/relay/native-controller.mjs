@@ -23,6 +23,7 @@ import {
   abortableDelay,
 } from "./protocol.mjs";
 import { connectDevice, readCredential } from "./device.mjs";
+import { dedicatedPortalScope, readPortalSnapshot } from "./portal-telemetry.mjs";
 
 const wait = abortableDelay;
 function smallRequest(transport, options, payload) {
@@ -211,6 +212,22 @@ export async function createNativeController({
         const current = connect({
           credential: c,
           localPort: g.publicPort,
+          ...(dedicatedPortalScope(c.scope) &&
+          typeof g.portalSessionIds === "function" &&
+          typeof bearer === "function"
+            ? {
+                portalSnapshot: () =>
+                  readPortalSnapshot({
+                    scope: c.scope,
+                    sessionIds: g.portalSessionIds,
+                    baseDir,
+                    backend,
+                    bearer,
+                    loopbackPort,
+                    readPrivate: privateJSON,
+                  }),
+              }
+            : {}),
           onEvent: (event) => {
             if (event === "disconnected" && connectedSince) {
               if (!signal.aborted) {
