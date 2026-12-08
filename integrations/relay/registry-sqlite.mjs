@@ -53,6 +53,29 @@ function transaction(db, fn) {
   }
 }
 export const initRegistry = (folder) => use(folder, () => true);
+// Create an identity without minting an enrollment code.
+export async function ensureRelayUser(folder, user) {
+  user = userName(user);
+  return use(folder, (db) =>
+    transaction(db, () => {
+      if (db.prepare("SELECT id FROM users WHERE id=?").get(user)) return;
+      if (db.prepare("SELECT count(*) AS n FROM users").get().n >= 64)
+        throw Error("Relay user limit reached");
+      db.prepare("INSERT INTO users VALUES(?,?)").run(user, new Date().toISOString());
+    }),
+  );
+}
+export async function ownRelayDevice(folder, host, user) {
+  return use(
+    folder,
+    (db) =>
+      db
+        .prepare(
+          "SELECT id AS deviceId,scope,created_at AS createdAt FROM devices WHERE user_id=? AND host=?",
+        )
+        .get(userName(user), domain(host)) ?? null,
+  );
+}
 export async function issueUser(folder, host, user) {
   host = domain(host);
   user = userName(user);

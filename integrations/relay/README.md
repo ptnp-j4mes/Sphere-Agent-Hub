@@ -509,3 +509,123 @@ not register a route, change an enrollment, change an OAuth audience, or
 start a tunnel. The configured endpoint remains visible when a custom URL
 is saved. A custom domain/path must be configured separately at the relay
 and its OAuth authority.
+
+## SAH user access portal (opt-in)
+
+The hosted SQLite multi-user relay includes an authenticated, server-rendered
+Sphere Agent Hub (SAH) Access Portal. The portal identity is the existing
+registry user ID, not a device key, route ID, MCP transport session or OAuth
+credential. No public registration is offered. It is independent from the
+app-managed short Native/Gemini profile URLs on a single desktop.
+
+### Enable and provision
+
+Set these values in the hosted relay environment:
+
+```dotenv
+RELAY_MULTI_USER=1
+RELAY_USER_PORTAL=1
+RELAY_PUBLIC_HOST=mcp-dev.example.com
+RELAY_USER_PORTAL_HOST=access-dev.example.com
+```
+
+Both names must have DNS and valid HTTPS certificates. Use the separate
+virtual host in `deploy/nginx.conf.example` for the portal. **Do not share
+the MCP origin with the portal:** a tenant-controlled device can send HTTP
+content through the MCP gateway. The relay refuses to start if the hostnames
+are identical. The portal hostname serves only its own pages and endpoints;
+it never forwards MCP, OAuth or device connections. Keep port 44080 private
+behind the trusted TLS reverse proxy.
+
+Build the relay and provision accounts from the trusted operator terminal:
+
+```sh
+docker compose up -d --build --wait
+docker compose exec relay node admin.mjs portal-account operator admin
+docker compose exec relay node admin.mjs portal-account user01 member
+docker compose exec relay node admin.mjs portal-account user02 viewer
+```
+
+Each command generates a high-entropy initial password and displays it once.
+Share it privately with its owner. Do not put passwords in command arguments,
+environment files or logs. A repeated provision command resets the account,
+updates its role and invalidates its browser sessions. Users can change their
+password from My Access and all browser sessions are then revoked. Sign in at
+`https://access-dev.example.com/portal`.
+
+| Portal role | Portal access                                                     |
+| ----------- | ----------------------------------------------------------------- |
+| Admin       | Own device, access monitor and account directory (metadata only)  |
+| Member      | Own device enrollment/revocation, sessions, grant and job monitor |
+| Viewer      | Own read-only monitor; cannot pair or revoke a device             |
+
+An administrator provisions or disables accounts using the operator CLI. A
+viewer may still change their own password and sign out browser sessions.
+Portal roles **never** grant or cap the separately authorized MCP OAuth
+session. Set the desired MCP access ceiling and workspace grant in the
+desktop. A Member without an OAuth grant has no MCP execution permission.
+
+### Pairing and monitoring
+
+1. Sign in as the member. Select Create enrollment code in My Device.
+2. On that user's own SAH desktop, open Remote / Dev Relay and pair against
+   the **MCP hostname** with the one-time code. The code expires after five
+   minutes. Do not enroll two untrusted users against one desktop backend.
+3. Use the account's scoped MCP endpoint for the MCP client, complete the
+   existing local OAuth consent and workspace-grant flow.
+4. Refresh My Access. An updated enrolled native desktop advertises support
+   for the metadata snapshot on its authenticated reverse link. The relay
+   requests it only for the logged-in account's current device. Older
+   devices still route normally but show monitoring as unavailable.
+
+The dashboard reads only device metadata, route traffic outcomes, OAuth
+labels and access ceilings, configured workspace grant status, and bounded
+job ID/kind/phase/timestamp records for active OAuth sessions observed by
+that device's private gateway. It does not transmit raw OAuth tokens, local
+administrator credentials, workspace paths, source, commands or outputs.
+An existing OAuth session may not appear until its next accepted token
+exchange, refresh or MCP request. The device checks active sessions against
+the local backend. The five-second snapshot cache is informational and
+never used for authorization. Device-offline or unavailable snapshots are
+not proof of absent permissions. Job monitoring is limited to current
+journal records and may be incomplete. Relay traffic is bounded process-local
+metadata, not a durable per-tool audit or proof of execution.
+
+The registry still permits one enrolled device per user and requires a
+separate OS account/backend/workspace or machine per untrusted tenant.
+There is no new filesystem/container sandbox on a shared OS. Existing OAuth
+and Harness grant checks, process ownership and serialized stages remain
+authoritative. Built-in shared-desktop profile identities are reserved and
+cannot receive portal accounts.
+
+### Revocation, credentials and recovery
+
+```sh
+docker compose exec relay node admin.mjs portal-disable user01
+docker compose exec relay node admin.mjs revoke user01
+```
+
+Disabling the portal account revokes browser sessions, not device enrollment
+or OAuth. Revoking the device stops forwarding and invalidates its enrollment;
+revoke the individual MCP OAuth session and workspace grant locally as well.
+Sign-out and password rotation affect browser sessions only.
+
+The private state directory stores the separate `relay-portal.sqlite` account
+database, with salted scrypt password hashes and hashed random browser-session
+tokens. Sessions expire after eight hours and are capped per account.
+Browser mutations require the exact portal Origin and a per-session CSRF
+token; cookies are host-only, Secure, HttpOnly and SameSite=Strict. Login
+attempts and password KDF concurrency are bounded. Keep TLS and operator
+access private. For hostile public traffic use additional edge rate limiting
+and review account provisioning and incident response before production.
+
+The existing device registry backup/restore format is unchanged and does not
+include the portal database. Do not assume a registry restore revives portal
+accounts. Re-provision users on the fresh relay; do not copy live browser
+sessions or account databases into another environment. Preserve the
+authoritative user ID assignments when restoring.
+
+Tests: `npm test --prefix integrations/relay` includes account isolation,
+CSRF, browser session rotation/revocation, role restrictions, separate
+origins, two simultaneous device snapshots, legacy device compatibility and
+scoped job metadata.

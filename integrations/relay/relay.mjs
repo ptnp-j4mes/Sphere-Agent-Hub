@@ -31,6 +31,8 @@ import {
 } from "./protocol.mjs";
 import { privateState, enroll, authenticate } from "./registry.mjs";
 import { initRegistry, enrollUser, authenticateUser, userScopeExists } from "./registry-sqlite.mjs";
+import { createPortal } from "./portal-http.mjs";
+import { dedicatedPortalScope, sanitizePortalSnapshot } from "./portal-telemetry.mjs";
 
 const log = (event, extra = {}) =>
   console.log(JSON.stringify({ time: new Date().toISOString(), event, ...extra }));
@@ -77,6 +79,8 @@ export async function createRelay({
   port = 44080,
   logger = log,
   multiUser = false,
+  userPortal = false,
+  portalHost = null,
   rootScope = null,
   geminiV2Scope = null,
   nativeShortScope = null,
@@ -96,6 +100,11 @@ export async function createRelay({
     throw Error("Invalid local monitoring port");
   host = domain(host);
   await privateState(state);
+  if (userPortal) {
+    if (!multiUser) throw Error("User portal requires SQLite multi-user mode");
+    portalHost = domain(portalHost);
+    if (portalHost === host) throw Error("User portal requires a separate HTTPS hostname");
+  }
   if (multiUser) await initRegistry(state);
   if (rootScope !== null) {
     if (!multiUser) throw Error("Hosted root requires multi-user mode");
@@ -124,6 +133,62 @@ export async function createRelay({
   const auth = (key) =>
     multiUser ? authenticateUser(state, host, key) : authenticate(state, host, key);
   const active = new Map();
+  const traffic = new Map();
+  const deviceView = (d) => {
+    const a = active.get(d.scope);
+    return { online: !!a && a.id === d.deviceId && a.ws.readyState === WebSocket.OPEN };
+  };
+  const trafficView = (d) =>
+    traffic
+      .get(d.scope)
+      ?.filter((row) => row.deviceId === d.deviceId)
+      .map(({ deviceId, ...row }) => row) ?? [];
+  function noteTraffic(scope, deviceId, status, outcome) {
+    if (!userPortal || !dedicatedPortalScope(scope)) return;
+    const rows = traffic.get(scope) ?? [];
+    traffic.delete(scope);
+    rows.unshift({ deviceId, at: Date.now(), status, outcome });
+    traffic.set(scope, rows.slice(0, 40));
+    while (traffic.size > 64) traffic.delete(traffic.keys().next().value);
+  }
+  async function monitorView(d) {
+    const a = active.get(d.scope);
+    if (
+      !a ||
+      !a.portal ||
+      a.id !== d.deviceId ||
+      a.ws.readyState !== WebSocket.OPEN ||
+      !dedicatedPortalScope(d.scope)
+    )
+      return null;
+    if (a.portalCache && Date.now() - a.portalCache.at < 5000) return a.portalCache.data;
+    if (a.portalWait) return a.portalWait.promise;
+    const id = NodeCrypto.randomUUID();
+    let resolve;
+    const promise = new Promise((r) => {
+      resolve = r;
+    });
+    const settle = (data) => {
+      if (a.portalWait?.id !== id) return;
+      clearTimeout(a.portalWait.timer);
+      a.portalWait = null;
+      a.portalCache = { at: Date.now(), data };
+      resolve(data);
+    };
+    const timer = setTimeout(() => settle(null), 4000);
+    timer.unref();
+    a.portalWait = { id, promise, settle, timer };
+    try {
+      send(a.ws, { type: "portal_snapshot", id });
+    } catch {
+      settle(null);
+    }
+    return promise;
+  }
+  const portal = userPortal
+    ? await createPortal({ state, host, portalHost, deviceView, monitorView, trafficView })
+    : null;
+
   let pairing = false,
     closing = false,
     bufferedBody = 0,
@@ -286,6 +351,7 @@ export async function createRelay({
     for (const [scope, a] of active)
       if (a.ws === ws) {
         active.delete(scope);
+        a.portalWait?.settle(null);
         devices.disconnected++;
         logger("device_offline", { id: a.id });
       }
@@ -308,7 +374,15 @@ export async function createRelay({
       ws.close(1008, "device already connected");
       return;
     }
-    const a = { ws, id: d.id, key, scope, alive: true };
+    const a = {
+      ws,
+      id: d.id,
+      key,
+      scope,
+      alive: true,
+      portal:
+        userPortal && dedicatedPortalScope(scope) && req.headers["x-sah-portal-version"] === "1",
+    };
     active.set(scope, a);
     devices.connected++;
     logger("device_online", { id: d.id });
@@ -321,6 +395,11 @@ export async function createRelay({
       let m;
       try {
         m = JSON.parse(raw.toString());
+        if (m?.type === "portal_snapshot_result") {
+          if (a.portal && a.portalWait?.id === m.id && active.get(scope) === a)
+            a.portalWait.settle(raw.length <= 128 * 1024 ? sanitizePortalSnapshot(m.data) : null);
+          return;
+        }
         const p = pending.get(m.id);
         if (!p || p.ws !== ws || !p.dispatched) return;
         if (m.type === "head") {
@@ -406,6 +485,12 @@ export async function createRelay({
           method = req.method ?? "";
         if (closing) return unavailable(res);
         if (target === "/healthz" && method === "GET") return reply(res, 200, "ok");
+        if (portal && req.headers.host === portalHost) {
+          if (target === "/" && method === "GET")
+            return reply(res, 303, "", { location: "/portal" });
+          if (await portal(req, res)) return;
+          return reply(res, 404, "Not exposed");
+        }
         if (req.headers.host !== host) return reply(res, 421, "Host not allowed");
         if (target === "/readyz" && method === "GET") {
           let ready = false;
@@ -483,6 +568,27 @@ export async function createRelay({
         )
           return reply(res, 400, "Device proof is not supported by this relay");
         const a = active.get(routed.scope);
+        if (userPortal && key === "/mcp" && dedicatedPortalScope(routed.scope) && a) {
+          let recorded = false;
+          const record = () => {
+            if (recorded) return;
+            recorded = true;
+            const outcome = res.writableFinished
+              ? (res.getHeader("x-t3-request-outcome") ?? "http_response")
+              : "connection_closed";
+            noteTraffic(
+              routed.scope,
+              a.id,
+              res.writableFinished ? res.statusCode : 0,
+              ["unknown", "not-dispatched", "http_response", "connection_closed"].includes(outcome)
+                ? outcome
+                : "http_response",
+            );
+          };
+          res.once("finish", record);
+          res.once("close", record);
+        }
+
         if (
           !a ||
           pending.size >= maxPending ||
@@ -693,6 +799,8 @@ if (process.argv[1] && import.meta.url === NodeURL.pathToFileURL(process.argv[1]
     listen: process.env.RELAY_LISTEN ?? "0.0.0.0",
     port: Number(process.env.RELAY_PORT ?? 44080),
     multiUser: process.env.RELAY_MULTI_USER === "1",
+    userPortal: process.env.RELAY_USER_PORTAL === "1",
+    portalHost: process.env.RELAY_USER_PORTAL_HOST || null,
     rootScope: process.env.RELAY_ROOT_SCOPE || null,
     geminiV2Scope: process.env.RELAY_GEMINI_V2_SCOPE || null,
     monitorPort:
