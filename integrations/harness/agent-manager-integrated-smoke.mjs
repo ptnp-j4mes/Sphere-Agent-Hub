@@ -201,6 +201,34 @@ try {
     assert.equal(v2Status.ok, true);
     assert.equal(v2Status.data.managedPhase, "stopped");
 
+    // Verify the packaged renderer exposes the named profiles and persists
+    // a custom copy URL without starting a public tunnel or changing OAuth.
+    await profile.selectOption("native-short");
+    const urlField = panel.getByLabel("Profile MCP URL");
+    await page.waitForFunction(
+      () =>
+        document.querySelector('[aria-label="Profile MCP URL"]')?.value ===
+        "https://fixture.example.com/mcp/native",
+    );
+    await urlField.fill("http://fixture.example.com/mcp/native");
+    assert.equal(
+      await panel.getByRole("button", { name: "Save URL", exact: true }).isDisabled(),
+      true,
+    );
+    await urlField.fill("https://custom.example.com/mcp/native");
+    await panel.getByRole("button", { name: "Save URL", exact: true }).click();
+    await panel.getByText("MCP URL saved for this profile.", { exact: true }).waitFor();
+    await profile.selectOption("grouped-short");
+    await page.waitForFunction(
+      () =>
+        document.querySelector('[aria-label="Profile MCP URL"]')?.value ===
+        "https://fixture.example.com/mcp/grouped",
+    );
+    await profile.selectOption("native-short");
+    assert.equal(await urlField.inputValue(), "https://custom.example.com/mcp/native");
+    await panel.getByRole("button", { name: "Reset default", exact: true }).click();
+    assert.equal(await urlField.inputValue(), "https://fixture.example.com/mcp/native");
+
     await profile.selectOption("grouped");
     await panel.getByText("Grouped connection", { exact: true }).waitFor();
     const registry = page.locator("#mcp-tool-groups");
