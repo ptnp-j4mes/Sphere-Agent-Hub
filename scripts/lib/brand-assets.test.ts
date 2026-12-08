@@ -31,6 +31,28 @@ describe("brand-assets", () => {
     ]);
   });
 
+  it("maps SAH web icons without changing the packaged filenames", () => {
+    expect(resolveWebAssetBrandForPackageVersion("0.0.45-agenthub.20261208.1")).toBe("agent-hub");
+    expect(resolveWebIconOverrides("agent-hub", "dist/client")).toEqual([
+      {
+        sourceRelativePath: BRAND_ASSET_PATHS.agentHubWebFaviconIco,
+        targetRelativePath: "dist/client/favicon.ico",
+      },
+      {
+        sourceRelativePath: BRAND_ASSET_PATHS.agentHubWebFavicon16Png,
+        targetRelativePath: "dist/client/favicon-16x16.png",
+      },
+      {
+        sourceRelativePath: BRAND_ASSET_PATHS.agentHubWebFavicon32Png,
+        targetRelativePath: "dist/client/favicon-32x32.png",
+      },
+      {
+        sourceRelativePath: BRAND_ASSET_PATHS.agentHubWebAppleTouchIconPng,
+        targetRelativePath: "dist/client/apple-touch-icon.png",
+      },
+    ]);
+  });
+
   it("maps server build web assets to development icons", () => {
     expect(DEVELOPMENT_ICON_OVERRIDES[0]).toEqual({
       sourceRelativePath: BRAND_ASSET_PATHS.developmentWebFaviconIco,

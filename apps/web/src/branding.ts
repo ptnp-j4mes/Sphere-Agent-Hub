@@ -24,4 +24,7 @@ export const APP_STAGE_LABEL =
 export const APP_DISPLAY_NAME =
   injectedDesktopAppBranding?.displayName ??
   formatAppDisplayName({ baseName: APP_BASE_NAME, stageLabel: APP_STAGE_LABEL });
+// Keep the legacy baseName for feature checks; use the display name for UI labels.
+export const APP_DISPLAY_BASE_NAME =
+  APP_BASE_NAME === "T3 Agent Hub" ? APP_DISPLAY_NAME.replace(/ \([^)]*\)$/, "") : APP_BASE_NAME;
 export const APP_VERSION = import.meta.env.APP_VERSION || "0.0.0";

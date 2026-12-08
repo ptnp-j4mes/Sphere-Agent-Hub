@@ -114,7 +114,7 @@ export function resolveDesktopAppBranding(input: {
   return {
     baseName: input.appVersion.includes("-agenthub.") ? "T3 Agent Hub" : APP_BASE_NAME,
     stageLabel,
-    displayName: `${input.appVersion.includes("-agenthub.") ? "T3 Agent Hub" : APP_BASE_NAME} (${stageLabel})`,
+    displayName: `${input.appVersion.includes("-agenthub.") ? "SAH : Sphere Agent Hub" : APP_BASE_NAME} (${stageLabel})`,
   };
 }
 
