@@ -148,6 +148,7 @@ export async function createNativeController({
     autoStart,
     startupError,
     pending: gateway?.pending() ?? 0,
+    fullAccessPairing: !!gateway?.fullAccessTicket?.(),
     connectionAttempts,
     successfulConnections,
     disconnects,
@@ -486,8 +487,9 @@ export async function createNativeController({
       exclusive(async () => {
         if (!gateway || gateway.pending() < 1)
           throw new Error("Start an OAuth sign-in from the MCP client first");
-        if (!["read-only", "approval-required"].includes(access))
-          throw new Error("Unsupported access");
+        const fullTicket = access === "full-access" ? gateway.fullAccessTicket?.() : null;
+        if (!["read-only", "approval-required"].includes(access) && !fullTicket)
+          throw new Error("Unsupported access for this OAuth sign-in");
         const p = loopbackPort(await backend());
         const token = await bearer();
         if (typeof token !== "string" || !token || /[\r\n]/.test(token))
@@ -498,7 +500,14 @@ export async function createNativeController({
             scopes:
               access === "read-only"
                 ? ["orchestration:read"]
-                : ["orchestration:read", "orchestration:operate"],
+                : access === "full-access"
+                  ? [
+                      "orchestration:read",
+                      "orchestration:operate",
+                      "settings:write",
+                      "source-control:write",
+                    ]
+                  : ["orchestration:read", "orchestration:operate"],
           }),
         );
         const result = await smallRequest(
@@ -521,6 +530,7 @@ export async function createNativeController({
           result.data.credential.length > 512
         )
           throw new Error("T3 refused to issue a pairing code");
+        if (fullTicket) gateway.bindFullAccessCode(fullTicket, result.data.credential);
         return { code: result.data.credential, expiresAt: result.data.expiresAt };
       }),
     // Called on application shutdown; no user-level CLI involved.

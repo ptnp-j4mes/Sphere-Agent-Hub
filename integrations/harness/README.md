@@ -79,8 +79,14 @@ and state. Local approval is not an MCP tool.
 
 New tools: t3_harness_browse, t3_harness_snapshot, t3_harness_submit_plan,
 t3_harness_submit_result. Existing request/get/list tools also work.
-All calls are scoped to the selected profile and one explicitly granted
-OAuth session. A supervised grant includes eligible filenames; source content
+All calls are scoped to the selected profile and the calling OAuth session.
+In MCP Driven mode, up to eight individually approved sessions may share one
+workspace. Each has its own grant epoch, jobs and worker handles; execution
+stages remain serialized. Revoke a single session or all sessions in Connections.
+Full Access requires an eligible OAuth session and local confirmation and
+expires when the app exits. Named Native endpoints support local Full Access
+pairing for a pending ChatGPT sign-in; Gemini static profiles keep their
+inspection-only catalog and existing OAuth access ceilings. A supervised grant includes eligible filenames; source content
 requires separate approval. Full Access automatically releases the snapshot. Only the approved snapshot can be read. Hashes bind the
 source, plan and proposal. Revoke the grant to refuse subsequent calls;
 previously disclosed data cannot be recalled. MCP-driven tasks support a single existing UTF-8 file up to 24 KiB, a batch

@@ -18,7 +18,8 @@ or model execution is newly exposed to Gemini. Fixed inspection jobs
 still use the original OAuth capabilities, workspace grant, local
 approval and output-sharing policies. Their waitMs is fixed at zero.
 No live workspace or OAuth session was altered during code testing.
-The existing one-active-workspace-grant policy remains in effect.
+MCP Driven now allows individually approved workspace grants to coexist.
+The static Gemini catalog and its OAuth ceilings remain unchanged.
 
 ## Catalog
 

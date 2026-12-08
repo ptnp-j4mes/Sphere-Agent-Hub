@@ -21,7 +21,7 @@ interface NativeRemoteOptions {
   readonly stopManagedRelay?: () => Promise<void>;
   readonly openNativeRelay?: () => Promise<void>;
   readonly createNativeOAuthCode?: (
-    access: "read-only" | "approval-required",
+    access: "read-only" | "approval-required" | "full-access",
     profile?: McpClientProfile,
   ) => Promise<{ readonly code: string; readonly expiresAt: string }>;
   readonly isTrustedManagerRenderer?: (event: IpcMainInvokeEvent, request?: unknown) => boolean;
@@ -36,7 +36,7 @@ interface NativeRemotePanel {
   readonly startManaged?: (host: string) => Promise<void>;
   readonly stopManaged?: () => Promise<void>;
   readonly createOAuthCode?: (
-    access: "read-only" | "approval-required",
+    access: "read-only" | "approval-required" | "full-access",
     profile?: McpClientProfile,
   ) => Promise<{ readonly code: string; readonly expiresAt: string }>;
 }

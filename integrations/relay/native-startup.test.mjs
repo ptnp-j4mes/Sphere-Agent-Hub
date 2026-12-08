@@ -21,11 +21,23 @@ async function fixture(t, multiUser = false, options = {}) {
     registry = path.join(root, "registry");
   await privateFolder(folder);
   await privateFolder(registry);
-  let relay = await createRelay({ host, state: registry, port: 0, logger: () => {}, multiUser });
-  const code = await (multiUser ? issueUser(registry, host, "user01") : issue(registry, host));
+  const code = await (multiUser
+    ? issueUser(registry, host, options.tenant ?? "user01")
+    : issue(registry, host));
   const credential = await (multiUser
     ? enrollUser(registry, host, code)
     : enroll(registry, host, code));
+  const routeOption = options.shortScopeOption
+    ? { [options.shortScopeOption]: credential.scope }
+    : {};
+  let relay = await createRelay({
+    host,
+    state: registry,
+    port: 0,
+    logger: () => {},
+    multiUser,
+    ...routeOption,
+  });
   await atomicJSON(path.join(folder, "credential.json"), credential);
   const backend = http.createServer(
     options.backendHandler ??
@@ -89,7 +101,14 @@ async function fixture(t, multiUser = false, options = {}) {
     restartRelay: async () => {
       const port = relay.port;
       await relay.close();
-      relay = await createRelay({ host, state: registry, port, logger: () => {}, multiUser });
+      relay = await createRelay({
+        host,
+        state: registry,
+        port,
+        logger: () => {},
+        multiUser,
+        ...routeOption,
+      });
     },
     ready: (v) => {
       ready = v;
@@ -424,4 +443,133 @@ test("native Settings pairing uses the pending local consent and exact requested
   await c.stop();
   await assert.rejects(c.createOAuthCode("approval-required"), /sign-in/);
   assert.equal(approvals.length, 2);
+});
+
+test("named Native Full Access requires exactly one pending ChatGPT sign-in and a ticket-bound locally issued code", async (t) => {
+  const origin = "https://" + host;
+  const approvals = [],
+    decisions = [];
+  const f = await fixture(t, true, {
+    tenant: "native-root-v1",
+    shortScopeOption: "nativeShortScope",
+    bearer: async () => "fixture-admin-bearer",
+    backendHandler: async (req, res) => {
+      let raw = "";
+      for await (const chunk of req) raw += chunk;
+      const target = new URL(req.url, origin).pathname;
+      const issuer = "https://" + req.headers.host;
+      if (target === "/oauth/mcp/authorize") {
+        res.writeHead(302, { location: "/connect-agent?fixture=1" });
+        res.end();
+        return;
+      }
+      res.setHeader("content-type", "application/json");
+      if (target === "/.well-known/oauth-authorization-server")
+        res.end(
+          JSON.stringify({
+            issuer,
+            authorization_endpoint: issuer + "/oauth/mcp/authorize",
+            token_endpoint: issuer + "/oauth/mcp/token",
+            registration_endpoint: issuer + "/oauth/mcp/register",
+          }),
+        );
+      else if (target === "/oauth/mcp/approval")
+        res.end(
+          JSON.stringify({ clientName: "Fixture client", environmentHost: req.headers.host }),
+        );
+      else if (target === "/api/auth/pairing-token") {
+        assert.equal(req.headers.authorization, "Bearer fixture-admin-bearer");
+        approvals.push(JSON.parse(raw).scopes);
+        res.end(
+          JSON.stringify({
+            credential: "fixture-one-time-full-code-" + approvals.length,
+            expiresAt: new Date(Date.now() + 300000).toISOString(),
+          }),
+        );
+      } else if (target === "/oauth/mcp/decision") {
+        const { authorization, decision } = JSON.parse(raw);
+        decisions.push(decision);
+        const callback = new URL(authorization.redirect_uri);
+        callback.searchParams.set("iss", issuer);
+        callback.searchParams.set("code", "fixture-code");
+        res.end(JSON.stringify({ redirectTo: callback.href }));
+      } else {
+        res.statusCode = 404;
+        res.end("{}");
+      }
+    },
+  });
+  const c = await f.create();
+  await c.start();
+  await f.connected(c);
+  const openApproval = async (callback) => {
+    const query = new URLSearchParams({
+      client_id: "fixture",
+      response_type: "code",
+      redirect_uri: callback,
+      resource: origin + "/mcp/native",
+    });
+    const html = await new Promise((resolve, reject) => {
+      const req = http.get(
+        {
+          hostname: "127.0.0.1",
+          port: f.relay.port,
+          path: "/mcp/native/oauth/mcp/authorize?" + query,
+          headers: { host },
+          agent: false,
+        },
+        (res) => {
+          let html = "";
+          res.on("data", (chunk) => (html += chunk));
+          res.on("end", () => {
+            if (res.statusCode !== 200) reject(Error("Public consent failed: " + res.statusCode));
+            else resolve(html);
+          });
+        },
+      );
+      req.on("error", reject);
+      req.setTimeout(5000, () => req.destroy(Error("fixture deadline")));
+    });
+    const link = html.match(/href='(http:\/\/127\.0\.0\.1:\d+\/approve\?ticket=[^']+)'/)[1];
+    const form = await fetch(link);
+    assert.equal(form.status, 200);
+    const page = await form.text();
+    return {
+      url: new URL(link),
+      page,
+      csrf: page.match(/name='csrf' value='([^']+)'/)[1],
+      ticket: new URL(link).searchParams.get("ticket"),
+    };
+  };
+  const submit = (p, decision, access, code) =>
+    fetch(p.url.origin + "/approve", {
+      method: "POST",
+      redirect: "manual",
+      headers: { origin: p.url.origin, "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ ticket: p.ticket, csrf: p.csrf, decision, access, code }),
+    });
+  const google = await openApproval("https://oauth-redirect.googleusercontent.com/r/fixture");
+  assert.equal(c.state().fullAccessPairing, false);
+  assert.doesNotMatch(google.page, /value='full-access'/);
+  await assert.rejects(c.createOAuthCode("full-access"), /Unsupported/);
+  assert.equal((await submit(google, "approve", "full-access", "fake")).status, 400);
+  assert.equal(decisions.length, 0);
+  await submit(google, "deny", "read-only", "");
+  const chatgpt = await openApproval("https://chatgpt.com/connector_platform_oauth_redirect");
+  assert.equal(c.state().fullAccessPairing, true);
+  assert.match(chatgpt.page, /value='full-access'/);
+  assert.equal((await submit(chatgpt, "approve", "full-access", "unbound")).status, 400);
+  const another = await openApproval("https://chatgpt.com/connector_platform_oauth_redirect");
+  assert.equal(c.state().fullAccessPairing, false);
+  await assert.rejects(c.createOAuthCode("full-access"), /Unsupported/);
+  await submit(another, "deny", "read-only", "");
+  const full = await c.createOAuthCode("full-access");
+  assert.deepEqual(approvals, [
+    ["orchestration:read", "orchestration:operate", "settings:write", "source-control:write"],
+  ]);
+  assert.equal((await submit(chatgpt, "approve", "full-access", "wrong-code")).status, 400);
+  assert.equal((await submit(chatgpt, "approve", "full-access", full.code)).status, 303);
+  assert.equal(decisions.at(-1).access, "full-access");
+  assert.equal(c.state().fullAccessPairing, false);
+  await assert.rejects(c.createOAuthCode("full-access"), /sign-in/);
 });

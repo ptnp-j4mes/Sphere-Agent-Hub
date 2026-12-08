@@ -425,3 +425,134 @@ test("P2 supervised remote work also stops when its OAuth grant is revoked", asy
     await running;
   }
 });
+
+test("multiple grants share a workspace but isolate OAuth ownership, epochs and revocation", async (t) => {
+  const { h, root, setAuthorization } = await fixture(t, { supervisedAuth: true });
+  setAuthorization(async (id) => ["client-a", "client-b", "reader"].includes(id));
+  await h.setRemote("client-a", access, { append: true });
+  const first = await h.store.config();
+  await h.setRemote("client-b", access, { append: true });
+  await h.setRemote("reader", "approval-required", { append: true });
+  const cfg = await h.store.config();
+  assert.equal(cfg.fullAccessGrant, first.fullAccessGrant);
+  assert.equal(cfg.profile, first.profile);
+  assert.notEqual(cfg.additionalGrants[0].profile, cfg.profile);
+  assert.notEqual(cfg.additionalGrants[0].fullAccessGrant, cfg.fullAccessGrant);
+  assert.equal((await h.status()).config.remoteGrants.length, 3);
+  assert.equal((await remote(h, "dc-config", {}, "client-b")).accessMode, access);
+  assert.ok((await remote(h, "browse", {}, "reader", "read-only")).entries.length > 0);
+  await assert.rejects(
+    remote(
+      h,
+      "request-dc",
+      { tool: "read_file", args: { path: "a.json" }, goal: "denied" },
+      "reader",
+      "read-only",
+    ),
+  );
+  await assert.rejects(remote(h, "dc-config", {}, "stranger"));
+  const a = await queueDc(h, "write_file", { path: "client-a.txt", content: "A\n" });
+  const b = await remote(
+    h,
+    "request-dc",
+    { tool: "write_file", args: { path: "client-b.txt", content: "B\n" }, goal: "Write B" },
+    "client-b",
+  );
+  const [ar, br] = await Promise.all([
+    wait(h, a),
+    h.store.waitForAutomatic("client-b", b, access, undefined, 8000),
+  ]);
+  assert.equal(ar.phase, "completed", ar.error);
+  assert.equal(br.phase, "completed", br.error);
+  assert.equal(await fs.readFile(path.join(root, "client-a.txt"), "utf8"), "A\n");
+  assert.equal(await fs.readFile(path.join(root, "client-b.txt"), "utf8"), "B\n");
+  await assert.rejects(remote(h, "get", { id: b.id }, "client-a"), /unavailable/i);
+  await assert.rejects(
+    remote(h, "get", { id: a.id, includeHistorical: true }, "client-b"),
+    /unavailable/i,
+  );
+  assert.deepEqual(
+    (await remote(h, "list", {}, "client-b")).map((j) => j.id),
+    [b.id],
+  );
+  await until(async () => !(await h.status()).active);
+  await h.setRemote(null, "approval-required", { revokeId: "client-b" });
+  assert.equal((await h.store.config()).fullAccessGrant, first.fullAccessGrant);
+  await assert.rejects(remote(h, "dc-config", {}, "client-b"));
+  assert.equal((await remote(h, "get", { id: a.id })).phase, "completed");
+  assert.ok((await remote(h, "browse", {}, "reader", "read-only")).entries.length > 0);
+  await h.setRemote(null);
+  assert.equal((await h.status()).config.remoteGrants.length, 0);
+});
+
+test("independent Full Access workers retain handles across client switches and reject foreign handles", async (t) => {
+  const { h, setAuthorization } = await fixture(t);
+  setAuthorization(async (id) => ["client-a", "client-b"].includes(id));
+  await h.setRemote("client-a", access, { append: true });
+  await h.setRemote("client-b", access, { append: true });
+  const started = await wait(
+    h,
+    await queueDc(h, "start_process", {
+      command: "printf 'ready\\n'; read line; printf 'received:%s\\n' \"$line\"; sleep 5",
+      timeout_ms: 200,
+    }),
+  );
+  const { pid } = JSON.parse(started.dcResult.structuredJson);
+  assert.ok(pid > 0);
+  const b = await remote(
+    h,
+    "request-dc",
+    { tool: "read_process_output", args: { pid, timeout_ms: 100 }, goal: "Foreign handle" },
+    "client-b",
+  );
+  const denied = await h.store.waitForAutomatic("client-b", b, access, undefined, 8000);
+  assert.ok(
+    denied.phase === "blocked" || denied.phase === "failed" || denied.dcResult?.isError,
+    JSON.stringify(denied),
+  );
+  const a = await wait(
+    h,
+    await queueDc(h, "interact_with_process", { pid, input: "hello", timeout_ms: 500 }),
+  );
+  assert.equal(a.phase, "completed", a.error);
+  assert.match(a.dcResult.text, /received:hello/);
+  await until(async () => !(await h.status()).active);
+  setAuthorization(async (id) => id === "client-a");
+  await until(async () => (await h.status()).config.remoteGrants.length === 1);
+  assert.equal((await h.status()).config.remoteSession, "client-a");
+  const end = await wait(h, await queueDc(h, "force_terminate", { pid }));
+  assert.equal(end.phase, "completed");
+});
+
+test("restart discards every Full Access epoch while preserving independently supervised grants", async (t) => {
+  const { h, root, folder, setAuthorization } = await fixture(t, { supervisedAuth: true });
+  setAuthorization(async () => true);
+  await h.setRemote("client-a", access, { append: true });
+  await h.setRemote("client-b", access, { append: true });
+  await h.setRemote("reader", "approval-required", { append: true });
+  const saved = await h.store.config();
+  await h.close();
+  const store = await createStore(folder);
+  await store.saveConfig(saved);
+  const old = await store.remote(
+    "client-b",
+    "request-dc",
+    { tool: "write_file", args: { path: "replay-b.txt", content: "no" }, goal: "Stale B" },
+    access,
+  );
+  const restarted = await createHarness({
+    folder,
+    runtimeDir: path.join(root, "sdk"),
+    dcRuntimeDir: runtimeDir,
+    authorizeFullAccess: async () => true,
+    authorizeRemoteSession: async () => true,
+  });
+  t.after(() => restarted.close());
+  assert.deepEqual((await restarted.status()).config.remoteGrants, [
+    { id: "reader", accessMode: "approval-required" },
+  ]);
+  await assert.rejects(restarted.store.remote("client-b", "dc-config", {}, access));
+  assert.equal((await restarted.store.get(old.id)).phase, "blocked");
+  await assert.rejects(fs.stat(path.join(root, "replay-b.txt")));
+  await restarted.close();
+});

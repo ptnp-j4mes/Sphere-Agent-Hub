@@ -49,6 +49,7 @@ type Status = {
   paired: boolean;
   phase: string;
   pending: number;
+  fullAccessPairing?: boolean;
   host?: string;
   mcpUrl?: string;
   managedHost?: string;
@@ -121,7 +122,14 @@ export function McpPairingSection({ run, report }: Props) {
     return () => clearTimeout(timer);
   }, [approval]);
 
-  const canCreate = !!status?.paired && status.phase === "connected" && status.pending > 0;
+  const fullPairingEligible =
+    (profile === "native-short" || profile === "grouped-short") &&
+    status?.fullAccessPairing === true;
+  const canCreate =
+    !!status?.paired &&
+    status.phase === "connected" &&
+    status.pending > 0 &&
+    (access !== "full-access" || fullPairingEligible);
   const invoke = async (operation: string, params: Record<string, unknown> = {}) => {
     if (lock.current) return;
     if (operation === "native-pairing-code" && !canCreate) return;
@@ -275,6 +283,7 @@ export function McpPairingSection({ run, report }: Props) {
               if (!next) return;
               setProfile(next);
               setSavedUrl(readSavedUrl(next));
+              setAccess("read-only");
               setUrlDraft(null);
               setStatus(null);
               setApproval(null);
@@ -402,7 +411,17 @@ export function McpPairingSection({ run, report }: Props) {
           >
             <option value="read-only">Read only</option>
             <option value="approval-required">Supervised (requires approval)</option>
+            {(profile === "native-short" || profile === "grouped-short") && (
+              <option value="full-access" disabled={!fullPairingEligible}>
+                Full Access (trusted ChatGPT session)
+              </option>
+            )}
           </select>
+          {(profile === "native-short" || profile === "grouped-short") && !fullPairingEligible && (
+            <p className="text-xs font-normal text-muted-foreground">
+              Full Access requires one pending ChatGPT sign-in on this Native endpoint.
+            </p>
+          )}
         </label>
         <div className="flex flex-wrap items-center gap-2">
           <Button
@@ -464,8 +483,9 @@ export function McpPairingSection({ run, report }: Props) {
         )}
         <p className="text-xs leading-relaxed text-muted-foreground">
           Select the same approval scope on the local browser page and paste the code. Finish the
-          client sign-in, then load OAuth sessions and grant the selected workspace below. Pairing
-          does not grant workspace access or Full Access.
+          client sign-in, then load OAuth sessions and grant the selected workspace below. OAuth
+          pairing never grants workspace access by itself. Gemini static profiles remain
+          inspection-only.
         </p>
       </div>
     </SettingsSection>
