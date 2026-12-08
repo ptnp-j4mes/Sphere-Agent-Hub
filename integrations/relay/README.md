@@ -79,11 +79,22 @@ t3-hub pairing
 ```
 
 Approve Read only first, then use Supervised only if needed. The native
-local consent screen uses a Sakuga-inspired interface with native HTML form
-controls and CSS-only interactions (including reduced-motion support).
-No external assets, scripts, or dependencies are loaded. The page's CSP
-allows only the exact hashed CSS, rejects scripts and framing, and limits
-forms to the local origin. Verify the callback provider, full callback URL
+local consent screen uses native HTML form controls and a decorative Sakuga
+VFX stage (with reduced-motion support). The original Sakuga VFX core from
+finktheartist/sakuga-vfx commit `58e1fae697fde98957d4bdad21e9ae8184bed7bf`
+(MIT; see LICENSE.sakuga-vfx.txt) is pinned by SHA-256 and served only in a
+bounded, non-interactive local sandboxed iframe with an opaque origin.
+No external assets or dependencies are loaded. The parent CSP allows only
+the exact hashed CSS and a small hash-pinned first-party event sender; the
+vendor script is never executed in the credential-bearing document. Only
+fixed action names (select, press, reject) cross to the frame, never access
+values, typing events, codes, tickets, tokens or URLs. The frame has no
+same-origin, form, popup, navigation-to-parent, or network-fetch permission.
+It cannot change the authorization result or delay native submission.
+Non-approval pages remain script-free. Missing or corrupted VFX assets,
+blocked frames, disabled JavaScript and reduced motion do not prevent the
+native approval or rejection. The parent rejects framing and limits forms
+to the local origin. Verify the callback provider, full callback URL
 and public endpoint; client-supplied application names are not verified.
 Approval tickets expire after five minutes and are consumed once. The
 gateway checks the same-origin POST, CSRF token, exact callback URI and

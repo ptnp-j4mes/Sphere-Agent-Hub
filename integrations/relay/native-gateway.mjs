@@ -1,3 +1,11 @@
+import {
+  APPROVAL_VFX_MARKUP,
+  APPROVAL_VFX_PARENT,
+  VFX_PATH,
+  approvalParentHash,
+  approvalVfxDocument,
+  approvalVfxReady,
+} from "./approval-vfx.mjs";
 import { admitGroupedRequest, adaptGroupedResponse, normalizeGroupIds } from "./tool-groups.mjs";
 // Native desktop OAuth/MCP gateway. No CLI process or administrator token
 // is used for public requests. Only T3 can issue and revoke MCP sessions.
@@ -209,6 +217,12 @@ const APPROVAL_CSS = `
   .actions{display:grid;gap:10px;margin-top:22px}.action{display:block;width:100%;position:relative;overflow:hidden;text-align:center;min-height:48px;border:1.5px solid var(--accent);border-radius:14px;padding:11px 18px;font:inherit;font-weight:750;text-decoration:none;cursor:pointer;background:var(--accent);color:#fff;transition:transform .15s,box-shadow .15s,background .15s}
   .action:hover{background:#53349e;box-shadow:0 4px 0 #38216d;transform:translateY(-2px)}.action:active{transform:scale(.97);box-shadow:none}.action.primary:active::after{content:"";position:absolute;inset:0;pointer-events:none;background:radial-gradient(circle at center,#fff8 0 5%,transparent 55%);animation:impact .22s ease-out both}
   .secondary{background:#fff;color:var(--ink);border-color:var(--line)}.secondary:hover{background:#f7f4fc;box-shadow:0 3px 0 #ddd8ed}
+  .vfx-stage{position:relative;isolation:isolate;height:110px;margin:15px 0 0;border:1px dashed #ddd8ed;border-radius:14px;background:radial-gradient(ellipse,#f5efff,transparent 72%);overflow:hidden;pointer-events:none}
+  .vfx-caption{position:absolute;left:12px;top:8px;color:var(--muted);font-size:10px;letter-spacing:.05em;text-transform:uppercase}
+  .vfx-stage iframe{position:absolute;inset:0;width:100%;height:100%;border:0;pointer-events:none}
+  .vfx-stage+.actions{margin-top:12px}
+  .choice:active{transform:scale(.985)}.action.primary:active{transform:scale(1.025,.89)}
+  @media(prefers-reduced-motion:reduce){.vfx-stage{display:none}}
   footer{padding:14px 24px;text-align:center;background:#faf9fd;border-top:1px solid var(--line);color:var(--muted);font-size:12px}
   @keyframes arrive{from{transform:scale(.65) rotate(-25deg);opacity:.6}to{transform:scale(1) rotate(0);opacity:1}}@keyframes impact{from{transform:scale(.2);opacity:1}to{transform:scale(2.6);opacity:0}}
   @media(max-width:420px){body{padding:12px 10px;place-items:start center}header,.body,footer{padding-left:17px;padding-right:17px}main{border-radius:20px}}
@@ -225,8 +239,15 @@ const APPROVAL_CSP = [
   "frame-ancestors 'none'",
   "base-uri 'none'",
 ].join("; ");
-const page = (res, title, content, status = 200, headers = {}) =>
-  send(
+const page = (res, title, content, status = 200, headers = {}, animationOrigin) => {
+  const animated = Boolean(animationOrigin && approvalVfxReady);
+  const csp = animated
+    ? APPROVAL_CSP.replace("script-src 'none'", "script-src " + approvalParentHash) +
+      "; frame-src " +
+      animationOrigin +
+      VFX_PATH
+    : APPROVAL_CSP;
+  return send(
     res,
     status,
     "<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>" +
@@ -237,15 +258,20 @@ const page = (res, title, content, status = 200, headers = {}) =>
       esc(title) +
       "</h1>" +
       content +
-      "</section><footer>Local authorization &middot; No third-party scripts or assets</footer></main></body></html>",
+      "</section><footer>Local authorization &middot; " +
+      (animated ? "Isolated decorative VFX" : "No third-party scripts or assets") +
+      "</footer></main>" +
+      (animated ? "<script>" + APPROVAL_VFX_PARENT + "</script>" : "") +
+      "</body></html>",
     {
       "content-type": "text/html; charset=utf-8",
-      "content-security-policy": APPROVAL_CSP,
+      "content-security-policy": csp,
       "permissions-policy":
         "camera=(), microphone=(), geolocation=(), payment=(), usb=(), clipboard-read=(), clipboard-write=()",
       ...headers,
     },
   );
+};
 
 // A valid allowlisted callback is not sufficient: bind it to the exact
 // original authorization request, including the client-specific path.
@@ -753,8 +779,28 @@ export async function createNativeGateway({
   }
   async function localRequest(req, res) {
     const parsed = new URL(req.url, localOrigin);
-    if (parsed.origin !== localOrigin || parsed.pathname !== "/approve")
-      return send(res, 404, "Not found");
+    if (parsed.origin !== localOrigin) return send(res, 404, "Not found");
+    if (parsed.pathname === VFX_PATH) {
+      // Same-origin iframe navigation only; never expose the vendor document
+      // through the public gateway or as a directly navigated top-level page.
+      if (
+        req.method !== "GET" ||
+        parsed.search ||
+        headerOnce(req, "sec-fetch-dest") !== "iframe" ||
+        headerOnce(req, "sec-fetch-site") !== "same-origin"
+      )
+        return send(res, 404, "Not found");
+      const vfx = approvalVfxDocument(localOrigin);
+      if (!vfx) return send(res, 404, "Not found");
+      return send(res, 200, vfx.html, {
+        "content-type": "text/html; charset=utf-8",
+        "content-security-policy": vfx.csp,
+        "x-frame-options": "SAMEORIGIN",
+        "permissions-policy":
+          "camera=(), microphone=(), geolocation=(), payment=(), usb=(), clipboard-read=(), clipboard-write=()",
+      });
+    }
+    if (parsed.pathname !== "/approve") return send(res, 404, "Not found");
     cleanupPending();
     if (req.method === "GET") {
       const ticket = params(parsed.search, 1).ticket;
@@ -802,11 +848,14 @@ export async function createNativeGateway({
                 true,
               )
             : "") +
-          "</fieldset><label class='field-label' for='pairing-code'>Local pairing code</label><input class='pairing' id='pairing-code' type='password' name='code' autocomplete='off' autocapitalize='off' spellcheck='false' required maxlength='512' aria-describedby='pairing-help'><small class='field-help' id='pairing-help'>Enter only the code generated in the local T3 app. It is not sent to the external agent.</small><div class='actions'><button class='action primary' type='submit' name='decision' value='approve'>Approve</button><button class='action secondary' type='submit' name='decision' value='deny' formnovalidate>Reject</button></div></form>",
+          "</fieldset><label class='field-label' for='pairing-code'>Local pairing code</label><input class='pairing' id='pairing-code' type='password' name='code' autocomplete='off' autocapitalize='off' spellcheck='false' required maxlength='512' aria-describedby='pairing-help'><small class='field-help' id='pairing-help'>Enter only the code generated in the local T3 app. It is not sent to the external agent.</small>" +
+          (approvalVfxReady ? APPROVAL_VFX_MARKUP : "") +
+          "<div class='actions'><button class='action primary' type='submit' name='decision' value='approve' data-vfx='approve'>Approve</button><button class='action secondary' type='submit' name='decision' value='deny' data-vfx='reject' formnovalidate>Reject</button></div></form>",
         200,
         // Preserve Origin on same-origin browser form POSTs, without sending
         // the local approval URL (ticket) to any external origin.
         { "referrer-policy": "same-origin" },
+        localOrigin,
       );
     }
     if (req.method !== "POST" || parsed.search || headerOnce(req, "origin") !== localOrigin)
