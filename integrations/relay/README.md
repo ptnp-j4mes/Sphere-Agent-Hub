@@ -78,11 +78,23 @@ running T3. Generate a separate T3 OAuth approval code in a second terminal:
 t3-hub pairing
 ```
 
-Approve Read only first, then use Supervised only if needed. No full-access
-option is exposed by the local consent screen. The device enrollment and
-the ChatGPT OAuth grant are separate authorization steps. The direct Desktop
-Commander tools also require the existing local session-specific grant and
-retain their local approval requirements.
+Approve Read only first, then use Supervised only if needed. The native
+local consent screen uses a Sakuga-inspired interface with native HTML form
+controls and CSS-only interactions (including reduced-motion support).
+No external assets, scripts, or dependencies are loaded. The page's CSP
+allows only the exact hashed CSS, rejects scripts and framing, and limits
+forms to the local origin. Verify the callback provider, full callback URL
+and public endpoint; client-supplied application names are not verified.
+Approval tickets expire after five minutes and are consumed once. The
+gateway checks the same-origin POST, CSRF token, exact callback URI and
+allowed form fields before accepting or redirecting an approval.
+
+Full Access remains opt-in only for the eligible, unambiguous native
+ChatGPT approval with its ticket-bound code. Gemini Web retains its
+existing static read contract. The device enrollment and OAuth grant are
+separate authorization steps. The direct Desktop Commander tools also
+require the existing local session-specific grant and retain their local
+approval requirements.
 
 ## Operations and revocation
 
