@@ -24,7 +24,16 @@ import urllib.request
 HOME = Path.home()
 HUB = HOME / ".t3-agent-hub"
 STATE = HUB / "agent-hub" / "tunnel"
-APP = HOME / "Applications" / "T3 Agent Hub.app"
+_APP_CANDIDATES = (
+    Path("/Applications/Sphere Agent Hub.app"),
+    HOME / "Applications" / "Sphere Agent Hub.app",
+    Path("/Applications/T3 Agent Hub.app"),
+    HOME / "Applications" / "T3 Agent Hub.app",
+)
+APP = next(
+    (candidate for candidate in _APP_CANDIDATES if candidate.is_dir()),
+    _APP_CANDIDATES[0],
+)
 EXE = APP / "Contents/MacOS/T3 Agent Hub"
 ENTRY = APP / "Contents/Resources/app.asar/apps/server/dist/bin.mjs"
 RESOURCES = APP / "Contents/Resources/agent-hub"

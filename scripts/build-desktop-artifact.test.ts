@@ -411,6 +411,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       assert.equal(config.forceCodeSigning, true);
       assert.equal(config.appId, "local.t3.agenthub");
       assert.equal(config.productName, "Sphere Agent Hub");
+      assert.equal(config.executableName, "T3 Agent Hub");
       assert.equal(config.artifactName, "Sphere-Agent-Hub-${version}-${arch}.${ext}");
       assert.equal(
         (config.mac as { extendInfo: { CFBundleDisplayName: string } }).extendInfo
