@@ -86,7 +86,7 @@ jobs:
           npm test --prefix integrations/relay
           node --test integrations/desktop-commander/*.test.mjs
           node --test scripts/verify-agent-hub-release.test.mjs scripts/verify-agent-hub-promotion.test.mjs
-          vp test run apps/server/src/mcp apps/server/src/auth apps/desktop/src/updates scripts/build-desktop-artifact.test.ts
+          vp test run apps/server/src/mcp apps/server/src/auth apps/desktop/src/updates scripts/build-desktop-artifact.test.ts scripts/sign-macos-runtime.test.ts
       - name: Native reliability release gates
         run: |
           T3_P7_STRESS=1 node --test integrations/harness/p7-stress.test.mjs

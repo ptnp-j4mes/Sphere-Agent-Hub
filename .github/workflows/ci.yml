@@ -98,7 +98,7 @@ jobs:
       - name: MCP, IPC and updater tests
         run: |
           node --test scripts/verify-agent-hub-release.test.mjs scripts/verify-agent-hub-promotion.test.mjs
-          vp test run apps/server/src/mcp apps/desktop/src/remote/DesktopNativeRemote.test.ts apps/desktop/src/updates apps/desktop/scripts/verify-preload-bundle.test.mjs scripts/build-desktop-artifact.test.ts
+          vp test run apps/server/src/mcp apps/desktop/src/remote/DesktopNativeRemote.test.ts apps/desktop/src/updates apps/desktop/scripts/verify-preload-bundle.test.mjs scripts/build-desktop-artifact.test.ts scripts/sign-macos-runtime.test.ts
       - name: Build desktop bundles
         run: |
           vp run build:desktop
