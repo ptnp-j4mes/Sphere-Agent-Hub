@@ -129,9 +129,12 @@ jobs:
           }
           trap cleanup EXIT
           ditto -x -k "$zip" "$extracted"
-          app="$extracted/Sphere Agent Hub.app"
+          app="$extracted/T3 Agent Hub.app"
           [[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Contents/Info.plist")" == local.t3.agenthub ]]
           [[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")" == "$version" ]]
+          [[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleName' "$app/Contents/Info.plist")" == "Sphere Agent Hub" ]]
+          [[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleDisplayName' "$app/Contents/Info.plist")" == "Sphere Agent Hub" ]]
+          [[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$app/Contents/Info.plist")" == "T3 Agent Hub" ]]
           codesign --verify --deep --strict "$app"
           codesign -dv --verbose=4 "$app" 2>&1 | grep '^Authority=Developer ID Application:'
           xcrun stapler validate "$app"
@@ -139,9 +142,12 @@ jobs:
           node scripts/verify-agent-hub-release.mjs "$directory" "$version" "$GITHUB_REPOSITORY" "$app/Contents/Resources/app-update.yml"
           hdiutil attach -readonly -nobrowse -mountpoint "$mounted" "$dmg"
           attached=1
-          dmg_app="$mounted/Sphere Agent Hub.app"
+          dmg_app="$mounted/T3 Agent Hub.app"
           [[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$dmg_app/Contents/Info.plist")" == local.t3.agenthub ]]
           [[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$dmg_app/Contents/Info.plist")" == "$version" ]]
+          [[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleName' "$dmg_app/Contents/Info.plist")" == "Sphere Agent Hub" ]]
+          [[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleDisplayName' "$dmg_app/Contents/Info.plist")" == "Sphere Agent Hub" ]]
+          [[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$dmg_app/Contents/Info.plist")" == "T3 Agent Hub" ]]
           codesign --verify --deep --strict "$dmg_app"
           codesign -dv --verbose=4 "$dmg_app" 2>&1 | grep '^Authority=Developer ID Application:'
           [[ "$(codesign -dv --verbose=4 "$app" 2>&1 | grep '^CDHash=')" == "$(codesign -dv --verbose=4 "$dmg_app" 2>&1 | grep '^CDHash=')" ]]
