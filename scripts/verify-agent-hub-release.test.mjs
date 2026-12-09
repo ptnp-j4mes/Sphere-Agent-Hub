@@ -7,8 +7,8 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeURL from "node:url";
 const version = "0.0.45-agenthub.20261207.1",
-  repo = "ptnp-j4mes/T3-Agent-Hub";
-const zip = "T3-Agent-Hub-" + version + "-arm64.zip",
+  repo = "ptnp-j4mes/Sphere-Agent-Hub";
+const zip = "Sphere-Agent-Hub-" + version + "-arm64.zip",
   dmg = zip.replace(/zip$/, "dmg");
 const sha512 = (bytes) => NodeCrypto.createHash("sha512").update(bytes).digest("base64");
 const verifier = NodeURL.fileURLToPath(new URL("./verify-agent-hub-release.mjs", import.meta.url));

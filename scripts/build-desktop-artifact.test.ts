@@ -410,13 +410,24 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       ]);
       assert.equal(config.forceCodeSigning, true);
       assert.equal(config.appId, "local.t3.agenthub");
-      assert.equal(config.productName, "T3 Agent Hub");
-      assert.equal(config.artifactName, "T3-Agent-Hub-${version}-${arch}.${ext}");
+      assert.equal(config.productName, "Sphere Agent Hub");
+      assert.equal(config.artifactName, "Sphere-Agent-Hub-${version}-${arch}.${ext}");
       assert.equal(
         (config.mac as { extendInfo: { CFBundleDisplayName: string } }).extendInfo
           .CFBundleDisplayName,
-        "SAH : Sphere Agent Hub",
+        "Sphere Agent Hub",
       );
+      assert.deepStrictEqual(config.dmg, {
+        title: "Sphere Agent Hub 0.0.45-agenthub.20261204.5 Installer",
+        background: "dmg/dmg-background-agenthub.png",
+        window: { width: 640, height: 432 },
+        contents: [
+          { x: 166, y: 214, type: "file" },
+          { x: 474, y: 214, type: "link", path: "/Applications" },
+        ],
+        iconSize: 120,
+        iconTextSize: 12,
+      });
       assert.equal(config.detectUpdateChannel, false);
     }).pipe(
       Effect.provide(
