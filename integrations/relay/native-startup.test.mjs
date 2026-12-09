@@ -25,7 +25,7 @@ async function fixture(t, multiUser = false, options = {}) {
     ? issueUser(registry, host, options.tenant ?? "user01")
     : issue(registry, host));
   const credential = await (multiUser
-    ? enrollUser(registry, host, code)
+    ? enrollUser(registry, host, code, options.routeVersion)
     : enroll(registry, host, code));
   const routeOption = options.shortScopeOption
     ? { [options.shortScopeOption]: credential.scope }
@@ -41,14 +41,15 @@ async function fixture(t, multiUser = false, options = {}) {
   await atomicJSON(path.join(folder, "credential.json"), credential);
   const backend = http.createServer(
     options.backendHandler ??
-      ((_req, res) => {
+      ((req, res) => {
+        const backendOrigin = "https://" + req.headers.host;
         res.writeHead(200, { "content-type": "application/json" });
         res.end(
           JSON.stringify({
-            issuer: "https://" + host,
-            authorization_endpoint: "https://" + host + "/oauth/mcp/authorize",
-            token_endpoint: "https://" + host + "/oauth/mcp/token",
-            registration_endpoint: "https://" + host + "/oauth/mcp/register",
+            issuer: backendOrigin,
+            authorization_endpoint: backendOrigin + "/oauth/mcp/authorize",
+            token_endpoint: backendOrigin + "/oauth/mcp/token",
+            registration_endpoint: backendOrigin + "/oauth/mcp/register",
           }),
         );
       }),
@@ -575,8 +576,9 @@ test("named Native Full Access requires exactly one pending ChatGPT sign-in and 
 });
 
 test("Hosted mode accepts a dedicated tenant, reconnects with its scoped URL, and rejects reserved or unscoped enrollment", async (t) => {
-  const tenant = await fixture(t, true, { dedicatedOnly: true, tenant: "user01" });
+  const tenant = await fixture(t, true, { dedicatedOnly: true, tenant: "user01", routeVersion: 2 });
   const c = await tenant.create();
+  assert.match(c.state().mcpUrl, /^https:\/\/[^/]+\/mcp\/user01\/[A-Za-z0-9_-]{43}$/);
   assert.equal(c.state().mcpUrl, "https://" + host + tenant.credential.scope);
   assert.equal(c.state().autoStart, false);
   await c.start();
@@ -587,6 +589,12 @@ test("Hosted mode accepts a dedicated tenant, reconnects with its scoped URL, an
   await tenant.connected(c);
   assert.ok(tenant.connections() >= 2);
   await c.stop();
+  const legacy = await fixture(t, true, { dedicatedOnly: true, tenant: "legacy" });
+  const legacyController = await legacy.create();
+  assert.equal(legacyController.state().mcpUrl, "https://" + host + legacy.credential.scope);
+  await legacyController.start();
+  await legacy.connected(legacyController);
+  await legacyController.stop();
   const reserved = await fixture(t, true, { dedicatedOnly: true, tenant: "desktop01" });
   await assert.rejects(reserved.create(), /dedicated user enrollment/);
   const unscoped = await fixture(t, false, { dedicatedOnly: true });

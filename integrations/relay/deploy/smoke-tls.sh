@@ -93,8 +93,15 @@ assert.equal((await get(mcp + "/portal/login")).status, 404);
 console.log("PASS: isolated access portal origin and HTTPS routes");
 NODE
 docker exec "$relay_id" node admin.mjs pair p8fixture | run_client pair
+docker exec "$relay_id" node admin.mjs pair p8fixturev2 | run_client pair-v2
 docker rm -f "$proxy_id" "$relay_id" >/dev/null
 proxy_id=""; relay_id=""
 start "$previous"
 run_client resume </dev/null
-echo "PASS: HTTPS/WSS ingress and persisted enrollment after isolated image replacement"
+if [[ "$previous" != "$image" ]]; then
+  docker rm -f "$proxy_id" "$relay_id" >/dev/null
+  proxy_id=""; relay_id=""
+  start "$image"
+fi
+run_client resume-v2 </dev/null
+echo "PASS: legacy and v2 HTTPS/WSS ingress, exact scopes and persisted enrollment after isolated image replacement"

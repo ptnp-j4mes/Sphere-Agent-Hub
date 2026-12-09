@@ -399,7 +399,7 @@ it("defaults to Hosted Relay and never fabricates an unpaired MCP URL or starts 
 });
 
 it("uses only the enrolled scoped Hosted URL and does not reuse a saved ngrok URL", async () => {
-  const hostedUrl = "https://dev-mcp.biccorp.com/user01/" + "a".repeat(43);
+  const hostedUrl = "https://dev-mcp.biccorp.com/mcp/user01/" + "a".repeat(43);
   vi.stubGlobal("localStorage", { getItem: () => "https://old.ngrok-free.dev/mcp/native" });
   const writeText = vi.fn(async () => {});
   vi.stubGlobal("navigator", { clipboard: { writeText } });

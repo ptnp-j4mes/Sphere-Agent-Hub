@@ -57,8 +57,9 @@ server {
         add_header Strict-Transport-Security "max-age=31536000" always;
         add_header X-Accel-Buffering no always;
     }
-    # Canonical tenant resource and RFC 8414/9728 discovery paths.
-    location ~ "^/(?:[a-z][a-z0-9_-]{0,31}/[A-Za-z0-9_-]{43}(?:/oauth/mcp/(?:register|authorize|token))?|\.well-known/oauth-(?:authorization-server|protected-resource)/[a-z][a-z0-9_-]{0,31}/[A-Za-z0-9_-]{43})$" {
+    # Exact v2 /mcp/user/route and legacy user/route resources. The relay
+    # checks the exact enrolled scope; these are never aliases of one another.
+    location ~ "^/(?:(?:mcp/)?[a-z][a-z0-9_-]{0,31}/[A-Za-z0-9_-]{43}(?:/oauth/mcp/(?:register|authorize|token)|/\.well-known/oauth-authorization-server)?|\.well-known/oauth-(?:authorization-server|protected-resource)/(?:mcp/)?[a-z][a-z0-9_-]{0,31}/[A-Za-z0-9_-]{43})$" {
         proxy_pass http://127.0.0.1:44080;
         proxy_http_version 1.1;
         proxy_next_upstream off;

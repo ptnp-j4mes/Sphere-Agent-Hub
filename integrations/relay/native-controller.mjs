@@ -426,7 +426,11 @@ export async function createNativeController({
             .toLowerCase(),
         );
         if (!validSecret(code)) throw new Error("Enter the one-time Dev enrollment code");
-        const data = Buffer.from(JSON.stringify({ code }));
+        // Older clients omit routeVersion and keep legacy URLs. New Hosted
+        // clients request v2; a legacy server may return its existing format.
+        const data = Buffer.from(
+          JSON.stringify({ code, ...(dedicatedOnly ? { routeVersion: 2 } : {}) }),
+        );
         const result = await smallRequest(
           NodeHttps,
           {

@@ -171,23 +171,58 @@ export function decodeBody(value, limit = MAX_BODY) {
 // A route ID is a random base64url enrollment identifier, not an OAuth
 // bearer token. The path is known before OAuth discovery. Never put actual
 // access tokens, OAuth session IDs or device credentials into public URLs.
+const reservedTenantUsers = new Set([
+  "desktop01",
+  "gemini-root-v1",
+  "gemini-v1",
+  "gemini-static-v2",
+  "native-grouped-v1",
+  "native-root-v1",
+  "native-grouped-root-v1",
+]);
+export const dedicatedTenantUser = (value) =>
+  typeof value === "string" &&
+  /^[a-z][a-z0-9_-]{0,31}$/.test(value) &&
+  !reservedTenantUsers.has(value);
+
+function tenantParts(value) {
+  if (typeof value !== "string") return null;
+  const parts = value.match(/^\/(mcp\/)?([a-z][a-z0-9_-]{0,31})\/([A-Za-z0-9_-]{43})$/);
+  // Named/compatibility profiles keep their exact legacy registry scope.
+  return parts && parts[0] === value && (!parts[1] || dedicatedTenantUser(parts[2])) ? parts : null;
+}
 export function tenantScope(value) {
-  if (typeof value !== "string" || !/^\/[a-z][a-z0-9_-]{0,31}\/[A-Za-z0-9_-]{43}$/.test(value))
-    throw Error("Invalid tenant route");
+  if (!tenantParts(value)) throw Error("Invalid tenant route");
   return value;
+}
+export function dedicatedTenantScope(value) {
+  const parts = tenantParts(value);
+  return !!parts && dedicatedTenantUser(parts[2]);
+}
+export const canonicalTenantScope = (value) => !!tenantParts(value)?.[1];
+export function tenantRoute(user, id, version = 1) {
+  if (
+    typeof user !== "string" ||
+    !/^[a-z][a-z0-9_-]{0,31}$/.test(user) ||
+    !validSecret(id) ||
+    ![1, 2].includes(version) ||
+    (version === 2 && !dedicatedTenantUser(user))
+  )
+    throw Error("Invalid tenant route version");
+  return tenantScope((version === 2 ? "/mcp/" : "/") + user + "/" + id);
 }
 export function scopedRoute(method, target) {
   if (typeof target !== "string" || target.length > 8192) return null;
   const [pathname, ...query] = target.split("?");
   let scope, local;
   const well = pathname.match(
-    /^\/(\.well-known\/oauth-(?:authorization-server|protected-resource))(\/[a-z][a-z0-9_-]{0,31}\/[A-Za-z0-9_-]{43})$/,
+    /^\/(\.well-known\/oauth-(?:authorization-server|protected-resource))((?:\/mcp)?\/[a-z][a-z0-9_-]{0,31}\/[A-Za-z0-9_-]{43})$/,
   );
   if (well) {
     scope = well[2];
     local = "/" + well[1] + (well[1].endsWith("protected-resource") ? "/mcp" : "");
   } else {
-    const m = pathname.match(/^(\/[a-z][a-z0-9_-]{0,31}\/[A-Za-z0-9_-]{43})(.*)$/);
+    const m = pathname.match(/^((?:\/mcp)?\/[a-z][a-z0-9_-]{0,31}\/[A-Za-z0-9_-]{43})(.*)$/);
     if (!m) return null;
     scope = m[1];
     local = m[2] || "/mcp";
@@ -206,7 +241,7 @@ export function scopedRoute(method, target) {
       return null;
   }
   const forwarded = local + (query.length ? "?" + query.join("?") : "");
-  return route(method, forwarded) ? { scope: tenantScope(scope), path: forwarded } : null;
+  return tenantParts(scope) && route(method, forwarded) ? { scope, path: forwarded } : null;
 }
 export function hostedRootScope(value) {
   if (!tenantScope(value).startsWith("/gemini-root-v1/"))

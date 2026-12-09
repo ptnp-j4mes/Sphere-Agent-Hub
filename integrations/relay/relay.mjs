@@ -518,8 +518,13 @@ export async function createRelay({
             } finally {
               clearTimeout(timer);
             }
+            if (!input || typeof input !== "object" || Array.isArray(input))
+              return reply(res, 400, "Invalid enrollment request");
+            const routeVersion = input.routeVersion === undefined ? 1 : input.routeVersion;
+            if (![1, 2].includes(routeVersion) || (!multiUser && routeVersion !== 1))
+              return reply(res, 400, "Unsupported enrollment route version");
             const credential = await (multiUser
-              ? enrollUser(state, host, input.code)
+              ? enrollUser(state, host, input.code, routeVersion)
               : enroll(state, host, input.code));
             if (!credential) return reply(res, 403, "Pairing refused");
             devices.enrolled++;

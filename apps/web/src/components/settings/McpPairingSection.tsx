@@ -316,9 +316,18 @@ export function McpPairingSection({ run, report }: Props) {
               <span>Native Full (scoped)</span>
             </div>
             <p className="text-xs text-muted-foreground">
-              The hosted connection uses the URL issued to this device, not shared /mcp/native or
-              Gemini compatibility routes. Use the ngrok mode for its separate client profiles.
+              New hosted enrollments use /mcp/&#123;user-id&#125;/&#123;route-id&#125;. The enrolled
+              URL is authoritative, not shared /mcp/native or Gemini compatibility routes. Use ngrok
+              mode for its separate client profiles.
             </p>
+            {status?.paired &&
+              defaultUrl &&
+              new URL(defaultUrl).pathname.split("/").length !== 4 && (
+                <p className="text-xs text-muted-foreground">
+                  Legacy enrollment. Your existing URL and OAuth sessions remain valid. To change to
+                  the new format, upgrade the relay first, then explicitly revoke and re-enroll.
+                </p>
+              )}
           </div>
         ) : (
           <>

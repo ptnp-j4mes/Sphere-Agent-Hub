@@ -3,22 +3,11 @@ import { createHash } from "node:crypto";
 import { readdir, lstat } from "node:fs/promises";
 import { join } from "node:path";
 
-const USER = /^[a-z][a-z0-9_-]{0,31}$/;
-const RESERVED = new Set([
-  "desktop01",
-  "gemini-root-v1",
-  "gemini-v1",
-  "gemini-static-v2",
-  "native-grouped-v1",
-  "native-root-v1",
-  "native-grouped-root-v1",
-]);
-export const portalUser = (value) =>
-  typeof value === "string" && USER.test(value) && !RESERVED.has(value);
-export const dedicatedPortalScope = (scope) =>
-  typeof scope === "string" &&
-  /^\/[a-z][a-z0-9_-]{0,31}\/[A-Za-z0-9_-]{43}$/.test(scope) &&
-  portalUser(scope.split("/")[1]);
+// Share route validation with the registry and gateway. Both enrollment
+// versions remain observable without treating route IDs as authorization.
+import { dedicatedTenantUser, dedicatedTenantScope } from "./protocol.mjs";
+export const portalUser = dedicatedTenantUser;
+export const dedicatedPortalScope = dedicatedTenantScope;
 const ID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const ACCESS = ["read-only", "approval-required", "full-access"];
 const GRANT = ["none", "unknown", "approval-required", "full-access"];

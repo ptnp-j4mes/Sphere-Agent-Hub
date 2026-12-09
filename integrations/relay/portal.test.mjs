@@ -109,7 +109,8 @@ async function fixture(t, options = {}) {
     }
     await rm(state, { recursive: true, force: true });
   });
-  const pair = async (user) => enrollUser(state, host, await issueUser(state, host, user));
+  const pair = async (user, routeVersion) =>
+    enrollUser(state, host, await issueUser(state, host, user), routeVersion);
   const connect = async (credential, portalSnapshot) => {
     const server = http.createServer((req, res) => {
       res.writeHead(200, { "content-type": "application/json" });
@@ -230,7 +231,7 @@ test("concurrent device snapshots are scoped, metadata-only and backward compati
   const f = await fixture(t);
   for (const user of ["alice", "bob", "legacy"])
     await setPortalAccount(f.state, user, "member", password);
-  const a = await f.pair("alice"),
+  const a = await f.pair("alice", 2),
     b = await f.pair("bob"),
     old = await f.pair("legacy");
   const calls = { a: 0, b: 0 };
@@ -284,6 +285,9 @@ test("concurrent device snapshots are scoped, metadata-only and backward compati
   assert.equal(calls.a, 1);
   assert.equal(calls.b, 1);
   assert.deepEqual(aa.monitor, aa2.monitor);
+  assert.equal(aa.device.mcpUrl, "https://" + host + a.scope);
+  assert.match(aa.device.mcpUrl, /^https:\/\/[^/]+\/mcp\/alice\/[A-Za-z0-9_-]{43}$/);
+  assert.equal(bb.device.mcpUrl, "https://" + host + b.scope);
   assert.equal(aa.monitor.sessions[0].label, "Alice client");
   assert.equal(bb.monitor.sessions[0].label, "Bob & client");
   assert.equal(aa.monitor.jobs.length, 1);

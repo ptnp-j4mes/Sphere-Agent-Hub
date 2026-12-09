@@ -204,13 +204,28 @@ device. The updated native Remote > Dev Relay panel accepts the same
 hostname and code, and displays the exact user-scoped MCP URL:
 
 ```text
-https://mcp-dev.example.com/user01/<43-character-base64url-route-id>
+https://mcp-dev.example.com/mcp/user01/<43-character-base64url-route-id>
 ```
 
 The route ID is random and stable for that enrollment. It is a routing
 identifier, not a secret, OAuth session ID, device key or access token.
 It rotates when the device is revoked and re-enrolled. The legacy
 Python/ngrok launcher is not a scoped OAuth client.
+
+Hosted Desktop requests routeVersion 2 during enrollment. Upgrade the relay
+and Nginx before enrolling new devices. Older clients that omit routeVersion
+continue to receive legacy /user-id/route-id URLs; existing enrollments retain
+their exact stored scope, metadata, OAuth audience and token ledger. There
+is no redirect or alternate alias for either format. To migrate an enrolled
+device, explicitly revoke it, forget the local enrollment, and enroll again;
+then reconnect OAuth clients using the newly issued URL. A pre-v2 server
+may return a legacy URL to a new Desktop, which is displayed as such.
+
+New scopes use a scope-specific private backend OAuth audience. Both public
+discovery paths include the full enrollment scope (for example
+/.well-known/oauth-protected-resource/mcp/user01/route-id). Reserved
+managed/compatibility profiles cannot request v2. Do not roll back to a relay
+version without v2 routing while v2 devices remain enrolled.
 
 OAuth issuer, resource and RFC 8414/9728 metadata URLs are scoped to
 the enrollment. The native gateway validates/rewrites the resource

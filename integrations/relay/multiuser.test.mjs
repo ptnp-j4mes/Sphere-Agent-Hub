@@ -81,9 +81,12 @@ async function fixture(t, options = {}) {
     for (const f of resources.reverse()) await f();
     await fs.rm(folder, { recursive: true, force: true });
   });
-  const enroll = async (user) => {
+  const enroll = async (user, routeVersion) => {
     const code = await issueUser(state, host, user);
-    const r = await call(relay.port, "/device/pair", { method: "POST", body: { code } });
+    const r = await call(relay.port, "/device/pair", {
+      method: "POST",
+      body: { code, ...(routeVersion === undefined ? {} : { routeVersion }) },
+    });
     assert.equal(r.status, 200);
     assert.equal(
       (await call(relay.port, "/device/pair", { method: "POST", body: { code } })).status,
@@ -135,10 +138,12 @@ test("SQLite enrollments are one-use, scoped, hash-only, durable and independent
   assert.equal(scopedRoute("POST", a.scope + "?token=x"), null);
   assert.deepEqual(scopedRoute("POST", next.scope), { scope: next.scope, path: "/mcp" });
 });
-test("two concurrent native gateways publish separate OAuth resources and reject cross-tenant bearer and resource", async (t) => {
+test("legacy and v2 native gateways coexist with separate OAuth audiences and reject cross-tenant bearer and resource", async (t) => {
   const f = await fixture(t);
   const a = await f.enroll("user01"),
-    b = await f.enroll("user02");
+    b = await f.enroll("user02", 2);
+  assert.match(b.scope, /^\/mcp\/user02\/[A-Za-z0-9_-]{43}$/);
+  const privateOrigins = new Set();
   const tokens = { user01: secret(), user02: secret() };
   let callsA = 0,
     callsB = 0;
@@ -148,17 +153,19 @@ test("two concurrent native gateways publish separate OAuth resources and reject
       let data = "";
       for await (const chunk of req) data += chunk;
       let answer;
+      const privateOrigin = "https://" + req.headers.host;
+      privateOrigins.add(privateOrigin);
       if (req.url === "/.well-known/oauth-authorization-server")
         answer = {
-          issuer: origin,
-          authorization_endpoint: origin + "/oauth/mcp/authorize",
-          token_endpoint: origin + "/oauth/mcp/token",
-          registration_endpoint: origin + "/oauth/mcp/register",
+          issuer: privateOrigin,
+          authorization_endpoint: privateOrigin + "/oauth/mcp/authorize",
+          token_endpoint: privateOrigin + "/oauth/mcp/token",
+          registration_endpoint: privateOrigin + "/oauth/mcp/register",
         };
       else if (req.url.startsWith("/.well-known/oauth-protected-resource"))
-        answer = { resource: origin + "/mcp", authorization_servers: [origin] };
+        answer = { resource: privateOrigin + "/mcp", authorization_servers: [privateOrigin] };
       else if (req.url === "/oauth/mcp/token") {
-        assert.equal(new URLSearchParams(data).get("resource"), origin + "/mcp");
+        assert.equal(new URLSearchParams(data).get("resource"), privateOrigin + "/mcp");
         answer = { token_type: "Bearer", access_token: token, expires_in: 3600 };
       } else if (req.url === "/mcp") {
         if (user === "user01") callsA++;
@@ -196,6 +203,30 @@ test("two concurrent native gateways publish separate OAuth resources and reject
   );
   assert.equal(meta.issuer, urlsA.issuer);
   assert.equal(meta.token_endpoint, urlsA.issuer + "/oauth/mcp/token");
+  for (const endpoint of [
+    new URL(urlsB.authorizationMetadata).pathname,
+    b.scope + "/.well-known/oauth-authorization-server",
+  ]) {
+    const metadata = await call(f.relay.port, endpoint);
+    assert.equal(metadata.status, 200);
+    const doc = JSON.parse(metadata.text);
+    assert.equal(doc.issuer, urlsB.issuer);
+    assert.equal(doc.authorization_endpoint, urlsB.issuer + "/oauth/mcp/authorize");
+    assert.equal(doc.token_endpoint, urlsB.issuer + "/oauth/mcp/token");
+    assert.equal(doc.registration_endpoint, urlsB.issuer + "/oauth/mcp/register");
+  }
+  assert.ok(privateOrigins.has(origin));
+  assert.ok(
+    [...privateOrigins].some((url) => /^https:\/\/[a-f0-9]{32}\.t3-mcp\.invalid$/.test(url)),
+  );
+  assert.equal(
+    (await call(f.relay.port, b.scope)).headers["www-authenticate"],
+    'Bearer resource_metadata="' + urlsB.metadata + '"',
+  );
+  // Route versions are distinct enrollments, not aliases or HTTP redirects.
+  assert.equal((await call(f.relay.port, "/mcp" + a.scope)).status, 404);
+  assert.equal((await call(f.relay.port, b.scope.slice(4))).status, 404);
+  assert.equal((await call(f.relay.port, b.scope + "/oauth/mcp/decision")).status, 404);
   assert.equal(
     (await call(f.relay.port, a.scope)).headers["www-authenticate"],
     'Bearer resource_metadata="' + urlsA.metadata + '"',
@@ -217,6 +248,8 @@ test("two concurrent native gateways publish separate OAuth resources and reject
     });
   assert.equal((await grant(a.scope, urlsA.resource, "unsupported-proof")).status, 400);
   assert.equal((await grant(a.scope, urlsB.resource)).status, 400);
+  assert.equal((await grant(b.scope, urlsA.resource)).status, 400);
+  assert.equal((await grant(b.scope, origin + b.scope.slice(4))).status, 400);
   assert.equal((await grant(a.scope, urlsA.resource)).status, 200);
   assert.equal((await grant(b.scope, urlsB.resource)).status, 200);
   const invoke = (scope, token) =>
@@ -227,6 +260,8 @@ test("two concurrent native gateways publish separate OAuth resources and reject
     });
   assert.equal((await invoke(b.scope, tokens.user01)).status, 401);
   assert.equal((await invoke(a.scope, tokens.user02)).status, 401);
+  assert.equal((await invoke("/mcp" + a.scope, tokens.user01)).status, 404);
+  assert.equal((await invoke(b.scope.slice(4), tokens.user02)).status, 404);
   assert.equal(callsA, 0);
   assert.equal(callsB, 0);
   const results = await Promise.all(
@@ -361,7 +396,7 @@ test("a concurrent burst cannot race the per-tenant admission limit", async (t) 
 
 test("P2 refresh admission stays scoped, hash-only and durable across gateway restart", async (t) => {
   const f = await fixture(t);
-  const a = await f.enroll("user01"),
+  const a = await f.enroll("user01", 2),
     b = await f.enroll("user02");
   const first = {
     token_type: "Bearer",
@@ -382,7 +417,7 @@ test("P2 refresh admission stays scoped, hash-only and durable across gateway re
     }
     if (req.url === "/oauth/mcp/token" && fields.get("grant_type") === "refresh_token") {
       refreshCalls++;
-      assert.equal(fields.get("resource"), origin + "/mcp");
+      assert.equal(fields.get("resource"), "https://" + req.headers.host + "/mcp");
       assert.equal(fields.get("refresh_token"), first.refresh_token);
       res.writeHead(200, { "content-type": "application/json" });
       return res.end(JSON.stringify(second));
@@ -462,4 +497,68 @@ test("P2 refresh admission stays scoped, hash-only and durable across gateway re
   // Old hashes stay available for backend replay detection.
   assert.equal((await refresh(ga, a)).status, 200);
   assert.equal(refreshCalls, 2);
+});
+
+test("v2 enrollment is negotiated, one-use and reserved profiles cannot take canonical tenant routes", async (t) => {
+  const f = await fixture(t);
+  const code = await issueUser(f.state, host, "user03");
+  const pair = (routeVersion) =>
+    call(f.relay.port, "/device/pair", {
+      method: "POST",
+      body: { code, routeVersion },
+    });
+  for (const invalid of [0, 3, "2", null]) assert.equal((await pair(invalid)).status, 400);
+  const good = await pair(2);
+  assert.equal(good.status, 200);
+  const d = JSON.parse(good.text);
+  assert.match(d.scope, /^\/mcp\/user03\/[A-Za-z0-9_-]{43}$/);
+  assert.equal((await authenticateUser(f.state, host, d.key)).scope, d.scope);
+  assert.equal((await pair(2)).status, 403);
+  assert.equal((await pair(1)).status, 403);
+  const reserved = await issueUser(f.state, host, "native-root-v1");
+  assert.equal(
+    (
+      await call(f.relay.port, "/device/pair", {
+        method: "POST",
+        body: { code: reserved, routeVersion: 2 },
+      })
+    ).status,
+    403,
+  );
+  const legacy = await call(f.relay.port, "/device/pair", {
+    method: "POST",
+    body: { code: reserved },
+  });
+  assert.equal(legacy.status, 200);
+  assert.match(JSON.parse(legacy.text).scope, /^\/native-root-v1\//);
+  const id = "a".repeat(43);
+  const resource = "/mcp/user03/" + id;
+  for (const invalid of [
+    "/mcp/native-root-v1/" + id,
+    "/mcp/desktop01/" + id,
+    "/mcp/user03/" + id + "/mcp",
+    resource + "?token=foo",
+    resource + "/oauth/mcp/decision",
+    "/mcp/user03/%61" + id.slice(1),
+    "/mcp//user03/" + id,
+    resource + "/../token",
+    resource + "/",
+  ])
+    assert.equal(scopedRoute("GET", invalid), null, invalid);
+  assert.deepEqual(scopedRoute("POST", resource), { scope: resource, path: "/mcp" });
+  assert.deepEqual(scopedRoute("GET", "/.well-known/oauth-protected-resource" + resource), {
+    scope: resource,
+    path: "/.well-known/oauth-protected-resource/mcp",
+  });
+  assert.equal(scopedRoute("POST", resource + "/.well-known/oauth-authorization-server"), null);
+  assert.deepEqual(scopedRoute("GET", resource + "/oauth/mcp/authorize?state=x"), {
+    scope: resource,
+    path: "/oauth/mcp/authorize?state=x",
+  });
+  const oldMcpUser = await f.enroll("mcp");
+  assert.match(oldMcpUser.scope, /^\/mcp\/[A-Za-z0-9_-]{43}$/);
+  assert.deepEqual(scopedRoute("POST", oldMcpUser.scope), {
+    scope: oldMcpUser.scope,
+    path: "/mcp",
+  });
 });
