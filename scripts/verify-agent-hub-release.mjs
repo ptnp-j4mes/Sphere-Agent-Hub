@@ -27,8 +27,8 @@ await regularFile(manifestPath);
 const manifest = load(await NodeFSP.readFile(manifestPath, "utf8"));
 NodeAssert.equal(manifest.version, version);
 NodeAssert.ok(Array.isArray(manifest.files));
-const zip = "T3-Agent-Hub-" + version + "-arm64.zip";
-const dmg = "T3-Agent-Hub-" + version + "-arm64.dmg";
+const zip = "Sphere-Agent-Hub-" + version + "-arm64.zip";
+const dmg = "Sphere-Agent-Hub-" + version + "-arm64.dmg";
 const expected = new Set([zip, dmg]);
 const seen = new Map();
 for (const file of manifest.files) {

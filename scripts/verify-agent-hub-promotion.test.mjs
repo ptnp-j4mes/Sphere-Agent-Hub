@@ -8,7 +8,7 @@ import * as NodeURL from "node:url";
 import * as NodeCrypto from "node:crypto";
 const tag = "v0.0.45-agenthub.20261207.10",
   sha = "a".repeat(40),
-  name = "T3-Agent-Hub-" + tag.slice(1) + "-arm64";
+  name = "Sphere-Agent-Hub-" + tag.slice(1) + "-arm64";
 const script = NodeURL.fileURLToPath(new URL("./verify-agent-hub-promotion.mjs", import.meta.url));
 async function fixture(t) {
   const dir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-p8-promote-"));

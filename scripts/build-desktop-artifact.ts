@@ -493,7 +493,7 @@ export class DesktopIconSourceMissingError extends Schema.TaggedError<DesktopIco
 export class DesktopDmgBackgroundSourceMissingError extends Schema.TaggedError<DesktopDmgBackgroundSourceMissingError>()(
   "DesktopDmgBackgroundSourceMissingError",
   {
-    channel: Schema.Literals(["latest", "nightly"]),
+    channel: Schema.Literals(["latest", "nightly", "agenthub"]),
     sourcePath: Schema.String,
   },
 ) {
@@ -2517,7 +2517,7 @@ function stageMacIcons(
 
 export const stageDesktopDmgBackground = Effect.fn("stageDesktopDmgBackground")(function* (
   stageResourcesDir: string,
-  channel: "latest" | "nightly",
+  channel: "latest" | "nightly" | "agenthub",
   verbose: boolean,
 ) {
   const fs = yield* FileSystem.FileSystem;
@@ -2743,6 +2743,12 @@ export function resolveDesktopUpdateChannel(version: string): "latest" | "nightl
   return /-nightly\.\d{8}\.\d+$/.test(version) ? "nightly" : "latest";
 }
 
+export function resolveDesktopDmgBackgroundChannel(
+  version: string,
+): "latest" | "nightly" | "agenthub" {
+  return version.includes("-agenthub.") ? "agenthub" : resolveDesktopUpdateChannel(version);
+}
+
 // Pull request builds (`-pr.<n>.`) and the maintainers' preview train
 // (`-preview.<date>.<run>`) are downloaded by hand and never through an
 // updater. Building them without a publish config means electron-builder
@@ -2804,7 +2810,7 @@ export function resolvePackageManagerUserAgent(packageManager: string): string {
 }
 
 export function resolveDesktopProductName(version: string): string {
-  if (version.includes("-agenthub.")) return "T3 Agent Hub";
+  if (version.includes("-agenthub.")) return "Sphere Agent Hub";
   return resolveDesktopUpdateChannel(version) === "nightly"
     ? "T3 Code (Nightly)"
     : (desktopPackageJson.productName ?? "T3 Code");
@@ -2833,7 +2839,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     appId: version.includes("-agenthub.") ? "local.t3.agenthub" : DESKTOP_APP_ID,
     productName: resolveDesktopProductName(version),
     artifactName: version.includes("-agenthub.")
-      ? "T3-Agent-Hub-${version}-${arch}.${ext}"
+      ? "Sphere-Agent-Hub-${version}-${arch}.${ext}"
       : "T3-Code-${version}-${arch}.${ext}",
     electronLanguages: [...DESKTOP_ELECTRON_LANGUAGES],
     files: [
@@ -2865,6 +2871,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     ],
   };
   const updateChannel = resolveDesktopUpdateChannel(version);
+  const dmgBackgroundChannel = resolveDesktopDmgBackgroundChannel(version);
   if (version.includes("-agenthub.")) {
     const repository = yield* Config.String("T3_AGENT_HUB_UPDATE_REPOSITORY").pipe(Config.option);
     const publish = yield* Effect.try({
@@ -2900,9 +2907,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       icon: "icon.icns",
       category: "public.app-category.developer-tools",
       extendInfo: {
-        ...(version.includes("-agenthub.")
-          ? { CFBundleDisplayName: "SAH : Sphere Agent Hub" }
-          : {}),
+        ...(version.includes("-agenthub.") ? { CFBundleDisplayName: "Sphere Agent Hub" } : {}),
         // macOS 26 offers Messages/Mail codes in every text field unless opted out.
         NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac: true,
         NSLocalNetworkUsageDescription:
@@ -2951,7 +2956,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       // DMG window backgrounds by volume name, so reusing a generic name can
       // make a newly built background look unchanged during testing.
       title: `${resolveDesktopProductName(version)} ${version} Installer`,
-      background: `dmg/dmg-background-${updateChannel}.png`,
+      background: `dmg/dmg-background-${dmgBackgroundChannel}.png`,
       window: {
         width: 640,
         // The DMG backend derives bounds from the image, including Finder's
@@ -3833,7 +3838,7 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
   if (options.platform === "mac" && options.target === "dmg") {
     yield* stageDesktopDmgBackground(
       stageResourcesDir,
-      resolveDesktopUpdateChannel(appVersion),
+      resolveDesktopDmgBackgroundChannel(appVersion),
       options.verbose,
     );
   }

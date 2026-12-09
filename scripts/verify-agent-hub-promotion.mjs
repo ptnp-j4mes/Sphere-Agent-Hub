@@ -50,7 +50,7 @@ if (meta.latestTag !== null) {
     "Candidate must be newer than the current update feed",
   );
 }
-const stem = "T3-Agent-Hub-" + meta.tag.slice(1) + "-arm64";
+const stem = "Sphere-Agent-Hub-" + meta.tag.slice(1) + "-arm64";
 const required = [
   stem + ".zip",
   stem + ".dmg",

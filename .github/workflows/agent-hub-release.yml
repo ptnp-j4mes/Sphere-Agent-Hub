@@ -115,8 +115,8 @@ jobs:
           set -euo pipefail
           version="${GITHUB_REF_NAME#v}"
           directory="$RUNNER_TEMP/agent-hub-release"
-          zip="$directory/T3-Agent-Hub-$version-arm64.zip"
-          dmg="$directory/T3-Agent-Hub-$version-arm64.dmg"
+          zip="$directory/Sphere-Agent-Hub-$version-arm64.zip"
+          dmg="$directory/Sphere-Agent-Hub-$version-arm64.dmg"
           node scripts/verify-agent-hub-release.mjs "$directory" "$version" "$GITHUB_REPOSITORY"
           hdiutil verify "$dmg"
           extracted="$(mktemp -d "$RUNNER_TEMP/agent-hub-verification.XXXXXX")"
@@ -129,7 +129,7 @@ jobs:
           }
           trap cleanup EXIT
           ditto -x -k "$zip" "$extracted"
-          app="$extracted/T3 Agent Hub.app"
+          app="$extracted/Sphere Agent Hub.app"
           [[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Contents/Info.plist")" == local.t3.agenthub ]]
           [[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")" == "$version" ]]
           codesign --verify --deep --strict "$app"
@@ -139,7 +139,7 @@ jobs:
           node scripts/verify-agent-hub-release.mjs "$directory" "$version" "$GITHUB_REPOSITORY" "$app/Contents/Resources/app-update.yml"
           hdiutil attach -readonly -nobrowse -mountpoint "$mounted" "$dmg"
           attached=1
-          dmg_app="$mounted/T3 Agent Hub.app"
+          dmg_app="$mounted/Sphere Agent Hub.app"
           [[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$dmg_app/Contents/Info.plist")" == local.t3.agenthub ]]
           [[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$dmg_app/Contents/Info.plist")" == "$version" ]]
           codesign --verify --deep --strict "$dmg_app"
@@ -153,13 +153,13 @@ jobs:
           T3_AGENT_HUB_TEST_APP="$app" T3_SCOPED_RELAY=1 python3 integrations/harness/mcp-smoke.py
           printf '%s\n' "$GITHUB_SHA" > "$directory/RELEASE-COMMIT"
           printf '%s:%s\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > "$directory/RELEASE-RUN"
-          (cd "$directory" && shasum -a 256 "T3-Agent-Hub-$version-arm64.dmg" "T3-Agent-Hub-$version-arm64.zip" "T3-Agent-Hub-$version-arm64.dmg.blockmap" "T3-Agent-Hub-$version-arm64.zip.blockmap" latest-mac.yml RELEASE-COMMIT RELEASE-RUN > SHA256SUMS)
+          (cd "$directory" && shasum -a 256 "Sphere-Agent-Hub-$version-arm64.dmg" "Sphere-Agent-Hub-$version-arm64.zip" "Sphere-Agent-Hub-$version-arm64.dmg.blockmap" "Sphere-Agent-Hub-$version-arm64.zip.blockmap" latest-mac.yml RELEASE-COMMIT RELEASE-RUN > SHA256SUMS)
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: verified-agent-hub-release-${{ github.run_attempt }}
           path: |
-            ${{ runner.temp }}/agent-hub-release/T3-Agent-Hub-*-arm64.dmg
-            ${{ runner.temp }}/agent-hub-release/T3-Agent-Hub-*-arm64.zip
+            ${{ runner.temp }}/agent-hub-release/Sphere-Agent-Hub-*-arm64.dmg
+            ${{ runner.temp }}/agent-hub-release/Sphere-Agent-Hub-*-arm64.zip
             ${{ runner.temp }}/agent-hub-release/*.blockmap
             ${{ runner.temp }}/agent-hub-release/latest-mac.yml
             ${{ runner.temp }}/agent-hub-release/RELEASE-COMMIT
@@ -189,8 +189,8 @@ jobs:
           [[ "$(gh repo view "$GITHUB_REPOSITORY" --json visibility --jq .visibility)" == PUBLIC ]]
           version="${GITHUB_REF_NAME#v}"
           test -f "release/latest-mac.yml"
-          test -f "release/T3-Agent-Hub-$version-arm64.zip"
-          test -f "release/T3-Agent-Hub-$version-arm64.dmg"
+          test -f "release/Sphere-Agent-Hub-$version-arm64.zip"
+          test -f "release/Sphere-Agent-Hub-$version-arm64.dmg"
           [[ "$(cat release/RELEASE-COMMIT)" == "$GITHUB_SHA" ]]
           [[ "$(cat release/RELEASE-RUN)" == "$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT" ]]
           (cd release && sha256sum -c SHA256SUMS)
@@ -199,5 +199,5 @@ jobs:
             echo "::error::Release tag already exists; inspect it before retrying."
             exit 1
           fi
-          gh release create "$GITHUB_REF_NAME" release/* --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "SAH : Sphere Agent Hub $version" --generate-notes
+          gh release create "$GITHUB_REF_NAME" release/* --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "Sphere Agent Hub $version" --generate-notes
           echo "Candidate draft prepared; production promotion is a separate reviewed workflow." >> "$GITHUB_STEP_SUMMARY"
