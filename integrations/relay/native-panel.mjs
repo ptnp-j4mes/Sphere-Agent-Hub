@@ -8,23 +8,28 @@ export function createNativePanel(options) {
   const runtime = createProfileRuntime(options);
   let window = null,
     disposed = false,
-    registered = false;
-  const getController = () => runtime.controller("native");
+    registered = false,
+    windowProfile = "hosted";
   const url = pathToFileURL(path.join(here, "remote-panel.html")).href;
   async function initialize() {
     if (disposed) return;
     await runtime.initialize();
   }
-  async function open() {
+  async function open(profile = "hosted") {
     if (disposed) throw new Error("Remote panel is shutting down");
-    await getController();
+    if (!["native", "hosted"].includes(profile)) throw Error("Unsupported relay panel profile");
+    await runtime.controller(profile);
     if (window && !window.isDestroyed()) {
-      window.show();
-      window.focus();
-      return;
+      if (windowProfile === profile) {
+        window.show();
+        window.focus();
+        return;
+      }
+      window.destroy();
     }
+    windowProfile = profile;
     window = new BrowserWindow({
-      title: "T3 Agent Hub - Dev Relay",
+      title: "Sphere Agent Hub - Dev Relay",
       width: 640,
       height: 720,
       minWidth: 500,
@@ -59,12 +64,13 @@ export function createNativePanel(options) {
           disposed
         )
           throw new Error("Unauthorized remote panel");
-        if (runtime.isManaged() && !["status", "copy-url", "create-code"].includes(action))
+        const profile = windowProfile;
+        const managed = profile === "native" && runtime.isManaged();
+        if (managed && !["status", "copy-url", "create-code"].includes(action))
           return { ok: false, message: "Manage the app-owned relay in Settings → Connections." };
-        const c = await getController();
+        const c = await runtime.controller(profile);
         try {
-          if (action === "status")
-            return { ok: true, state: { ...c.state(), managed: runtime.isManaged() } };
+          if (action === "status") return { ok: true, state: { ...c.state(), managed, profile } };
           if (action === "pair") await c.pair({ host: input?.host, code: input?.code });
           else if (action === "start") await c.start();
           else if (action === "stop") await c.stop();
@@ -101,14 +107,14 @@ export function createNativePanel(options) {
             if (value) clipboard.writeText(value);
           } else if (action === "create-code") {
             const result = await c.createOAuthCode(input?.access);
-            return { ok: true, state: c.state(), approval: result };
+            return { ok: true, state: { ...c.state(), managed, profile }, approval: result };
           } else throw new Error("Unsupported operation");
-          return { ok: true, state: c.state() };
+          return { ok: true, state: { ...c.state(), managed, profile } };
         } catch {
           // No transport errors or credential values are reflected to the renderer.
           return {
             ok: false,
-            state: c.state(),
+            state: { ...c.state(), managed, profile },
             message:
               "Operation refused or unavailable. Check the Dev hostname, enrollment and local T3 backend.",
           };

@@ -2,6 +2,7 @@ import type { IpcMainInvokeEvent, WebContents } from "electron";
 import * as NodeURL from "node:url";
 
 type McpClientProfile =
+  | "hosted"
   | "native"
   | "gemini"
   | "grouped"
@@ -19,7 +20,7 @@ interface NativeRemoteOptions {
   readonly configureToolGroups?: (selected: string[]) => Promise<void>;
   readonly startManagedRelay?: (host: string) => Promise<void>;
   readonly stopManagedRelay?: () => Promise<void>;
-  readonly openNativeRelay?: () => Promise<void>;
+  readonly openNativeRelay?: (profile?: "hosted" | "native") => Promise<void>;
   readonly createNativeOAuthCode?: (
     access: "read-only" | "approval-required" | "full-access",
     profile?: McpClientProfile,
@@ -187,7 +188,7 @@ function harness(): Promise<NativeRemotePanel> {
           if (!stop) throw Error("Managed relay unavailable");
           await stop();
         },
-        openNativeRelay: async () => (await remote()).open(),
+        openNativeRelay: async (profile) => (await remote()).open(profile),
         createNativeOAuthCode: async (access, profile) => {
           const issue = (await remote()).createOAuthCode;
           if (!issue) throw Error("Native MCP pairing unavailable.");

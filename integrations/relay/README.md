@@ -204,13 +204,28 @@ device. The updated native Remote > Dev Relay panel accepts the same
 hostname and code, and displays the exact user-scoped MCP URL:
 
 ```text
-https://mcp-dev.example.com/user01/<43-character-base64url-route-id>
+https://mcp-dev.example.com/mcp/user01/<43-character-base64url-route-id>
 ```
 
 The route ID is random and stable for that enrollment. It is a routing
 identifier, not a secret, OAuth session ID, device key or access token.
 It rotates when the device is revoked and re-enrolled. The legacy
 Python/ngrok launcher is not a scoped OAuth client.
+
+Hosted Desktop requests routeVersion 2 during enrollment. Upgrade the relay
+and Nginx before enrolling new devices. Older clients that omit routeVersion
+continue to receive legacy /user-id/route-id URLs; existing enrollments retain
+their exact stored scope, metadata, OAuth audience and token ledger. There
+is no redirect or alternate alias for either format. To migrate an enrolled
+device, explicitly revoke it, forget the local enrollment, and enroll again;
+then reconnect OAuth clients using the newly issued URL. A pre-v2 server
+may return a legacy URL to a new Desktop, which is displayed as such.
+
+New scopes use a scope-specific private backend OAuth audience. Both public
+discovery paths include the full enrollment scope (for example
+/.well-known/oauth-protected-resource/mcp/user01/route-id). Reserved
+managed/compatibility profiles cannot request v2. Do not roll back to a relay
+version without v2 routing while v2 devices remain enrolled.
 
 OAuth issuer, resource and RFC 8414/9728 metadata URLs are scoped to
 the enrollment. The native gateway validates/rewrites the resource
@@ -261,8 +276,25 @@ automatically.
 
 ## Pair MCP clients in desktop Settings
 
-Open **Settings → Connections → MCP Pairing**.
-Use **Open Dev Relay** to enroll/start the Native Relay and copy its URL.
+Open **Settings → Connections → MCP Pairing**. **SAH Hosted Relay** is the
+primary connection mode. The initial hostname is `dev-mcp.biccorp.com`; use
+**Open Access Portal** to sign in through your browser, create a dedicated
+user enrollment code, and use **Pair hosted device** to enter the MCP hostname
+and code in the trusted local panel. Click Start remote there, and explicitly
+opt in to starting automatically with the app if desired. Copy the actual
+scoped URL issued by the relay after enrollment. Hosted mode uses its own
+private `relay-hosted` device credentials and OAuth ledger, not the managed
+ngrok profiles. Existing legacy device credentials are not silently migrated
+or revoked. If an older enrollment occupies your portal account, revoke it
+through the portal before enrolling again, or keep using its legacy profile.
+
+**Local ngrok relay (alternative)** retains the six existing managed profiles
+and custom copy URL preferences. Switching the Settings view alone does not
+start or stop either relay. Hosted mode currently exposes the dedicated scoped
+Native Full profile with read-only or supervised OAuth, not shared short or
+static Gemini routes. These modes do not extend OAuth/workspace permissions.
+
+Use the local relay panel to enroll/start the hosted device and copy its URL.
 Begin OAuth sign-in in ChatGPT or Gemini. The settings panel shows a pending
 approval; select Read only or Supervised, click **Create pairing code** and
 confirm locally. Copy the one-time code into the local approval page. It

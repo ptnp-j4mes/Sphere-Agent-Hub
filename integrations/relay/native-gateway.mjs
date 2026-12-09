@@ -26,6 +26,7 @@ import {
   route,
   publicUrls,
   publishedScope,
+  canonicalTenantScope,
   hostedRootScope,
   filterHeaders,
   MAX_BODY,
@@ -336,7 +337,11 @@ export async function createNativeGateway({
   // refresh credential or bearer cannot be exchanged on the native route.
   // This name is never resolved on the network and never advertised publicly.
   const backendHost =
-    rootPublic || grouped || profile === "gemini-v2" || scope.startsWith("/native-root-v1/")
+    rootPublic ||
+    grouped ||
+    profile === "gemini-v2" ||
+    scope.startsWith("/native-root-v1/") ||
+    canonicalTenantScope(scope)
       ? NodeCrypto.createHash("sha256")
           .update(host + "\0" + scope)
           .digest("hex")

@@ -9,8 +9,10 @@ import { probePublicMcp } from "./ops-public-probe.mjs";
 import { publicUrls } from "./protocol.mjs";
 const host = "mcp-dev.example.com",
   origin = "https://" + host;
-const file = "/app/state/tls-fixture.json";
 const mode = process.argv[2];
+const v2 = mode === "pair-v2" || mode === "resume-v2";
+const pairing = mode === "pair" || mode === "pair-v2";
+const file = v2 ? "/app/state/tls-fixture-v2.json" : "/app/state/tls-fixture.json";
 const call = async (path, init) =>
   fetch(origin + path, { redirect: "manual", signal: AbortSignal.timeout(10000), ...init });
 const get = async (path, init) => {
@@ -18,7 +20,7 @@ const get = async (path, init) => {
   return { status: response.status, headers: response.headers, text: await response.text() };
 };
 let credential;
-if (mode === "pair") {
+if (pairing) {
   let data = "";
   for await (const chunk of process.stdin) data += chunk.toString();
   const code = data.trim().split("\n").at(-1);
@@ -26,7 +28,7 @@ if (mode === "pair") {
   const result = await get("/device/pair", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ code }),
+    body: JSON.stringify({ code, ...(v2 ? { routeVersion: 2 } : {}) }),
   });
   NodeAssert.equal(result.status, 200);
   credential = JSON.parse(result.text);
@@ -42,7 +44,10 @@ if (mode === "pair") {
     403,
   );
 } else credential = JSON.parse(await NodeFSP.readFile(file, "utf8"));
-NodeAssert.match(credential.scope, /^\/p8fixture\/[A-Za-z0-9_-]{43}$/);
+NodeAssert.match(
+  credential.scope,
+  v2 ? /^\/mcp\/p8fixturev2\/[A-Za-z0-9_-]{43}$/ : /^\/p8fixture\/[A-Za-z0-9_-]{43}$/,
+);
 const untrusted = await new Promise((resolve) => {
   const req = NodeHttps.get(origin + credential.scope, { ca: [] }, (res) => {
     res.resume();
@@ -118,8 +123,8 @@ try {
   NodeAssert.equal(wrongHost, 421, "Unexpected Host must be rejected by ingress");
   NodeAssert.equal(forwarded, before);
   const root = await get("/");
-  NodeAssert.equal(root.status, mode === "pair" ? 303 : 404);
-  if (mode === "pair") {
+  NodeAssert.equal(root.status, pairing ? 303 : 404);
+  if (pairing) {
     NodeAssert.equal(root.headers.get("location"), "https://access-dev.example.com/portal/login");
     NodeAssert.equal(root.headers.get("set-cookie"), null);
     NodeAssert.equal(root.headers.get("cache-control"), "no-store");
@@ -136,6 +141,9 @@ try {
   ]) {
     NodeAssert.equal((await get(path)).status, 404);
   }
+  const alternate = v2 ? credential.scope.slice(4) : "/mcp" + credential.scope;
+  NodeAssert.equal((await get(alternate)).status, 404);
+  NodeAssert.equal((await get("/.well-known/oauth-protected-resource" + alternate)).status, 404);
   const unauthorized = await get(credential.scope);
   NodeAssert.equal(unauthorized.status, 401);
   const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" });
@@ -152,6 +160,9 @@ try {
   });
   NodeAssert.equal(metadata.status, 200);
   NodeAssert.equal(JSON.parse(metadata.text).path, "/.well-known/oauth-protected-resource/mcp");
+  const suffixMetadata = await get(credential.scope + "/.well-known/oauth-authorization-server");
+  NodeAssert.equal(suffixMetadata.status, 200);
+  NodeAssert.equal(JSON.parse(suffixMetadata.text).issuer, urls.issuer);
   const probe = await probePublicMcp(host, credential.scope);
   NodeAssert.equal(probe.status, "ok");
   NodeAssert.equal(probe.authenticatedMcpVerified, false);

@@ -5,7 +5,15 @@ import { open, lstat } from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { privateState } from "./registry.mjs";
-import { domain, digest, secret, validSecret, tenantScope } from "./protocol.mjs";
+import {
+  domain,
+  digest,
+  secret,
+  validSecret,
+  tenantScope,
+  tenantRoute,
+  dedicatedTenantUser,
+} from "./protocol.mjs";
 const USER = /^[a-z][a-z0-9_-]{0,31}$/;
 function userName(value) {
   if (typeof value !== "string" || !USER.test(value))
@@ -96,19 +104,23 @@ export async function issueUser(folder, host, user) {
     }),
   );
 }
-export async function enrollUser(folder, host, code) {
+export async function enrollUser(folder, host, code, routeVersion = 1) {
   host = domain(host);
-  if (!validSecret(code)) return null;
+  if (!validSecret(code) || ![1, 2].includes(routeVersion)) return null;
   return use(folder, (db) =>
     transaction(db, () => {
       const row = db
         .prepare("SELECT user_id FROM enrollment WHERE host=? AND code_hash=? AND expires>?")
         .get(host, digest(code), Date.now());
-      if (!row || db.prepare("SELECT id FROM devices WHERE user_id=?").get(row.user_id))
+      if (
+        !row ||
+        (routeVersion === 2 && !dedicatedTenantUser(row.user_id)) ||
+        db.prepare("SELECT id FROM devices WHERE user_id=?").get(row.user_id)
+      )
         return null;
       const id = randomUUID(),
         key = secret(),
-        scope = tenantScope("/" + row.user_id + "/" + secret());
+        scope = tenantRoute(row.user_id, secret(), routeVersion);
       db.prepare("INSERT INTO devices VALUES(?,?,?,?,?,?)").run(
         row.user_id,
         id,
@@ -165,7 +177,7 @@ export async function listUsers(folder) {
 export async function adoptLocalDevice(folder, host, credential) {
   host = domain(host);
   const scope = tenantScope(credential?.scope);
-  const user = userName(scope.split("/")[1]);
+  const user = userName(scope.split("/").at(-2));
   if (
     credential.host !== host ||
     !validSecret(credential.key) ||

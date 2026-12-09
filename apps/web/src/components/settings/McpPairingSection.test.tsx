@@ -49,6 +49,13 @@ vi.mock("../ui/input", () => ({
   Input: (props: Record<string, unknown>) => <input {...props} />,
 }));
 let renderer: ReactTestRenderer;
+async function useNgrok() {
+  await act(async () =>
+    renderer.root
+      .findByProps({ "aria-label": "MCP connection mode" })
+      .props.onChange({ target: { value: "ngrok" } }),
+  );
+}
 beforeEach(() => vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true));
 afterEach(async () => {
   await act(() => renderer?.unmount());
@@ -73,6 +80,7 @@ it("does not mint a code until the relay has a pending approval; opens the real 
   await act(async () => {
     renderer = create(<McpPairingSection run={run} report={vi.fn()} />);
   });
+  await useNgrok();
   expect(button("Create pairing code").props.disabled).toBe(true);
   await act(async () => {
     await button("Open Dev Relay").props.onClick();
@@ -94,6 +102,7 @@ it("requests only the selected supervised scope, reveals an expiring code, copie
   await act(async () => {
     renderer = create(<McpPairingSection run={run} report={vi.fn()} />);
   });
+  await useNgrok();
   expect(
     renderer.root
       .findAllByProps({ "aria-label": "One-time pairing code" })
@@ -139,6 +148,7 @@ it("does not expose a code when native confirmation is cancelled", async () => {
   await act(async () => {
     renderer = create(<McpPairingSection run={run} report={vi.fn()} />);
   });
+  await useNgrok();
   await act(async () => {
     await button("Create pairing code").props.onClick();
   });
@@ -172,6 +182,7 @@ it("selects the Gemini profile and requests managed relay start from Connections
   await act(async () => {
     renderer = create(<McpPairingSection run={run} report={vi.fn()} />);
   });
+  await useNgrok();
   const profile = renderer.root.findByProps({ "aria-label": "MCP client profile" });
   await act(() => profile.props.onChange({ target: { value: "gemini" } }));
   expect(run).toHaveBeenCalledWith("manager", {
@@ -217,6 +228,7 @@ it("pairs the separate grouped profile without switching the existing Native end
   await act(async () => {
     renderer = create(<McpPairingSection run={run} report={vi.fn()} />);
   });
+  await useNgrok();
   await act(() =>
     renderer.root
       .findByProps({ "aria-label": "MCP client profile" })
@@ -255,6 +267,7 @@ it("keeps the v1 profile and pairs the versioned static Gemini v2 endpoint separ
   await act(async () => {
     renderer = create(<McpPairingSection run={run} report={vi.fn()} />);
   });
+  await useNgrok();
   const profile = renderer.root.findByProps({ "aria-label": "MCP client profile" });
   expect(renderer.root.findAllByType("option").some((o) => o.props.value === "gemini")).toBe(true);
   expect(renderer.root.findAllByType("option").some((o) => o.props.value === "gemini-v2")).toBe(
@@ -313,6 +326,7 @@ it("saves a validated custom copy URL per profile, persists it on remount, and r
   await act(async () => {
     renderer = create(<McpPairingSection run={run} report={report} />);
   });
+  await useNgrok();
   expect(field().props.value).toBe("https://fixture.example.com/mcp/native");
   expect(button("Save URL").props.disabled).toBe(true);
   for (const bad of [
@@ -337,6 +351,7 @@ it("saves a validated custom copy URL per profile, persists it on remount, and r
   await act(async () => {
     renderer = create(<McpPairingSection run={run} report={report} />);
   });
+  await useNgrok();
   expect(field().props.value).toBe("https://custom.example.com/mcp/native");
   await act(async () => button("Reset default").props.onClick());
   expect(field().props.value).toBe("https://fixture.example.com/mcp/native");
@@ -344,4 +359,95 @@ it("saves a validated custom copy URL per profile, persists it on remount, and r
   expect(run.mock.calls.every(([, input]) => input?.operation === "native-pairing-status")).toBe(
     true,
   );
+});
+
+it("defaults to Hosted Relay and never fabricates an unpaired MCP URL or starts ngrok", async () => {
+  const run = vi.fn(async (_action: string, input?: Record<string, unknown>) =>
+    input?.operation === "native-pairing-status"
+      ? { ok: true, data: { paired: false, phase: "stopped", pending: 0 } }
+      : { ok: true },
+  );
+  await act(async () => {
+    renderer = create(<McpPairingSection run={run} report={vi.fn()} />);
+  });
+  expect(renderer.root.findByProps({ "aria-label": "MCP connection mode" }).props.value).toBe(
+    "hosted",
+  );
+  expect(
+    renderer.root
+      .findAllByProps({ "aria-label": "Hosted relay hostname" })
+      .find((x) => x.type === "input")?.props.value,
+  ).toBe("dev-mcp.biccorp.com");
+  expect(
+    renderer.root
+      .findAllByProps({ "aria-label": "Profile MCP URL" })
+      .find((x) => x.type === "input")?.props.value,
+  ).toBe("");
+  expect(button("Start managed relay")).toBeUndefined();
+  expect(button("Save URL")).toBeUndefined();
+  expect(button("Copy MCP URL").props.disabled).toBe(true);
+  expect(button("Create pairing code").props.disabled).toBe(true);
+  await act(async () => button("Pair hosted device").props.onClick());
+  expect(run).toHaveBeenCalledWith("manager", {
+    operation: "native-pairing-open",
+    params: { profile: "hosted" },
+  });
+  expect(run).toHaveBeenCalledWith("manager", {
+    operation: "native-pairing-status",
+    params: { profile: "hosted" },
+  });
+});
+
+it("uses only the enrolled scoped Hosted URL and does not reuse a saved ngrok URL", async () => {
+  const hostedUrl = "https://dev-mcp.biccorp.com/mcp/user01/" + "a".repeat(43);
+  vi.stubGlobal("localStorage", { getItem: () => "https://old.ngrok-free.dev/mcp/native" });
+  const writeText = vi.fn(async () => {});
+  vi.stubGlobal("navigator", { clipboard: { writeText } });
+  const run = vi.fn(async (_action: string, input?: Record<string, unknown>) => {
+    if (input?.operation === "native-pairing-status")
+      return {
+        ok: true,
+        data: {
+          phase: "connected",
+          paired: true,
+          pending: 1,
+          host: "dev-mcp.biccorp.com",
+          mcpUrl: hostedUrl,
+          autoStart: true,
+        },
+      };
+    return {
+      ok: true,
+      data: { code: "hosted-fixture", expiresAt: new Date(Date.now() + 300000).toISOString() },
+    };
+  });
+  await act(async () => {
+    renderer = create(<McpPairingSection run={run} report={vi.fn()} />);
+  });
+  const field = renderer.root
+    .findAllByProps({ "aria-label": "Profile MCP URL" })
+    .find((x) => x.type === "input");
+  expect(field?.props.value).toBe(hostedUrl);
+  expect(field?.props.readOnly).toBe(true);
+  expect(renderer.root.findAllByType("option").some((x) => x.props.value === "full-access")).toBe(
+    false,
+  );
+  await act(async () => button("Copy MCP URL").props.onClick());
+  expect(writeText).toHaveBeenCalledWith(hostedUrl);
+  await act(async () => button("Create pairing code").props.onClick());
+  expect(run).toHaveBeenCalledWith("manager", {
+    operation: "native-pairing-code",
+    params: { profile: "hosted", access: "read-only" },
+  });
+  await useNgrok();
+  await act(async () =>
+    renderer.root
+      .findByProps({ "aria-label": "MCP connection mode" })
+      .props.onChange({ target: { value: "hosted" } }),
+  );
+  expect(
+    renderer.root
+      .findAllByProps({ "aria-label": "One-time pairing code" })
+      .filter((x) => x.type === "input"),
+  ).toHaveLength(0);
 });
