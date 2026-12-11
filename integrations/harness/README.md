@@ -39,7 +39,7 @@ file creation, multi-file editing, auto-repair or worker delegation. MCP
 Driven has separate supervised batch, project-command and native DC paths. Job artifacts and hashes
 persist in a private journal. Interrupted apply states are not retried
 automatically. Inspect the file and journal before creating a new job.
-This is not an OS-level sandbox or a production multi-tenant service.
+The offline command/DC sandbox described below limits child-process egress and writes. The complete service is not a production multi-tenant security boundary.
 
 ## Remote MCP
 
@@ -49,7 +49,7 @@ session must also have the corresponding OAuth access level in T3. Remote tools:
 t3_harness_request, t3_harness_get, t3_harness_list.
 They queue jobs and read only that client's status. Supervised access
 requires local approvals. MCP Driven Full Access automatically advances
-new eligible jobs and shares their results. Explicit workflows require no
+new eligible jobs and shares their results. External MCP operations always require separate local approval. Explicit workflows require no
 model; the optional native agent loop requires separate local model enablement.
 Revoke the grant to block new requests and status reads; also revoke the
 OAuth session in T3 when removing ChatGPT access. Profile changes invalidate
@@ -153,11 +153,56 @@ in Full Access.
 t3_commander_terminate_process requests cancellation of the owned running
 process group. Arbitrary host PIDs, interactive stdin and detached external
 processes are not managed by this finite command runner. Use the separately
-supervised native DC tools for interactive sessions. Commands execute with local OS privileges; an
-approved project script may access the filesystem or network. This is not
-an OS sandbox and the runner is T3-owned, not the complete DC TerminalManager.
+supervised native DC tools for interactive sessions. Both command paths use the
+offline execution boundary below. Network-dependent commands (including
+dependency downloads, Git fetch/pull/push and remote development servers)
+must be performed in a separately trusted host workflow. The runner is
+T3-owned, not the complete DC TerminalManager.
 The official Claude SDK remains an optional authenticated model runtime;
 MCP Driven never calls it. Existing export-folder DC recipes remain unchanged.
+
+## Agent Security Engine: offline execution boundary
+
+The policy is enforced at launch, not by instructions in a prompt or a
+string filter on shell commands. Finite commands and native DC workers
+start with private HOME, isolated environment and no unsandboxed fallback:
+
+- macOS: system sandbox-exec denies network operations and writes outside
+  the canonical workspace and private HOME; Git metadata/config and lock
+  paths are protected from writes. The trusted parent verifies owned DC
+  process identity and ancestry before termination.
+- Linux: requires system bubblewrap, with network and IPC namespaces,
+  read-only host filesystem, writable workspace and private HOME, and
+  read-only mounts for existing Git configuration metadata discovered
+  at the command cwd and its ancestors within the workspace.
+- Direct Git network commands and remote/config mutations are refused;
+  local inspection remains available. Git egress requiring credentials
+  must use a separately authorized trusted host workflow.
+- All external MCP requests, including those admitted during Full Access,
+  require exact local approval and separately reviewed result sharing.
+  The registry hash still binds the destination and tool. The automation
+  scheduler and recovery path cannot elevate these jobs to automatic.
+
+These are deliberately restrictive defaults. Builds and tests that depend
+on a live network, local server sockets, shared caches, or worktree metadata
+outside the workspace may fail. Provision dependencies outside the agent.
+No setting in a remote request can turn off the launch restrictions.
+
+Scope: this is an initial containment layer, not a complete DLP system.
+Host-readable secrets, IPC/proxy services, data disclosed to an authorized
+MCP client, other model/provider processes and locally trusted external
+MCP executables remain outside comprehensive isolation. Linux namespace
+support and packaged application behavior require platform regression
+verification; do not treat the Linux path as equivalent to the macOS
+sandbox until tested. A workspace must not contain trusted host policy or
+runtime state. Full tenant isolation, destination-specific outbound
+brokering, persistent kill-switch and sensitive-data controls remain
+separate work.
+
+Regression tests use only synthetic repositories, sentinel files and a
+local test listener:
+
+    node --test integrations/harness/agent-security.test.mjs
 
 ## Native Desktop Commander compatibility
 
@@ -205,10 +250,11 @@ It accepts at most 16 process handles and 16 search handles per worker.
 Old handles cannot be used with a new worker. Closing cannot guarantee
 termination of a program that explicitly escapes its process group.
 The policy rejects path escapes, symlinks, sensitive direct paths, hardlinked
-files, and stale reviewed write targets; it is not an OS sandbox. Shell
-commands, recursive search and document rendering can encounter restricted
-local data or access the network under OS permissions. Approve only
-trusted commands and review output before sharing. Native writes are
+files, and stale reviewed write targets. The native worker and its children
+also start inside the offline execution boundary. Reads are not comprehensively
+isolated; shell commands, recursive search and document rendering can still
+encounter sensitive readable local data. Approve only trusted commands and
+review output before sharing. Native writes are
 not automatically syntax-validated or rolled back; use supervised
 single-file/batch tasks when those guarantees are required.
 
@@ -233,9 +279,9 @@ closes the DC worker. Expired OAuth sessions are checked against the local
 backend. Full Access grants are cleared at shutdown and startup to prevent
 replaying queued work after a crash; re-enable the chosen client after
 restart. The direct file policy, process ownership, source hash and syntax
-checks remain. Native shell operations run with the local user's OS
-permissions and are not sandboxed. An arbitrary external process that
-escapes the worker's process group may survive cancellation.
+checks remain. Native shell operations retain the offline execution boundary
+in Full Access. An arbitrary child that escapes its process group may survive
+cancellation, but inherits the launch restrictions.
 
 Rebuild the vendored distribution from the local fork with the pinned
 TypeScript 6.0.3 and fastest-levenshtein 1.0.16 packages into a new directory,

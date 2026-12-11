@@ -426,11 +426,11 @@ export async function createIsolatedWorktree(
   } catch (e) {
     if (e.code !== "ENOENT") throw e;
   }
-  const run = async (args) => {
+  const run = async (args, worktreeTarget) => {
     await guard();
     signal?.throwIfAborted();
     const prepared = await prepareCommand({ program: "git", args, cwd: ".", timeoutMs: 120000 });
-    const r = await runCommand(prepared, { signal });
+    const r = await runCommand(prepared, { signal, worktreeTarget });
     if (r.status !== "succeeded")
       throw Error("Git worktree command failed; inspect local state before retrying");
     await guard();
@@ -440,7 +440,10 @@ export async function createIsolatedWorktree(
   if ((await fs.realpath(top)) !== job.root) throw Error("Select the actual Git repository root");
   const revision = await run(["rev-parse", "HEAD"]);
   if (!/^[a-f0-9]{40,64}$/.test(revision)) throw Error("Invalid Git HEAD");
-  await run(["-c", "core.hooksPath=/dev/null", "worktree", "add", "--detach", target, revision]);
+  // The host creates the unique, empty target; the command runner grants
+  // writes only to that directory for this exact offline worktree operation.
+  await fs.mkdir(target, { mode: 0o700 });
+  await run(["worktree", "add", "--detach", target, revision], target);
   const w = {
     id: randomUUID(),
     name: input.name,

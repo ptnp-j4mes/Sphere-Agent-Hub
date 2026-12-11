@@ -147,6 +147,7 @@ export const grantConfig = (config, owner) =>
 export function autoJob(job, config) {
   const c = grantConfig(config, job?.owner);
   return (
+    job?.kind !== "external" &&
     accessMode(c) === "full-access" &&
     job.automationId === c.fullAccessGrant &&
     job.profile === c.profile &&
@@ -634,7 +635,9 @@ export async function createStore(folder) {
             : files
               ? files[0]
               : relativeFile(input.file);
-      const automatic = owner !== null && accessMode(c) === "full-access";
+      // External tools are an independent data-transfer boundary. A workspace
+      // Full Access grant never substitutes for exact per-request host approval.
+      const automatic = owner !== null && accessMode(c) === "full-access" && input.kind !== "external";
       const normalized = {
         kind: input.kind,
         goal: input.goal.trim(),
@@ -848,6 +851,7 @@ export async function createStore(folder) {
           throw Error("Current local Full Access grant required for recovery");
         if (job.revision !== expectedRevision) throw Error("Stale job revision");
         if (
+          job.kind === "external" ||
           job.durabilityVersion !== 1 ||
           job.phase !== "blocked" ||
           job.recoveryState !== "needs_reapproval" ||

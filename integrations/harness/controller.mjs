@@ -591,7 +591,7 @@ async function createHarnessWithLease(
   }
   async function guard(job) {
     let c = assertGrant(job, await store.config());
-    if (job.automationId) {
+    if (job.automationId || (job.owner && accessMode(c) === "full-access")) {
       if (!(await verifyFullAccess(job.owner)))
         throw Error("Full Access OAuth session expired or revoked");
       c = assertGrant(job, await store.config());
@@ -962,11 +962,12 @@ async function createHarnessWithLease(
                   ...(!passed ? { recoveryState: "needs_reconciliation" } : {}),
                 },
               );
-            } catch {
+            } catch (e) {
               return store.update(job, "failed", {
                 recoveryState: "needs_reconciliation",
-                error:
-                  "Command could not start or was interrupted; inspect the workspace before retrying.",
+                error: e?.code === "SECURITY_POLICY_DENIED"
+                  ? e.message
+                  : "Command could not start or was interrupted; inspect the workspace before retrying.",
               });
             } finally {
               clearInterval(monitor);

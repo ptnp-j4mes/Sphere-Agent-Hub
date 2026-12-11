@@ -28,6 +28,11 @@ jobs:
           git sparse-checkout set --no-cone '/*' '!/.repos/'
           git checkout --detach FETCH_HEAD
           [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+      - name: Install and verify offline execution sandbox
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          /usr/bin/bwrap --unshare-net --unshare-ipc --ro-bind / / --dev /dev -- /bin/true
       - uses: actions/setup-node@v4
         with:
           node-version: "24.13.1"

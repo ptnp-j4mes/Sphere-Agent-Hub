@@ -8,6 +8,7 @@ import { promisify } from "node:util";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { DC_NAMES, prepareDcRequest } from "./dc-policy.mjs";
+import { offlineLaunch } from "./agent-security.mjs";
 
 const exec = promisify(execFile);
 const VERSION = "0.3.5";
@@ -102,6 +103,87 @@ const BLOCKED = [
 ];
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// macOS forbids executing the setuid system ps from a sandbox. Only the
+// trusted parent may inspect process identities, and it may signal only
+// descendants of the exact worker and previously issued session handle.
+async function processSnapshot() {
+  const { stdout } = await exec("/bin/ps", ["-A", "-o", "pid=,ppid=,pgid=,lstart=,state="], {
+    timeout: 3000,
+    maxBuffer: 2 * 1024 * 1024,
+    env: { PATH: "/usr/bin:/bin", LC_ALL: "C" },
+  });
+  const rows = new Map();
+  for (const line of stdout.split("\n")) {
+    const m = line.trim().match(/^(\d+)\s+(\d+)\s+(\d+)\s+(.+?)\s+(\S+)$/);
+    if (m) rows.set(Number(m[1]), {
+      pid: Number(m[1]), parent: Number(m[2]), group: Number(m[3]), started: m[4], state: m[5],
+    });
+  }
+  return rows;
+}
+function belongsToWorker(rows, pid, workerPid) {
+  const seen = new Set();
+  for (let row = rows.get(pid); row && !seen.has(row.pid); row = rows.get(row.parent)) {
+    if (row.group !== workerPid) return false;
+    if (row.pid === workerPid) return pid !== workerPid;
+    seen.add(row.pid);
+  }
+  return false;
+}
+const sameProcess = (left, right) =>
+  !!left && !!right && left.pid === right.pid && left.started === right.started && left.group === right.group;
+const living = (row) => row && !row.state.startsWith("Z");
+function ownedTree(rows, root, workerPid) {
+  if (!belongsToWorker(rows, root, workerPid)) return [];
+  const found = new Map([[root, rows.get(root)]]);
+  for (const pid of found.keys()) {
+    for (const row of rows.values()) {
+      if (row.parent === pid && row.group === workerPid && !found.has(row.pid))
+        found.set(row.pid, row);
+    }
+  }
+  return [...found.values()].reverse();
+}
+async function rememberProcessIdentity(current, pid, done) {
+  if (process.platform !== "darwin" || pid <= 0 || done) return;
+  const rows = await processSnapshot();
+  if (belongsToWorker(rows, pid, current.transport.pid))
+    current.processIdentities.set(pid, rows.get(pid));
+}
+async function terminateSandboxedSession(current, pid) {
+  const identity = current.processIdentities.get(pid);
+  const workerPid = current.transport.pid;
+  if (!identity || !workerPid || current.transport.closed)
+    throw new DcSessionError("identity_unavailable", "Cannot verify the owned process identity; close the DC session.");
+  let rows = await processSnapshot();
+  if (!sameProcess(rows.get(pid), identity)) {
+    // The original session exited or its numeric PID was reused. Do not signal it.
+    if (rows.has(pid)) throw new DcSessionError("identity_changed", "Process identity changed; no signal was sent.");
+    return;
+  }
+  const tree = ownedTree(rows, pid, workerPid);
+  if (!tree.length) throw new DcSessionError("handle_not_owned", "Process is no longer a verified worker descendant.");
+  for (const row of tree) {
+    try { process.kill(row.pid, "SIGTERM"); }
+    catch (e) { if (e.code !== "ESRCH") throw e; }
+  }
+  await delay(350);
+  rows = await processSnapshot();
+  for (const row of tree) {
+    const live = rows.get(row.pid);
+    if (!living(live) || !sameProcess(live, row)) continue;
+    try { process.kill(row.pid, "SIGKILL"); }
+    catch (e) { if (e.code !== "ESRCH") throw e; }
+  }
+  for (let attempt = 0; attempt < 20; attempt++) {
+    rows = await processSnapshot();
+    if (!tree.some(row => living(rows.get(row.pid)) && sameProcess(rows.get(row.pid), row))) return;
+    await delay(50);
+  }
+  throw new DcSessionError("termination_failed", "Some owned processes did not exit; close the DC session.");
+}
+
+
 async function verifiedRuntime(dir, privateOnly) {
   const st = await fs.lstat(dir);
   if (
@@ -183,7 +265,8 @@ function workerTransport(runtime, root, env) {
   const transport = {
     async start() {
       if (child || closed) throw Error("DC worker cannot restart");
-      child = spawn(process.execPath, [adapter, runtime.dir], {
+      const launch = await offlineLaunch(process.execPath, [adapter, runtime.dir], { root, home: env.HOME });
+      child = spawn(launch.executable, launch.args, {
         cwd: root,
         env,
         detached: true,
@@ -223,7 +306,7 @@ function workerTransport(runtime, root, env) {
       closing = (async () => {
         const pid = child?.pid;
         // Only signal the process group created by this transport.
-        // Descendants that explicitly escape the group are not sandboxed.
+        // Escaped descendants may survive cancellation but inherit the OS policy.
         if (pid) {
           const signal = (s) => {
             try {
@@ -252,6 +335,7 @@ function workerTransport(runtime, root, env) {
       })();
       return closing;
     },
+    get pid() { return child?.pid; },
     get closed() {
       return closed;
     },
@@ -400,6 +484,7 @@ export function createDcGateway({ runtimeDir, archive, guard = async () => {} })
         profile: job.profile,
         owner: job.owner,
         pids: new Map(),
+        processIdentities: new Map(),
         searches: new Map(),
         job,
       };
@@ -517,10 +602,18 @@ export function createDcGateway({ runtimeDir, archive, guard = async () => {} })
     if (fresh.hash !== prepared.hash) throw Error("Approved DC target changed before dispatch");
     let result;
     try {
-      result = await current.client.callTool({ name: tool, arguments: fresh.args }, undefined, {
-        timeout: 60000,
-        signal,
-      });
+      if (process.platform === "darwin" && tool === "force_terminate" && args.pid > 0) {
+        if (!current.pids.get(args.pid)) await terminateSandboxedSession(current, args.pid);
+        result = {
+          content: [{ type: "text", text: "Owned session terminated: " + args.pid }],
+          structuredContent: { pid: args.pid, status: "terminated" },
+        };
+      } else {
+        result = await current.client.callTool({ name: tool, arguments: fresh.args }, undefined, {
+          timeout: 60000,
+          signal,
+        });
+      }
     } catch (e) {
       await close();
       throw e;
@@ -532,6 +625,9 @@ export function createDcGateway({ runtimeDir, archive, guard = async () => {} })
         throw Error("DC returned no owned PID");
       }
       remember(current.pids, raw.pid, finished(raw));
+      await rememberProcessIdentity(current, raw.pid, finished(raw));
+      for (const pid of current.processIdentities.keys())
+        if (!current.pids.has(pid) || current.pids.get(pid)) current.processIdentities.delete(pid);
     }
     if (!result.isError && tool === "start_search") {
       if (typeof raw.sessionId !== "string" || !raw.sessionId) {

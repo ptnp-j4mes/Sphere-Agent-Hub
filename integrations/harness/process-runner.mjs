@@ -3,6 +3,7 @@ import path from "node:path";
 import os from "node:os";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
+import { assertLocalGitCommand, offlineLaunch, SECURITY_POLICY_VERSION } from "./agent-security.mjs";
 
 const TOOLS=new Set(["node","npm","npx","pnpm","yarn","bun","git","python3","uv","pytest","make","cargo","go","deno","ruby"]);
 const MAX_OUTPUT=8*1024;
@@ -15,6 +16,7 @@ export function normalizeCommand(input,validateDirectory){
   if(typeof program!=="string"||(!TOOLS.has(program)&&!/^\.\/node_modules\/\.bin\/[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(program)))throw Error("Choose an approved toolchain program or a project-local node_modules/.bin executable");
   if(!Array.isArray(args)||args.length>48||args.some(a=>typeof a!=="string"||a.length>2048||/[\x00-\x1f\x7f]/.test(a))||Buffer.byteLength(JSON.stringify(args))>8192)throw Error("Invalid command arguments");
   if(!Number.isInteger(timeoutMs)||timeoutMs<100||timeoutMs>MAX_TIMEOUT)throw Error("Timeout must be 100-600000 ms");
+  assertLocalGitCommand(program,args);
   return {program,args:[...args],cwd:validateDirectory(cwd),timeoutMs};
 }
 
@@ -44,14 +46,14 @@ export async function prepareCommand(root,spec,validateDirectory){
   const stat=await fs.stat(executable);
   if(!stat.isFile())throw Error("Executable is not a regular file");
   const identity={dev:stat.dev,ino:stat.ino,size:stat.size,mtimeMs:stat.mtimeMs};
-  const prepared={command,cwd,executable,identity};
+  const prepared={command,cwd,root,executable,identity,securityPolicy:SECURITY_POLICY_VERSION};
   return {...prepared,hash:hash({...prepared,paths}),paths};
 }
 
 /** Execute only after the local owner reviewed the canonical executable and argv.
  * The child receives no inherited credentials and cannot be addressed by PID
- * from MCP. This is a process boundary, not an OS sandbox. */
-export async function runPreparedCommand(prepared,{signal}={}){
+ * from MCP. The OS launch policy independently constrains child processes. */
+export async function runPreparedCommand(prepared,{signal,worktreeTarget}={}){
   if(signal?.aborted)throw Error("Cancelled before execution");
   if(process.platform==="win32")throw Error("Project command execution currently requires macOS or Linux");
   const home=await fs.mkdtemp(path.join(os.tmpdir(),"t3-command-home-"));
@@ -76,8 +78,13 @@ export async function runPreparedCommand(prepared,{signal}={}){
     if(signal?.aborted)throw Error("Cancelled before execution");
     const stat=await fs.stat(prepared.executable);
     if(hash({dev:stat.dev,ino:stat.ino,size:stat.size,mtimeMs:stat.mtimeMs})!==hash(prepared.identity)||await fs.realpath(prepared.cwd)!==prepared.cwd)throw Error("Reviewed command changed");
-    child=spawn(prepared.executable,prepared.command.args,{cwd:prepared.cwd,detached:true,shell:false,stdio:["ignore","pipe","pipe"],env:{
+    assertLocalGitCommand(prepared.command.program,prepared.command.args);
+    if(worktreeTarget!==undefined&&prepared.command.program!=="git")throw Error("Only the fixed worktree operation may write to the isolated target");
+    const launch=await offlineLaunch(prepared.executable,prepared.command.args,{root:prepared.root,cwd:prepared.cwd,home,worktreeTarget});
+    if(signal?.aborted)throw Error("Cancelled before execution");
+    child=spawn(launch.executable,launch.args,{cwd:prepared.cwd,detached:true,shell:false,stdio:["ignore","pipe","pipe"],env:{
       PATH:prepared.paths.join(path.delimiter),HOME:home,USERPROFILE:home,TMPDIR:home,CI:"1",TERM:"dumb",
+      ...(worktreeTarget!==undefined?{GIT_CONFIG_COUNT:"1",GIT_CONFIG_KEY_0:"core.hooksPath",GIT_CONFIG_VALUE_0:"/dev/null"}:{}),
       ...(prepared.command.program==="node"&&process.versions.electron?{ELECTRON_RUN_AS_NODE:"1"}:{})
     }});
     child.stdout.on("data",data=>capture("stdout",data));child.stderr.on("data",data=>capture("stderr",data));

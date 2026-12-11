@@ -3983,6 +3983,7 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
       "conversation-history.mjs",
       "mcp-driven.mjs",
       "process-runner.mjs",
+      "agent-security.mjs",
       "batch.mjs",
       "dc-policy.mjs",
       "dc-worker.mjs",

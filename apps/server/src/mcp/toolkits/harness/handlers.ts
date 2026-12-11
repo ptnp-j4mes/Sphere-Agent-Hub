@@ -29,6 +29,11 @@ const denied = () =>
 const operationFailure = (error: unknown) => {
   const code =
     typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
+  if (code === "SECURITY_POLICY_DENIED")
+    return new OrchestratorMcpFailure({
+      code: "capability_denied",
+      message: "SAH security policy refused this operation. Use a separate trusted host workflow for network or Git remote changes.",
+    });
   if (code === "JOB_UNAVAILABLE")
     return new OrchestratorMcpFailure({
       code: "task_not_found",

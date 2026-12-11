@@ -185,33 +185,32 @@ test("registry change blocks previously queued requests; unsafe registry is reje
   await fs.chmod(path.join(folder, "external-mcp.json"), 0o644);
   await assert.rejects(loadExternalRegistry(folder));
 });
-test("full access runs automatically and remote cancel interrupts a running request", async (t) => {
+test("Full Access cannot bypass external transfer approval; owned remote cancellation still works", async (t) => {
   const { h, register } = await fixture(t),
     { config, counts } = await httpFixture(t);
   await register({ fixture: config });
   await h.setRemote("a", "full-access");
-  const j = await request(
-    h,
-    "fixture",
-    "call",
-    { tool: "echo", argumentsJson: '{"message":"auto"}' },
-    "full-access",
-  );
-  const done = await h.store.waitForAutomatic("a", j, "full-access", undefined, 5000);
+  const j = await request(h, "fixture", "call",
+    { tool: "echo", argumentsJson: '{"message":"reviewed"}' }, "full-access");
+  assert.equal(j.accessMode, "approval-required");
+  assert.equal((await h.store.waitForAutomatic("a", j, "full-access", undefined, 500)).phase, "queued");
+  await new Promise(r => setTimeout(r, 400));
+  assert.equal(counts().calls, 0);
+  await assert.rejects(h.step(j.id, "run_external", "bad"));
+  const done = await approve(h, j);
   assert.equal(done.phase, "completed", done.error);
-  assert.equal(done.externalResult.text, "auto");
-  const k = await request(
-    h,
-    "fixture",
-    "call",
-    { tool: "echo", argumentsJson: '{"message":"stall"}' },
-    "full-access",
-  );
+  assert.equal(done.externalResult.text, "reviewed");
+  assert.equal((await remote(h, "external-get", { id: j.id }, "a", "full-access")).externalResult, undefined);
+  await h.share(j.id);
+  assert.equal((await remote(h, "external-get", { id: j.id }, "a", "full-access")).externalResult.text, "reviewed");
+  const k = await request(h, "fixture", "call",
+    { tool: "echo", argumentsJson: '{"message":"stall"}' }, "full-access");
+  const running = approve(h, k);
   for (let i = 0; i < 100 && counts().calls < 2; i++) await new Promise((r) => setTimeout(r, 30));
   assert.equal(counts().calls, 2);
   await assert.rejects(remote(h, "cancel-external", { id: k.id }, "b", "full-access"));
   await remote(h, "cancel-external", { id: k.id }, "a", "full-access");
-  const cancelled = await h.store.waitForAutomatic("a", k, "full-access", undefined, 5000);
+  const cancelled = await running;
   assert.equal(cancelled.phase, "cancelled");
   assert.equal(cancelled.externalResult, undefined);
 });
