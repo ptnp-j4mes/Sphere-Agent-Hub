@@ -413,7 +413,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       assert.equal(config.forceCodeSigning, true);
       assert.equal(config.appId, "local.t3.agenthub");
       assert.equal(config.productName, "Sphere Agent Hub");
-assert.equal(config.executableName, "T3 Agent Hub");
+      assert.equal(config.executableName, "T3 Agent Hub");
       assert.equal(config.artifactName, "Sphere-Agent-Hub-${version}-${arch}.${ext}");
       assert.equal(
         (config.mac as { extendInfo: { CFBundleDisplayName: string } }).extendInfo
@@ -2255,7 +2255,7 @@ assert.equal(config.executableName, "T3 Agent Hub");
     }).pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })))),
   );
 
-  it.effect("uses the nightly DMG background for nightly macOS builds", () =>
+  it.effect("uses the Sphere DMG background for nightly macOS builds", () =>
     Effect.gen(function* () {
       const config = yield* createBuildConfig(
         "mac",
@@ -2269,7 +2269,7 @@ assert.equal(config.executableName, "T3 Agent Hub");
 
       assert.equal(
         (config.dmg as Record<string, unknown>).background,
-        "dmg/dmg-background-nightly.png",
+        "dmg/dmg-background-agenthub.png",
       );
     }).pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })))),
   );
