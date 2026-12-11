@@ -415,17 +415,17 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       assert.equal(config.productName, "Sphere Agent Hub");
       assert.equal(config.executableName, "T3 Agent Hub");
       assert.equal(config.artifactName, "Sphere-Agent-Hub-${version}-${arch}.${ext}");
-      assert.equal(
-        (config.mac as { extendInfo: { CFBundleDisplayName: string } }).extendInfo
-          .CFBundleDisplayName,
-        "Sphere Agent Hub",
-      );
+      const bundleInfo = (
+        config.mac as { extendInfo: { CFBundleName: string; CFBundleDisplayName: string } }
+      ).extendInfo;
+      assert.equal(bundleInfo.CFBundleName, "Sphere Agent Hub");
+      assert.equal(bundleInfo.CFBundleDisplayName, "Sphere Agent Hub");
       assert.deepStrictEqual(config.dmg, {
         title: "Sphere Agent Hub 0.0.45-agenthub.20261204.5 Installer",
         background: "dmg/dmg-background-agenthub.png",
         window: { width: 640, height: 432 },
         contents: [
-          { x: 166, y: 214, type: "file" },
+          { x: 166, y: 214, type: "file", name: "Sphere Agent Hub.app" },
           { x: 474, y: 214, type: "link", path: "/Applications" },
         ],
         iconSize: 120,
@@ -814,7 +814,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         background: "dmg/dmg-background-agenthub.png",
         window: { width: 640, height: 432 },
         contents: [
-          { x: 166, y: 214, type: "file" },
+          { x: 166, y: 214, type: "file", name: "Sphere Agent Hub (Alpha).app" },
           { x: 474, y: 214, type: "link", path: "/Applications" },
         ],
         iconSize: 120,
