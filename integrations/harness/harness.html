@@ -93,11 +93,11 @@
             ><button id="revoke-selected" class="secondary">Revoke selected</button
             ><button id="revoke" class="secondary">Revoke all</button
             ><button id="close-dc" class="secondary">Close DC session</button>
+            <button id="security-pause" class="secondary">Emergency pause</button>
           </div>
           <p class="hint">
             Supervised access requires per-operation approval. Full Access runs requests and shares
-            results automatically for each explicitly granted Full Access OAuth client. Revoke at
-            any time. Full Access resets when T3 exits or restarts.
+            results automatically for eligible jobs. External MCP requires separate approval. Emergency pause revokes all grants and persists across restarts; resume locally to grant again.
           </p>
         </section>
       </aside>
@@ -171,7 +171,7 @@
       </article>
     </main>
     <footer>
-      Preview · supervised or Full Access · local OS permissions, not an OS sandbox · no model or
+      Preview · supervised or Full Access · offline command/DC policy; separate external approvals · no model or
       agent CLI in MCP Driven
     </footer>
     <script src="harness.js"></script>

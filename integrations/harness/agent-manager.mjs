@@ -248,7 +248,7 @@ export async function managerAction(controller, operation, input = {}, options =
           root,
           "skills_load",
           { id: input.id, sha256: input.sha256 },
-          { ...skillOptions, includeDisabled: true },
+          { ...skillOptions, includeDisabled: true, localPreview: true },
         );
       }
       if (operation.startsWith("skill-")) {

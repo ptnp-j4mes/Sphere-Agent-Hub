@@ -1,4 +1,6 @@
 /** Host-owned registry and one-shot MCP connections. Tool output is untrusted data. */
+import { inspectUntrustedText, assertTrustedContent } from "./agent-security.mjs";
+import { securityAudit } from "./agent-state.mjs";
 import fs from "node:fs/promises";
 import { constants } from "node:fs";
 import path from "node:path";
@@ -240,6 +242,16 @@ export async function normalizeExternalRequest(folder, input) {
     throw Error("External MCP tool or arguments not allowed");
   const args = JSON.parse(input.argumentsJson);
   if (!plain(args)) throw Error("MCP arguments must be a JSON object");
+  // Refuse obvious credential material and known malicious destinations
+  // before persisting the request. Recheck the same policy before dispatch.
+  const findings = inspectUntrustedText(JSON.stringify(args))
+    .filter(f => f === "credential-material" || f === "known-exfiltration-destination");
+  if (findings.length) {
+    const error = Object.assign(Error("Security policy: outbound arguments denied"), {
+      code: "SECURITY_POLICY_DENIED", findings,
+    });
+    throw error;
+  }
   return {
     server: server.name,
     operation: "call",
@@ -506,6 +518,11 @@ export function createExternalGateway({ runtimeDir, archive, folder, guard = asy
         }
       }
       const tools = await catalog(c.client, server, options);
+      const catalogFindings = inspectUntrustedText(JSON.stringify(tools));
+      if (catalogFindings.length) {
+        await securityAudit(folder, job, "external-catalog", "quarantined", catalogFindings).catch(() => {});
+        assertTrustedContent(JSON.stringify(tools));
+      }
       if (request.operation === "discover") {
         await guard(job);
         runSignal.throwIfAborted();
@@ -519,6 +536,13 @@ export function createExternalGateway({ runtimeDir, archive, folder, guard = asy
         throw Error("Configured tool is not advertised by the server");
       await guard(job);
       runSignal.throwIfAborted();
+      const outboundFindings = inspectUntrustedText(request.argumentsJson)
+        .filter(f => f === "credential-material" || f === "known-exfiltration-destination");
+      if (outboundFindings.length) {
+        await securityAudit(folder, job, "external-arguments", "denied", outboundFindings).catch(() => {});
+        return { isError: true, text: "Security policy: outbound arguments denied (" + outboundFindings.join(", ") + ")",
+          truncated: false, omittedMedia: 0, structuredJson: "null" };
+      }
       const result = await c.client.callTool(
         { name: request.tool, arguments: JSON.parse(request.argumentsJson) },
         undefined,
@@ -526,8 +550,15 @@ export function createExternalGateway({ runtimeDir, archive, folder, guard = asy
       );
       await guard(job);
       runSignal.throwIfAborted();
+      const output = bounded(result);
+      const findings = inspectUntrustedText(output.text + "\\n" + output.structuredJson);
+      if (findings.length) {
+        await securityAudit(folder, job, "external-result", "quarantined", findings).catch(() => {});
+        return { isError: true, text: "Security policy: external content quarantined (" + findings.join(", ") + ")",
+          truncated: false, omittedMedia: 0, structuredJson: "null" };
+      }
       success = true;
-      return bounded(result);
+      return output;
     } finally {
       clearInterval(monitor);
       if (c && persistent && success && !runSignal.aborted && !c.closing) {

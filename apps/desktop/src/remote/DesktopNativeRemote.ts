@@ -70,6 +70,8 @@ const connectionActions = new Set([
   "grant",
   "grant-full-access",
   "revoke",
+  "security-pause",
+  "security-resume",
   "close-dc",
 ]);
 const connectionOperations = new Set([

@@ -13,9 +13,11 @@ import {
   checkpointOperation,
   createIsolatedWorktree,
   listWorktrees,
+  securityAudit,
 } from "./agent-state.mjs";
 import { prepareCommand, runPreparedCommand } from "./process-runner.mjs";
 import { compactContext } from "./agent-compaction.mjs";
+import { inspectUntrustedText } from "./agent-security.mjs";
 import {
   BUILTIN_PLUGINS,
   createPluginRegistry,
@@ -195,7 +197,17 @@ export async function runAgentOperation(
       const svc = { config, normalize, run: nestedRun, guard, signal, decide, recordProgress };
       return op === "agent_loop" ? runLoop(input, svc) : runWorkers(input, svc);
     }
-    if (op === "context_collect") return collectContext(job.root, input, signal);
+    if (op === "context_collect") {
+      const result = await collectContext(job.root, input, signal);
+      for (const item of result.instructions) {
+        const findings = inspectUntrustedText(item.text);
+        if (!findings.length) continue;
+        await securityAudit(folder, job, op, "quarantined", findings).catch(() => {});
+        item.text = "Security policy: repository instructions quarantined.";
+        item.securityFindings = findings;
+      }
+      return result;
+    }
     if (op === "context_search") return searchCode(job.root, input, signal);
     if (op === "code_intelligence") return codeIntelligence(job.root, input, signal);
     if (op === "context_parallel") {
@@ -221,7 +233,7 @@ export async function runAgentOperation(
       return { results };
     }
     if (op.startsWith("skills_"))
-      return pagedSkill(await skillOperation(job.root, op, input, { signal, home, folder }), input);
+      return pagedSkill(await skillOperation(job.root, op, input, { signal, home, folder, job }), input);
     if (op.startsWith("hooks_")) return hookOperation(folder, job, op);
     if (op.startsWith("task_")) return taskOperation(folder, job, op, input, services);
     if (op.startsWith("checkpoint_")) return checkpointOperation(folder, job, op, input, services);

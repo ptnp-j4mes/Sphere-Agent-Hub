@@ -38,7 +38,7 @@ import {
 } from "./external-mcp.mjs";
 import { prepareAgentRequest, runAgentOperation } from "./agent-runtime.mjs";
 import { loadHooks, hookContext, runHooks, recordSessionEvent } from "./agent-hooks.mjs";
-import { saveCheckpoint } from "./agent-state.mjs";
+import { saveCheckpoint, securityAudit } from "./agent-state.mjs";
 import {
   captureHistoryStage,
   finishHistoryStage,
@@ -450,6 +450,13 @@ async function createHarnessWithLease(
       const root = await fs.realpath(input.root);
       validConfig({ ...input, root });
       if (!(await fs.stat(root)).isDirectory()) throw Error("Workspace is not a directory");
+      // An agent-writable workspace must not contain the policy/journal.
+      // Only host-created detached worktrees may live inside private state.
+      const stateRoot = await fs.realpath(folder);
+      const worktrees = path.join(stateRoot, "agent-worktrees");
+      if (stateRoot === root || stateRoot.startsWith(root + path.sep) ||
+          (root.startsWith(stateRoot + path.sep) && !root.startsWith(worktrees + path.sep)))
+        throw Error("Workspace overlaps private harness policy state");
       const old = await store.config();
       const provider = input.provider,
         model = provider === MCP_MODE ? MCP_MODEL : input.model.trim();
@@ -480,6 +487,7 @@ async function createHarnessWithLease(
         remoteSession: unchanged ? (old.remoteSession ?? null) : null,
         accessMode: unchanged ? accessMode(old) : "approval-required",
         fullAccessGrant: unchanged ? (old.fullAccessGrant ?? null) : null,
+        securityPaused: old?.securityPaused === true,
         ...(unchanged && old.additionalGrants ? { additionalGrants: old.additionalGrants } : {}),
       });
       if (!unchanged) await retireStaleAutomaticJobs();
@@ -502,6 +510,7 @@ async function createHarnessWithLease(
     try {
       const c = await store.config();
       if (!c) throw Error("Configure harness first");
+      if (session && c.securityPaused) throw Error("SAH security pause is active; resume locally first");
       const old = grantViews(c);
       if (append && c.provider !== MCP_MODE) throw Error("Multiple grants require MCP Driven mode");
       if (
@@ -575,11 +584,35 @@ async function createHarnessWithLease(
       changing = false;
     }
   }
+  // Only the trusted local UI/controller calls this. Persist before closing
+  // workers, revoke every grant, and never resurrect those grants on resume.
+  async function setSecurityPaused(paused) {
+    if (typeof paused !== "boolean" || changing || closed || (!paused && active))
+      throw Error("Security state cannot change during this operation");
+    changing = true;
+    try {
+      const c = await store.config();
+      if (!c) throw Error("Configure harness first");
+      if (!paused && !c.securityPaused) return;
+      const old = grantViews(c);
+      if (paused) active?.abort.abort();
+      await saveConfig({ ...withGrants(c, [], randomUUID()), securityPaused: paused });
+      await dc.close();
+      await external.close();
+      await retireStaleAutomaticJobs();
+      for (const grant of old)
+        await securityAudit(folder, { root: c.root, owner: grant.remoteSession },
+          "security-pause", "revoked").catch(() => {});
+    } finally {
+      changing = false;
+    }
+  }
   function assertGrant(job, config) {
     const c = job.owner ? grantConfig(config, job.owner) : config;
     if (
       closed ||
       changing ||
+      config?.securityPaused === true ||
       !c ||
       c.profile !== job.profile ||
       c.root !== job.root ||
@@ -833,7 +866,7 @@ async function createHarnessWithLease(
                 ...(agentResult.isError ? { recoveryState: "needs_reconciliation" } : {}),
                 gate: { name: "Agent operation", passed: !agentResult.isError },
               });
-            } catch {
+            } catch (e) {
               return store.update(
                 job,
                 abort.signal.aborted || (await store.cancelRequested(job.id))
@@ -841,7 +874,7 @@ async function createHarnessWithLease(
                   : "failed",
                 {
                   recoveryState: "needs_reconciliation",
-                  error:
+                  error: e?.code === "SECURITY_POLICY_DENIED" ? e.message :
                     "Agent operation refused, failed or interrupted. Inspect the local request before retrying.",
                 },
               );
@@ -1476,6 +1509,7 @@ async function createHarnessWithLease(
     store,
     configure,
     setRemote,
+    setSecurityPaused,
     step,
     previewCommand,
     previewDc,
@@ -1574,6 +1608,7 @@ async function createHarnessWithLease(
               hasKey: !!c.sealedKey,
               remoteSession: c.remoteSession,
               accessMode: accessMode(c),
+              securityPaused: c.securityPaused === true,
               remoteGrants: grantViews(c).map((g) => ({
                 id: g.remoteSession,
                 accessMode: accessMode(g),

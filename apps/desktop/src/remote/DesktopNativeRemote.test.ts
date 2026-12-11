@@ -98,6 +98,8 @@ describe("Connections route capability boundary", () => {
       "grant",
       "grant-full-access",
       "revoke",
+      "security-pause",
+      "security-resume",
       "close-dc",
     ]) {
       expect(isTrustedManagerRenderer(event, { action }), action).toBe(true);

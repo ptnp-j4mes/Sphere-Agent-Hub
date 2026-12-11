@@ -169,12 +169,18 @@ start with private HOME, isolated environment and no unsandboxed fallback:
 
 - macOS: system sandbox-exec denies network operations and writes outside
   the canonical workspace and private HOME; Git metadata/config and lock
-  paths are protected from writes. The trusted parent verifies owned DC
+  paths are protected from writes. Known host credential directories and
+  files and dotenv/key-name paths are denied for data reads. The trusted parent verifies owned DC
   process identity and ancestry before termination.
 - Linux: requires system bubblewrap, with network and IPC namespaces,
   read-only host filesystem, writable workspace and private HOME, and
   read-only mounts for existing Git configuration metadata discovered
-  at the command cwd and its ancestors within the workspace.
+  at the command cwd and its ancestors within the workspace. Known host
+  credential locations and existing dotenv/key-name files in those
+  directories are masked. Linux requires an operational, host-provisioned
+  bubblewrap sandbox; on Ubuntu 24.04 the official AppArmor
+  bwrap-userns-restrict profile must be loaded. Do not disable AppArmor,
+  share the host network, or run the agent as root to work around a failure.
 - Direct Git network commands and remote/config mutations are refused;
   local inspection remains available. Git egress requiring credentials
   must use a separately authorized trusted host workflow.
@@ -182,22 +188,42 @@ start with private HOME, isolated environment and no unsandboxed fallback:
   require exact local approval and separately reviewed result sharing.
   The registry hash still binds the destination and tool. The automation
   scheduler and recovery path cannot elevate these jobs to automatic.
+- Bounded heuristic inspection flags bulk Git transfer instructions, policy
+  override language, known malicious destinations and common credential
+  signatures. Suspicious skill instructions/resources, repository
+  instruction bundles and external MCP catalogs/results are quarantined
+  before remote delivery. A local skill preview can inspect the raw text.
+  Remote skill loading pins the discovered SHA256 and rechecks content.
+  Obvious credential material and known malicious destinations in external
+  arguments are rejected before admission and checked again at dispatch.
+  These rules can produce false positives and miss obfuscated attacks.
+- The local Connections panel and recovery panel provide Emergency pause:
+  revoke every Harness grant, cancel active managed work, close workers and
+  persist the paused state across restart/profile changes. Resume only from
+  the trusted local UI; old grants are not restored. It does not stop
+  unrelated provider processes, revoke backend OAuth tokens, or undo
+  previously performed effects.
+- Policy refusals and quarantines are recorded in the existing private
+  scoped Audit Log with fixed reason codes (not matched attack text or
+  credential values). OS syscall denials and actions outside the Harness
+  are not exhaustively audited.
 
 These are deliberately restrictive defaults. Builds and tests that depend
 on a live network, local server sockets, shared caches, or worktree metadata
 outside the workspace may fail. Provision dependencies outside the agent.
 No setting in a remote request can turn off the launch restrictions.
+Projects that rely on dotenv configuration must use non-sensitive test
+fixtures or a separately trusted host workflow; do not disable containment.
 
 Scope: this is an initial containment layer, not a complete DLP system.
-Host-readable secrets, IPC/proxy services, data disclosed to an authorized
+Host-readable secrets outside the known blocked locations, IPC/proxy services, data disclosed to an authorized
 MCP client, other model/provider processes and locally trusted external
 MCP executables remain outside comprehensive isolation. Linux namespace
 support and packaged application behavior require platform regression
-verification; do not treat the Linux path as equivalent to the macOS
-sandbox until tested. A workspace must not contain trusted host policy or
-runtime state. Full tenant isolation, destination-specific outbound
-brokering, persistent kill-switch and sensitive-data controls remain
-separate work.
+verification; Linux and macOS have different filesystem coverage.
+A workspace must not contain trusted host policy or runtime state.
+Full tenant isolation, a destination-specific Git/network broker, and
+comprehensive sensitive-data controls remain separate work.
 
 Regression tests use only synthetic repositories, sentinel files and a
 local test listener:

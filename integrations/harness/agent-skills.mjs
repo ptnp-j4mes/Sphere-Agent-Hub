@@ -3,7 +3,8 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import { canonicalDirectory, readBounded, safeRelative, hash } from "./agent-context.mjs";
-import { readPrivateJson } from "./agent-state.mjs";
+import { readPrivateJson, securityAudit } from "./agent-state.mjs";
+import { inspectUntrustedText, assertTrustedContent } from "./agent-security.mjs";
 const SOURCES = [
   ["t3", ".t3/skills"],
   ["agents", ".agents/skills"],
@@ -142,6 +143,7 @@ async function scan(
           source,
           folder: skillFolder,
           sha256: r.sha256,
+          securityFindings: inspectUntrustedText(r.text),
         });
       } catch {}
     }
@@ -153,12 +155,24 @@ async function scan(
       a.source.localeCompare(b.source),
   );
 }
-const publicSkill = ({ folder, preferenceKey, enabled, ...rest }) => rest;
+const publicSkill = ({ folder, preferenceKey, enabled, ...rest }) =>
+  rest.securityFindings?.length
+    ? { ...rest, name: "Quarantined skill", description: "Local review required." }
+    : rest;
 export async function localSkills(root, options = {}) {
   return (await scan(root, { ...options, includeDisabled: true })).map(({ folder, ...s }) => s);
 }
 export async function skillOperation(root, operation, input, options = {}) {
   const all = await scan(root, options);
+  const enforce = async (text) => {
+    if (options.localPreview === true) return;
+    try { assertTrustedContent(text); }
+    catch (e) {
+      if (options.folder && options.job)
+        await securityAudit(options.folder, options.job, operation, "quarantined", e.findings).catch(() => {});
+      throw e;
+    }
+  };
   if (operation === "skills_list" || operation === "skills_search") {
     const query = operation === "skills_search" ? input.query : "";
     if (typeof query !== "string" || query.length > 180 || /[\0\r\n]/.test(query))
@@ -180,10 +194,12 @@ export async function skillOperation(root, operation, input, options = {}) {
   if (!s) throw Error("Unknown skill");
   if (operation === "skills_load") {
     const r = await readBounded(s.folder, "SKILL.md", { maxBytes: 64 * 1024 });
-    if (input.sha256 && input.sha256 !== r.sha256) throw Error("Skill changed since discovery");
+    if ((options.job && !input.sha256) || (input.sha256 && input.sha256 !== r.sha256))
+      throw Error("Skill hash must match discovery");
+    await enforce(r.text);
     // Resources are lazily read by relative path, not automatically sent or executed.
     return {
-      skill: publicSkill(s),
+      skill: options.localPreview ? { ...publicSkill(s), name: s.name, description: s.description } : publicSkill(s),
       text: r.text,
       sha256: r.sha256,
       trust:
@@ -191,8 +207,12 @@ export async function skillOperation(root, operation, input, options = {}) {
     };
   }
   if (operation === "skills_read_resource") {
+    // Recheck the parent on every resource load so a changed skill cannot
+    // bypass quarantine by requesting only a subordinate file.
+    await enforce((await readBounded(s.folder, "SKILL.md", { maxBytes: 64 * 1024 })).text);
     const relative = safeRelative(input.path, { resource: true });
     const r = await readBounded(s.folder, relative, { maxBytes: 32 * 1024, resource: true });
+    await enforce(r.text);
     return {
       skill: publicSkill(s),
       resource: r,

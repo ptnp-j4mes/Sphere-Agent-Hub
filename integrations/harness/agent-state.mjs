@@ -393,6 +393,16 @@ export async function appendHookEvent(folder, job, event) {
     }),
   );
 }
+// Security events share the bounded, private, OAuth/workspace-scoped audit
+// journal. Only stable reason codes are recorded, never matched text or argv.
+export async function securityAudit(folder, job, tool, outcome, findings = []) {
+  if (!job?.root || !job?.owner) return;
+  await appendHookEvent(folder, job, {
+    hookId: "security-policy", event: "SecurityPolicy", jobId: job.id ?? null,
+    tool, outcome, passed: false,
+    findings: findings.filter(v => typeof v === "string" && /^[a-z-]{1,64}$/.test(v)).slice(0, 8),
+  });
+}
 export async function hookHistory(folder, job) {
   const scope = scopeFor(job);
   return withAgentDb(folder, (db) =>

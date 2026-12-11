@@ -96,6 +96,7 @@ type Skill = {
   enabled: boolean;
   preferenceKey: string;
   sha256: string;
+  securityFindings?: string[];
 };
 type Skills = { skills: Skill[]; roots: { id: string; path: string }[]; revision: string };
 type Hook = {
@@ -145,6 +146,7 @@ type RuntimeConfig = {
   hasKey: boolean;
   remoteSession: string | null;
   accessMode: string;
+  securityPaused?: boolean;
   remoteGrants?: { id: string; accessMode: string }[];
 };
 type Job = {
@@ -1140,9 +1142,10 @@ function SkillsPanel(p: ContextProps) {
                 {s.name}
                 <Badge variant="secondary">{s.source}</Badge>
                 <Badge variant="outline">{s.scope}</Badge>
+                {!!s.securityFindings?.length && <Badge variant="warning">Quarantined</Badge>}
               </span>
             }
-            description={s.description}
+            description={s.securityFindings?.length ? "Blocked for remote loading. " + s.securityFindings.join(", ") : s.description}
             control={
               <Buttons>
                 <Button
@@ -3319,7 +3322,7 @@ function RemoteAccessPanel(p: ContextProps) {
     };
   }, [p.run]);
   const action = async (a: string, input: Record<string, unknown> = {}) => {
-    const interrupt = a === "revoke" && input.id === undefined;
+    const interrupt = (a === "revoke" && input.id === undefined) || a === "security-pause";
     if (actionLock.current && !interrupt) return;
     if (!interrupt) {
       actionLock.current = true;
@@ -3333,7 +3336,7 @@ function RemoteAccessPanel(p: ContextProps) {
         setClients(next);
         setClient((old) => (next.some((c) => c.id === old) ? old : ""));
       }
-      if (a === "grant" || a === "grant-full-access" || a === "revoke") p.refresh();
+      if (a === "grant" || a === "grant-full-access" || a === "revoke" || a === "security-pause" || a === "security-resume") p.refresh();
     } catch (e) {
       p.report(e);
     } finally {
@@ -3354,13 +3357,13 @@ function RemoteAccessPanel(p: ContextProps) {
       <SettingsRow
         title="Current grant"
         description={
-          grants.length
+          state?.config?.securityPaused ? "All grants revoked; resume locally to grant access again." : grants.length
             ? `${grants.length} active OAuth workspace grant${grants.length === 1 ? "" : "s"}`
             : "Not configured"
         }
         control={
           <Badge variant={state?.config?.remoteSession ? "success" : "secondary"}>
-            {grants.length ? "Active" : "Not granted"}
+            {state?.config?.securityPaused ? "Paused" : grants.length ? "Active" : "Not granted"}
           </Badge>
         }
       />
@@ -3383,6 +3386,14 @@ function RemoteAccessPanel(p: ContextProps) {
             onClick={() => void action("revoke")}
           >
             Revoke all access
+          </Button>
+          <Button
+            size="sm"
+            variant={state?.config?.securityPaused ? "outline" : "destructive-outline"}
+            disabled={!state?.config || (!!state.config.securityPaused && (actionBusy || !!state.active))}
+            onClick={() => void action(state?.config?.securityPaused ? "security-resume" : "security-pause")}
+          >
+            {state?.config?.securityPaused ? "Resume security access" : "Emergency pause"}
           </Button>
         </Buttons>
         {grants.map((g) => {
@@ -3441,6 +3452,7 @@ function RemoteAccessPanel(p: ContextProps) {
             disabled={
               actionBusy ||
               !state?.config ||
+              !!state?.config?.securityPaused ||
               !client ||
               !clients.some((c) => c.id === client) ||
               !!state.active
@@ -3456,6 +3468,7 @@ function RemoteAccessPanel(p: ContextProps) {
               actionBusy ||
               !clients.find((c) => c.id === client)?.fullAccess ||
               state?.config?.provider !== "mcp-driven" ||
+              !!state?.config?.securityPaused ||
               !!state.active
             }
             onClick={() => void action("grant-full-access", { id: client })}
@@ -3474,8 +3487,7 @@ function RemoteAccessPanel(p: ContextProps) {
         <Text>
           Each MCP Driven client has its own grant. Full Access requires a Full Access OAuth session
           and native confirmation; read-only clients cannot be promoted here. Full Access can run
-          commands and modify files with OS permissions. Changes to the shared workspace affect all
-          clients.
+          local commands and modify workspace files inside the offline execution policy. External MCP requires separate approval. Emergency pause persists across restarts and revokes all grants.
         </Text>
       </Box>
     </SettingsSection>

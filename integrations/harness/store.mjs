@@ -16,6 +16,7 @@ import {
 import { normalizeDcRequest } from "./dc-policy.mjs";
 import { normalizeExternalRequest, externalServers } from "./external-mcp.mjs";
 import { normalizeAgentRequest } from "./agent-runtime.mjs";
+import { securityAudit } from "./agent-state.mjs";
 import { historyRecordJob } from "./conversation-history.mjs";
 export const MAX_FILE = 24 * 1024;
 export const MAX_JOBS = 100;
@@ -102,7 +103,7 @@ export const accessMode = (c) =>
 // resolve a remote operation against the primary grant of a different owner.
 export const MAX_REMOTE_GRANTS = 8;
 export function grantViews(config) {
-  if (!config) return [];
+  if (!config || config.securityPaused === true) return [];
   const { additionalGrants, ...base } = config;
   const views = base.remoteSession ? [base] : [];
   if (additionalGrants === undefined) return views;
@@ -590,6 +591,7 @@ export async function createStore(folder) {
   async function create(input, owner = null, access = "approval-required", clientRequestId) {
     return lock("admission", async () => {
       const base = await config();
+      if (base?.securityPaused) throw Object.assign(Error("SAH security pause is active"), { code: "SECURITY_POLICY_DENIED" });
       if (!base?.root || !base.provider || !base.model)
         throw Error("Configure the harness locally first");
       const c = owner === null ? base : grantConfig(base, owner);
@@ -611,8 +613,15 @@ export async function createStore(folder) {
         c.provider !== MCP_MODE
       )
         throw Error("Project tasks require MCP Driven mode");
-      const command =
-        input.kind === "command" ? normalizeCommand(input.command, commandDirectory) : null;
+      let command = null;
+      if (input.kind === "command") {
+        try { command = normalizeCommand(input.command, commandDirectory); }
+        catch (e) {
+          if (e?.code === "SECURITY_POLICY_DENIED")
+            await securityAudit(folder, { root: c.root, owner }, "command", "denied").catch(() => {});
+          throw e;
+        }
+      }
       const directChanges =
         input.kind === "batch" && input.directChanges !== undefined
           ? normalizeDirectChanges(input.directChanges, relativeFile)
@@ -624,8 +633,15 @@ export async function createStore(folder) {
             : normalizeFiles(input.files, relativeFile)
           : null;
       const dcRequest = input.kind === "dc" ? normalizeDcRequest(input.tool, input.args) : null;
-      const externalRequest =
-        input.kind === "external" ? await normalizeExternalRequest(folder, input) : null;
+      let externalRequest = null;
+      if (input.kind === "external") {
+        try { externalRequest = await normalizeExternalRequest(folder, input); }
+        catch (e) {
+          if (e?.code === "SECURITY_POLICY_DENIED")
+            await securityAudit(folder, { root: c.root, owner }, "external-arguments", "denied", e.findings).catch(() => {});
+          throw e;
+        }
+      }
       const agentRequest = input.kind === "agent" ? normalizeAgentRequest(input) : null;
       const file =
         dcRequest || externalRequest || agentRequest

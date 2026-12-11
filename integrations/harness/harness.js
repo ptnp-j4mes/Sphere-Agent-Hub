@@ -192,7 +192,7 @@ function render(s) {
   runtimeFields();
   const grants = activeGrants(s.config);
   const full = grants.filter((g) => g.accessMode === "full-access").length;
-  el("grant-status").textContent = grants.length
+  el("grant-status").textContent = s.config?.securityPaused ? "Security paused" : grants.length
     ? `${grants.length} active workspace grant(s) · ${full} Full Access`
     : "Not granted";
   el("grant-status").classList.toggle("full-access", full > 0);
@@ -245,6 +245,10 @@ function render(s) {
     s.config?.provider !== "mcp-driven" ||
     el("session").selectedOptions[0]?.dataset.fullAccess !== "true";
   el("revoke").disabled = !s.config?.remoteSession;
+  el("grant").disabled ||= !!s.config?.securityPaused;
+  el("grant-full-access").disabled ||= !!s.config?.securityPaused;
+  el("security-pause").textContent = s.config?.securityPaused ? "Resume security access" : "Emergency pause";
+  el("security-pause").disabled = !s.config || (!!s.config.securityPaused && (busy || !!s.active));
 }
 async function call(a, p) {
   const r = await window.harness.call(a, p);
@@ -309,6 +313,10 @@ el("grant-full-access").onclick = () =>
 el("revoke").onclick = () =>
   void call("revoke").catch((e) => {
     el("message").textContent = e.message ?? "Revoke failed";
+  });
+el("security-pause").onclick = () =>
+  void call(state?.config?.securityPaused ? "security-resume" : "security-pause").catch(e => {
+    el("message").textContent = e.message ?? "Security action failed";
   });
 el("revoke-selected").onclick = () => void action("revoke", { id: el("session").value });
 el("close-dc").onclick = () => void action("close-dc");

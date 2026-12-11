@@ -605,7 +605,7 @@ export function createHarnessPanel(options) {
             chosen.label +
               "\nWorkspace: " +
               cfg.root +
-              "\n\nThis client can execute DC shell commands, create and modify files, search, run project commands and automatically share results without per-operation prompts. Allowlisted external MCP tools may send arguments to third-party services; local memory is scoped to this workspace and OAuth session. Shell commands run as your OS user and can access files and networks beyond the workspace. Only grant this to a trusted client. Revoke stops new work and closes the managed DC worker; escaped processes and completed changes cannot be undone automatically. This grant lasts until revoked, changed or T3 exits.",
+              "\n\nThis client can execute DC shell commands, create and modify files, search, run project commands and automatically share results without per-operation prompts. External MCP calls always require separate local approval and reviewed results. Project commands use an offline OS sandbox with limited writes; sensitive reads are not comprehensively isolated. Local memory is scoped to this workspace and OAuth session. Only grant this to a trusted client. Revoke stops new work and closes the managed DC worker; escaped processes and completed changes cannot be undone automatically. This grant lasts until revoked, changed or T3 exits.",
             "Enable Full Access",
           )
         )
@@ -618,6 +618,12 @@ export function createHarnessPanel(options) {
           "approval-required",
           input.id === undefined ? {} : { revokeId: input.id },
         );
+      } else if (action === "security-pause") {
+        await c.setSecurityPaused(true);
+      } else if (action === "security-resume") {
+        if (await confirm("Resume agent security access?",
+          "This clears the local pause. All previous grants remain revoked; explicitly grant each client again.", "Resume"))
+          await c.setSecurityPaused(false);
       } else if (action === "close-dc") {
         if (
           await confirm(
@@ -909,6 +915,8 @@ export function createHarnessPanel(options) {
             "grant",
             "grant-full-access",
             "revoke",
+            "security-pause",
+            "security-resume",
             "close-dc",
             "create",
             "get",
