@@ -960,7 +960,7 @@ export const SETTINGS_SEARCH_ITEMS = [
   {
     id: "t3-connect",
     localEnvironmentOnly: true,
-    title: "T3 Connect",
+    title: "Sphere Connect",
     to: "/settings/connections",
     targetId: "connections-environment",
     searchTerms: ["managed tunnel cloud other devices remote"],
@@ -1228,7 +1228,7 @@ export function searchSettings(
       if (!isElectron && item.desktopOnly === true) return [];
       if (
         (item.to === "/settings/agent-manager" || item.agentHubOnly) &&
-        APP_BASE_NAME !== "T3 Agent Hub"
+        APP_BASE_NAME !== "Sphere Agent Hub"
       )
         return [];
       if (item.releaseChannelOnly && !isElectron && HOSTED_APP_CHANNEL === null) return [];

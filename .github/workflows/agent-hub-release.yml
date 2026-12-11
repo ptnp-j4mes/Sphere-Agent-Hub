@@ -129,7 +129,7 @@ jobs:
           }
           trap cleanup EXIT
           ditto -x -k "$zip" "$extracted"
-          app="$extracted/T3 Agent Hub.app"
+          app="$extracted/Sphere Agent Hub.app"
           [[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Contents/Info.plist")" == local.t3.agenthub ]]
           [[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")" == "$version" ]]
           [[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleName' "$app/Contents/Info.plist")" == "Sphere Agent Hub" ]]
@@ -142,7 +142,7 @@ jobs:
           node scripts/verify-agent-hub-release.mjs "$directory" "$version" "$GITHUB_REPOSITORY" "$app/Contents/Resources/app-update.yml"
           hdiutil attach -readonly -nobrowse -mountpoint "$mounted" "$dmg"
           attached=1
-          dmg_app="$mounted/T3 Agent Hub.app"
+          dmg_app="$mounted/Sphere Agent Hub.app"
           [[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$dmg_app/Contents/Info.plist")" == local.t3.agenthub ]]
           [[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$dmg_app/Contents/Info.plist")" == "$version" ]]
           [[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleName' "$dmg_app/Contents/Info.plist")" == "Sphere Agent Hub" ]]

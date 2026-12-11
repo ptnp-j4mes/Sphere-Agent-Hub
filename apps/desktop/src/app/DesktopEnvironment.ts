@@ -93,7 +93,7 @@ export class DesktopEnvironment extends Context.Service<
   }
 >()("@t3tools/desktop/app/DesktopEnvironment") {}
 
-const APP_BASE_NAME = "T3 Code";
+const APP_BASE_NAME = "Sphere Agent Hub";
 
 function resolveDesktopAppStageLabel(input: {
   readonly isDevelopment: boolean;
@@ -112,9 +112,9 @@ export function resolveDesktopAppBranding(input: {
 }): DesktopAppBranding {
   const stageLabel = resolveDesktopAppStageLabel(input);
   return {
-    baseName: input.appVersion.includes("-agenthub.") ? "T3 Agent Hub" : APP_BASE_NAME,
+    baseName: input.appVersion.includes("-agenthub.") ? "Sphere Agent Hub" : APP_BASE_NAME,
     stageLabel,
-    displayName: `${input.appVersion.includes("-agenthub.") ? "SAH : Sphere Agent Hub" : APP_BASE_NAME} (${stageLabel})`,
+    displayName: `${input.appVersion.includes("-agenthub.") ? "Sphere Agent Hub" : APP_BASE_NAME} (${stageLabel})`,
   };
 }
 

@@ -172,7 +172,7 @@ describe("cloud environment offline reasons", () => {
 
     discovery.listEnvironments.mockResolvedValue(new Map([[newMachineId, offlineEntry()]]));
     await mount();
-    expect(rowText()).toContain("T3 Connect · Not added · Relay offline");
+    expect(rowText()).toContain("Sphere Connect · Not added · Relay offline");
 
     await act(async () => {
       publish({

@@ -133,19 +133,19 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
 }
 
 function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
-  if (APP_BASE_NAME === "T3 Agent Hub") {
+  if (APP_BASE_NAME === "Sphere Agent Hub") {
     return (
       <span className="inline-flex w-max min-w-0 items-center gap-2 leading-none">
         <img src="/apple-touch-icon.png" alt="" className="size-7 shrink-0 rounded-md" />
         <span className="flex flex-col gap-0.5">
-          <span className="text-sm font-semibold tracking-tight">SAH</span>
+          <span className="text-sm font-semibold tracking-tight">Sphere</span>
           <span
             className={cn(
               "whitespace-nowrap text-3xs",
               onBackdrop ? "text-white/75" : "text-muted-foreground",
             )}
           >
-            Sphere Agent Hub
+            Agent Hub
           </span>
         </span>
       </span>
@@ -156,14 +156,14 @@ function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
     // Padding keeps ascenders and round-letter overshoot inside the truncation clip.
     <span className="inline-flex w-max min-w-0 flex-col items-start justify-center gap-0.5 leading-none">
       <span className="inline-flex w-max min-w-0 flex-none items-baseline gap-1 text-sm font-medium tracking-tight">
-        <T3Wordmark aria-label="T3" className="h-[1cap] w-auto shrink-0" />
+        <T3Wordmark aria-label="Sphere" className="h-[1cap] w-auto shrink-0" />
         <span
           className={cn(
             "truncate [text-box:trim-both_cap_alphabetic] supports-[text-box:trim-both_cap_alphabetic]:py-1",
             onBackdrop ? "text-white/70" : "text-muted-foreground",
           )}
         >
-          Code
+          Sphere Agent Hub
         </span>
       </span>
       <span
@@ -212,7 +212,7 @@ export const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   });
   const pullRequestsSupported = usePullRequestsSupported();
   const [historyOpen, setHistoryOpen] = useState(false);
-  const historySupported = APP_BASE_NAME === "T3 Agent Hub" && !!window.desktopBridge?.agentManager;
+  const historySupported = APP_BASE_NAME === "Sphere Agent Hub" && !!window.desktopBridge?.agentManager;
   const closeMobileSidebar = useCallback(() => {
     if (isMobile) {
       setOpenMobile(false);
