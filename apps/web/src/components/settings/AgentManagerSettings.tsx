@@ -3861,7 +3861,7 @@ export function McpHistoryDialog({
   );
   const run = useCallback(async (action: string, input: Record<string, unknown> = {}) => {
     const bridge = window.desktopBridge?.agentManager;
-    if (!bridge) throw Error("MCP history is available in the local T3 Agent Hub desktop app.");
+    if (!bridge) throw Error("MCP history is available in the local Sphere Agent Hub desktop app.");
     const result = await bridge({ action, input });
     if (!result.ok) throw Error(result.message ?? "Local operation refused.");
     return result;
@@ -3913,7 +3913,7 @@ export function McpHistoryDialog({
 
 function useAgentManagerContext() {
   const navigate = useNavigate();
-  const supported = APP_BASE_NAME === "T3 Agent Hub" && !!window.desktopBridge?.agentManager;
+  const supported = APP_BASE_NAME === "Sphere Agent Hub" && !!window.desktopBridge?.agentManager;
   const [overview, setOverview] = useState<Overview | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -3926,7 +3926,7 @@ function useAgentManagerContext() {
   );
   const run = useCallback(async (action: string, input: Record<string, unknown> = {}) => {
     const bridge = window.desktopBridge?.agentManager;
-    if (!bridge) throw Error("Agent Manager is available in the T3 Agent Hub desktop app.");
+    if (!bridge) throw Error("Agent Manager is available in the Sphere Agent Hub desktop app.");
     const r = await bridge({ action, input });
     if (!r.ok) throw Error(r.message ?? "Local operation refused.");
     return r;
@@ -4051,7 +4051,7 @@ export function AgentManagerSettings({ tab }: { tab: AgentTab }) {
         </div>
         {!supported ? (
           <SettingsSection title="Desktop only">
-            <Empty>Available in the T3 Agent Hub desktop build.</Empty>
+            <Empty>Available in the Sphere Agent Hub desktop build.</Empty>
           </SettingsSection>
         ) : (
           <>

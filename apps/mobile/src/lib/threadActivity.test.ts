@@ -85,20 +85,20 @@ it("shows only the structured path in expanded mobile read details", () => {
   expect(withoutPath?.canExpand).toBe(false);
 });
 
-it("expands a T3 Code notice to the prompt the agent got", () => {
+it("expands a Sphere Agent Hub notice to the prompt the agent got", () => {
   const item = {
     ...base("restart-notice", "2026-06-20T00:00:03.000Z", 2),
     type: "notification",
     source: { kind: "system" },
     outcome: "updated",
-    summary: "T3 Code restarted and resumed this turn",
+    summary: "Sphere Agent Hub restarted and resumed this turn",
     detail: "Continue where you left off.",
   } as OrchestrationV2TurnItem;
   const [activity] = buildThreadFeed([projected(item, 0)]).flatMap((entry) =>
     entry.type === "activity-group" ? entry.activities : [],
   );
 
-  expect(activity?.summary).toBe("T3 Code restarted and resumed this turn");
+  expect(activity?.summary).toBe("Sphere Agent Hub restarted and resumed this turn");
   expect(activity?.canExpand).toBe(true);
   expect(activity?.getFullDetail()).toBe("Continue where you left off.");
 });
@@ -1471,7 +1471,7 @@ describe("buildThreadFeed", () => {
   it.each([
     [
       "failed",
-      "await sky.type_text({app:'T3 Code (Nightly)',text:'debug(ga.run)'});",
+      "await sky.type_text({app:'Sphere Agent Hub (Nightly)',text:'debug(ga.run)'});",
       "Restrict the breakpoint to Git actions",
       "computer",
     ],

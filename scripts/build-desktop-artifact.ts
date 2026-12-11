@@ -2744,9 +2744,9 @@ export function resolveDesktopUpdateChannel(version: string): "latest" | "nightl
 }
 
 export function resolveDesktopDmgBackgroundChannel(
-  version: string,
+  _version: string,
 ): "latest" | "nightly" | "agenthub" {
-  return version.includes("-agenthub.") ? "agenthub" : resolveDesktopUpdateChannel(version);
+  return "agenthub";
 }
 
 // Pull request builds (`-pr.<n>.`) and the maintainers' preview train
@@ -2768,27 +2768,12 @@ export function resolveDesktopWebAssetBrand(version: string): WebAssetBrand {
     : resolveWebAssetBrandForChannel(resolveDesktopUpdateChannel(version));
 }
 
-export function resolveDesktopBuildIconAssets(version: string): DesktopBuildIconAssets {
-  if (version.includes("-agenthub.")) {
-    return {
-      macIconPng: BRAND_ASSET_PATHS.agentHubDesktopIconPng,
-      macIconIcns: BRAND_ASSET_PATHS.agentHubDesktopIconIcns,
-      linuxIconPng: BRAND_ASSET_PATHS.agentHubDesktopIconPng,
-      windowsIconIco: BRAND_ASSET_PATHS.agentHubWindowsIconIco,
-    };
-  }
-  if (resolveDesktopUpdateChannel(version) === "nightly") {
-    return {
-      macIconPng: BRAND_ASSET_PATHS.nightlyMacIconPng,
-      linuxIconPng: BRAND_ASSET_PATHS.nightlyLinuxIconPng,
-      windowsIconIco: BRAND_ASSET_PATHS.nightlyWindowsIconIco,
-    };
-  }
-
+export function resolveDesktopBuildIconAssets(_version: string): DesktopBuildIconAssets {
   return {
-    macIconPng: BRAND_ASSET_PATHS.productionMacIconPng,
-    linuxIconPng: BRAND_ASSET_PATHS.productionLinuxIconPng,
-    windowsIconIco: BRAND_ASSET_PATHS.productionWindowsIconIco,
+    macIconPng: BRAND_ASSET_PATHS.agentHubDesktopIconPng,
+    macIconIcns: BRAND_ASSET_PATHS.agentHubDesktopIconIcns,
+    linuxIconPng: BRAND_ASSET_PATHS.agentHubDesktopIconPng,
+    windowsIconIco: BRAND_ASSET_PATHS.agentHubWindowsIconIco,
   };
 }
 
@@ -2812,8 +2797,8 @@ export function resolvePackageManagerUserAgent(packageManager: string): string {
 export function resolveDesktopProductName(version: string): string {
   if (version.includes("-agenthub.")) return "Sphere Agent Hub";
   return resolveDesktopUpdateChannel(version) === "nightly"
-    ? "T3 Code (Nightly)"
-    : (desktopPackageJson.productName ?? "T3 Code");
+    ? "Sphere Agent Hub (Nightly)"
+    : (desktopPackageJson.productName ?? "Sphere Agent Hub");
 }
 
 export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
@@ -2838,11 +2823,10 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   const buildConfig: Record<string, unknown> = {
     appId: version.includes("-agenthub.") ? "local.t3.agenthub" : DESKTOP_APP_ID,
     productName: resolveDesktopProductName(version),
-    // Agent Hub integrations still launch the binary by this stable name.
+    // Integrations launch this executable by its stable name; productName sets
+    // the user-visible .app name independently.
     ...(version.includes("-agenthub.") ? { executableName: "T3 Agent Hub" } : {}),
-    artifactName: version.includes("-agenthub.")
-      ? "Sphere-Agent-Hub-${version}-${arch}.${ext}"
-      : "T3-Code-${version}-${arch}.${ext}",
+    artifactName: "Sphere-Agent-Hub-${version}-${arch}.${ext}",
     electronLanguages: [...DESKTOP_ELECTRON_LANGUAGES],
     files: [
       ...DESKTOP_FILE_EXCLUSIONS,
@@ -2913,9 +2897,9 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
         // macOS 26 offers Messages/Mail codes in every text field unless opted out.
         NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac: true,
         NSLocalNetworkUsageDescription:
-          "T3 Code connects to devices on your local network for remote environments and commands run by terminals and coding agents.",
+          "Sphere Agent Hub connects to devices on your local network for remote environments and commands run by terminals and coding agents.",
         NSScreenCaptureUsageDescription:
-          "T3 Code captures the active window when you use the window capture shortcut.",
+          "Sphere Agent Hub captures the active window when you use the window capture shortcut.",
         // macOS lists an app under Default web browser only when it opens web
         // pages as documents as well as http and https links (see protocols).
         CFBundleDocumentTypes: [
@@ -2931,7 +2915,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
         ? []
         : [
             {
-              name: "T3 Code",
+              name: "Sphere Agent Hub",
               schemes: ["t3code", "t3code-dev"],
             },
             // Lets people choose T3 Code as their default web browser, which opens
@@ -2998,7 +2982,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       // t3code:// OAuth callbacks to the app.
       protocols: [
         {
-          name: "T3 Code",
+          name: "Sphere Agent Hub",
           schemes: ["t3code", "t3code-dev"],
         },
       ],
@@ -4115,7 +4099,7 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
     private: true,
     packageManager: rootPackageJson.packageManager,
     description:
-      "T3 Code is an open-source desktop app for coding agents. Work with your existing agent subscriptions, review code changes, and run commands in your projects. Connect from desktop, web, or mobile to continue working remotely.",
+      "Sphere Agent Hub is an open-source desktop app for coding agents. Work with your existing agent subscriptions, review code changes, and run commands in your projects. Connect from desktop, web, or mobile to continue working remotely.",
     license: "MIT",
     // Required by the .deb control file.
     homepage: "https://t3.codes",
@@ -4404,7 +4388,7 @@ const buildDesktopArtifactCli = Command.make("build-desktop-artifact", {
     Flag.optional,
   ),
 }).pipe(
-  Command.withDescription("Build a desktop artifact for T3 Code."),
+  Command.withDescription("Build a desktop artifact for Sphere Agent Hub."),
   Command.withHandler((input) => Effect.flatMap(resolveBuildOptions(input), buildDesktopArtifact)),
 );
 

@@ -121,7 +121,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
     (item) =>
       (item.to !== "/settings/projects" || isSettingsOverviewVisible(scopeSearch)) &&
       (item.to !== "/settings/agent-manager" ||
-        (APP_BASE_NAME === "T3 Agent Hub" && Boolean(window.desktopBridge?.agentManager))),
+        (APP_BASE_NAME === "Sphere Agent Hub" && Boolean(window.desktopBridge?.agentManager))),
   );
   const { isMobile, setOpenMobile, open, setOpen } = useSidebar();
   const searchInputRef = useRef<HTMLInputElement>(null);

@@ -426,7 +426,7 @@ function AboutVersionSection() {
   const buttonLabel =
     actionLabel[action] ?? statusLabel[updateState?.status ?? ""] ?? "Check for Updates";
   const description =
-    (APP_BASE_NAME === "T3 Agent Hub" ? updateState?.message : null) ??
+    (APP_BASE_NAME === "Sphere Agent Hub" ? updateState?.message : null) ??
     (action === "download" || action === "install"
       ? "Update available."
       : "Current version of the application.");
@@ -455,7 +455,7 @@ function AboutVersionSection() {
           </Tooltip>
         }
       />
-      {hasDesktopBridge && APP_BASE_NAME === "T3 Agent Hub" ? (
+      {hasDesktopBridge && APP_BASE_NAME === "Sphere Agent Hub" ? (
         <SettingsRow
           {...searchableSetting("update-track")}
           description="Public signed Agent Hub releases only. Preview builds do not receive automatic updates."
@@ -3400,7 +3400,7 @@ export function GeneralSettingsPanel() {
         )}
         <SettingsRow
           {...searchableSetting("privacy-policy")}
-          description="How we handle your data, including the anonymous usage data T3 Code collects."
+          description="How we handle your data, including the anonymous usage data Sphere Agent Hub collects."
           control={
             <Button
               render={<a href={PRIVACY_POLICY_URL} target="_blank" rel="noreferrer noopener" />}
@@ -3434,7 +3434,7 @@ export function GeneralSettingsPanel() {
         />
         <SettingsRow
           {...searchableSetting("open-source-licenses")}
-          description="Notices for dependencies, assets, and optional tools used by T3 Code."
+          description="Notices for dependencies, assets, and optional tools used by Sphere Agent Hub."
           control={
             <Button
               render={<Link to="/settings/open-source-licenses" />}
