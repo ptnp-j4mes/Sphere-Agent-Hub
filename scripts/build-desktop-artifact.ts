@@ -2893,7 +2893,12 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       icon: "icon.icns",
       category: "public.app-category.developer-tools",
       extendInfo: {
-        ...(version.includes("-agenthub.") ? { CFBundleDisplayName: "Sphere Agent Hub" } : {}),
+        ...(version.includes("-agenthub.")
+          ? {
+              CFBundleName: "Sphere Agent Hub",
+              CFBundleDisplayName: "Sphere Agent Hub",
+            }
+          : {}),
         // macOS 26 offers Messages/Mail codes in every text field unless opted out.
         NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac: true,
         NSLocalNetworkUsageDescription:
