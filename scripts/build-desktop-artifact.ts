@@ -2955,7 +2955,12 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
         height: 432,
       },
       contents: [
-        { x: 166, y: 214, type: "file" },
+        {
+          x: 166,
+          y: 214,
+          type: "file",
+          name: `${resolveDesktopProductName(version)}.app`,
+        },
         { x: 474, y: 214, type: "link", path: "/Applications" },
       ],
       iconSize: 120,
