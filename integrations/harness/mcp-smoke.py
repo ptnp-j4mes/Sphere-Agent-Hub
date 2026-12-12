@@ -1,4 +1,4 @@
-"""Local fixture only: exercise packaged T3 MCP through real reverse relay."""
+"""Local fixture only: exercise packaged SAH MCP through real reverse relay."""
 import importlib.util
 import os
 import sys

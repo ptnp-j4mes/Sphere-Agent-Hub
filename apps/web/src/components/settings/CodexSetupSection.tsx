@@ -655,7 +655,10 @@ function ManagedCodexSetup({
   const callbackCompletion =
     !handoff && auth?.phase === "waiting" && url ? (
       <div className="flex w-full flex-col gap-3 text-xs leading-relaxed text-muted-foreground">
-        <p>If sign-in doesn't return to Sphere Agent Hub, paste the URL from the final localhost page.</p>
+        <p>
+          If sign-in doesn't return to Sphere Agent Hub, paste the URL from the final localhost
+          page.
+        </p>
         <form
           className="flex flex-col gap-2 sm:flex-row sm:items-center"
           onSubmit={(event) => {
@@ -711,7 +714,7 @@ function ManagedCodexSetup({
           <details>
             <summary className="cursor-pointer">Other ways to connect</summary>
             <Button className="mt-2" size="sm" variant="outline" render={<a href={handoffUrl} />}>
-              Use T3 desktop for automatic return
+              Use SAH desktop for automatic return
             </Button>
           </details>
         ) : null}

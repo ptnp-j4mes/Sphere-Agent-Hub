@@ -344,8 +344,8 @@ export function McpPairingSection({ run, report }: Props) {
               </Badge>
             </div>
             <p className="text-xs text-muted-foreground">
-              Start all MCP profiles on this T3 backend. Uses your configured ngrok account; no
-              separate test backend or Terminal. Stops when T3 quits.
+              Start all MCP profiles on this SAH backend. Uses your configured ngrok account; no
+              separate test backend or Terminal. Stops when SAH quits.
             </p>
             <label className="block space-y-1.5 text-sm font-medium">
               <span>Public hostname</span>

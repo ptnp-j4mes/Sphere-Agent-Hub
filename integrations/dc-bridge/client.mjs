@@ -16,7 +16,7 @@ export async function jsonResponse(response, limit = MAX_RESPONSE) {
         const { done, value } = await reader.read();
         if (done) break;
         total += value.byteLength;
-        if (total > limit) throw Error("T3 response exceeds bridge limit");
+        if (total > limit) throw Error("SAH response exceeds bridge limit");
         chunks.push(Buffer.from(value));
       }
     } finally {
@@ -60,11 +60,11 @@ export class BridgeClient {
     });
     if (response.status === 401) {
       await response.body?.cancel();
-      throw Error("T3 OAuth session expired or revoked; sign in again");
+      throw Error("SAH OAuth session expired or revoked; sign in again");
     }
     if (!response.ok) {
       await response.body?.cancel();
-      throw Error("T3 MCP HTTP " + response.status);
+      throw Error("SAH MCP HTTP " + response.status);
     }
     const session = response.headers.get("mcp-session-id");
     if (method === "initialize") {
@@ -116,7 +116,7 @@ export class BridgeClient {
           const { done, value } = await reader.read();
           if (done) break;
           total += value.byteLength;
-          if (total > MAX_RESPONSE) throw Error("T3 response exceeds bridge limit");
+          if (total > MAX_RESPONSE) throw Error("SAH response exceeds bridge limit");
           pending += decoder.decode(value, { stream: true });
           const events = pending.split(/\r?\n\r?\n/);
           pending = events.pop();
@@ -145,10 +145,10 @@ export class BridgeClient {
       Object.hasOwn(data, "method") ||
       Object.hasOwn(data, "result") === Object.hasOwn(data, "error")
     )
-      throw Error("Invalid T3 MCP response");
+      throw Error("Invalid SAH MCP response");
     if (Object.hasOwn(data, "error"))
-      throw Error("T3 MCP error " + String(data.error?.code ?? "unknown"));
-    if (!isObject(data.result)) throw Error("Invalid T3 MCP result");
+      throw Error("SAH MCP error " + String(data.error?.code ?? "unknown"));
+    if (!isObject(data.result)) throw Error("Invalid SAH MCP result");
     if (method === "initialize") this.session = session;
     return data.result;
   }
@@ -158,10 +158,10 @@ export class BridgeClient {
       const r = await this.exchange("initialize", {
         protocolVersion: VERSION,
         capabilities: {},
-        clientInfo: { name: "T3 Desktop Commander Bridge", version: "1.0.0" },
+        clientInfo: { name: "SAH Desktop Commander Bridge", version: "1.0.0" },
       });
       if (r.protocolVersion !== VERSION || !isObject(r.capabilities?.tools))
-        throw Error("Unsupported T3 MCP protocol");
+        throw Error("Unsupported SAH MCP protocol");
       await this.exchange("notifications/initialized", undefined, true);
       return r;
     } catch (error) {

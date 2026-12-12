@@ -48,7 +48,7 @@ try {
     main,
     `const {app,dialog}=require("electron");
 const {pathToFileURL}=require("node:url");
-app.setName("T3 Agent Manager Fixture");
+app.setName("SAH Agent Manager Fixture");
 app.setPath("userData",${JSON.stringify(path.join(tmp, "electron-user"))});
 app.on("window-all-closed",()=>{});
 app.whenReady().then(async()=>{

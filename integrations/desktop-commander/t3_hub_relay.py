@@ -1,4 +1,4 @@
-"""Run the local T3 server behind an authenticated self-hosted reverse relay."""
+"""Run the local SAH server behind an authenticated self-hosted reverse relay."""
 import getpass
 import json
 import os
@@ -69,7 +69,7 @@ def run(launcher, host=None):
     if not node or not entry.is_file():
         raise RuntimeError("Install the local relay runtime before starting")
     print("MCP URL: https://"+configured+"/mcp")
-    print("Only the existing T3 OAuth/MCP gateway will be exposed.")
+    print("Only the existing SAH OAuth/MCP gateway will be exposed.")
     if input("Type start to connect this Mac to the Dev relay: ").strip()!="start":
         return
     launcher.check_port(PUBLIC_PORT)
@@ -79,7 +79,7 @@ def run(launcher, host=None):
         server = launcher.start_server()
         gateway = Gateway(configured,directory,allow_custom_domain=True)
         gateway.start()
-        # Keep the normal local T3 OAuth approval screen on loopback.
+        # Keep the normal local SAH OAuth approval screen on loopback.
         env = dict(os.environ)
         for key in list(env):
             if key in ("NODE_OPTIONS","NODE_EXTRA_CA_CERTS","NODE_TLS_REJECT_UNAUTHORIZED","HTTP_PROXY","HTTPS_PROXY","ALL_PROXY","http_proxy","https_proxy","all_proxy"):
@@ -99,7 +99,7 @@ def run(launcher, host=None):
             time.sleep(1)
         if not ready:
             raise RuntimeError("Dev relay not ready; check HTTPS, enrollment and Nginx")
-        print("\nT3 Agent Hub remote gateway READY: https://"+configured+"/mcp",flush=True)
+        print("\nSphere Agent Hub remote gateway READY: https://"+configured+"/mcp",flush=True)
         print("Keep this terminal open. Ctrl+C stops the agent and local server.",flush=True)
         print("When ChatGPT requests OAuth approval, continue on this Mac and run t3-hub pairing in a second Terminal.",flush=True)
         while server.poll() is None and agent.poll() is None:

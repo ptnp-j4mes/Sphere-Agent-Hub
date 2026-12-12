@@ -4,7 +4,7 @@ const labels = {
   connecting: "Connecting…",
   connected: "Connected",
   reconnecting: "Reconnecting…",
-  "waiting-for-backend": "Waiting for T3 backend…",
+  "waiting-for-backend": "Waiting for SAH backend…",
 };
 let operating = false,
   state = null,
@@ -52,7 +52,8 @@ async function action(name, input) {
     else if (r.approval) {
       by("approval").hidden = false;
       by("code").value = r.approval.code;
-      by("expiry").textContent = "Expires: " + String(r.approval.expiresAt ?? "See T3 Connections");
+      by("expiry").textContent =
+        "Expires: " + String(r.approval.expiresAt ?? "See SAH Connections");
     } else if (name === "copy-url") by("message").textContent = "MCP URL copied.";
   } catch {
     by("message").textContent = "Remote panel unavailable. Reopen from T3.";

@@ -1,6 +1,6 @@
 """Narrow HTTPS/ngrok ingress for T3. OAuth approval is loopback-only.
 
-The gateway never substitutes an administrator token. T3 issues and verifies
+The gateway never substitutes an administrator token. SAH issues and verifies
 its own MCP client sessions. Only sessions exchanged through this gateway
 are admitted on its public MCP route.
 """
@@ -213,7 +213,7 @@ class Gateway:
     def page(self, h, title, body, status=200):
         self.send(h, status, """<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>T3 Agent Hub</title><style>
+<title>Sphere Agent Hub</title><style>
 body{font:16px system-ui,sans-serif;max-width:600px;margin:60px auto;padding:0 24px;color:#20242b}
 h1{font-size:25px}p{line-height:1.55}label{display:block;margin:18px 0}
 input,select,button{font:inherit;padding:9px;max-width:100%}
@@ -323,7 +323,7 @@ small{overflow-wrap:anywhere;color:#555}a{color:#175aab}
             if status != 302 or not loc.startswith("/connect-agent?"):
                 if status == 302 and callback_ok(loc, True):
                     return self.send(h, 302, headers={"Location": loc})
-                return self.send(h, 400, "T3 rejected the authorization request")
+                return self.send(h, 400, "SAH rejected the authorization request")
             status, _, body = self.small("POST", APPROVAL, json.dumps(auth).encode())
             detail = json.loads(body)
             if status != 200 or detail.get("redirectTo") or detail.get("environmentHost") != self.domain:
@@ -337,7 +337,7 @@ small{overflow-wrap:anywhere;color:#555}a{color:#175aab}
                 self.pending[ticket] = {"auth": auth, "detail": detail, "expires": now + 300}
             link = self.local_origin + "/approve?ticket=" + ticket
             return self.page(h, "Approve on your Mac",
-                "<p>This request must be approved on the Mac running T3 Agent Hub. "
+                "<p>This request must be approved on the Mac running Sphere Agent Hub. "
                 "Open this page on that Mac. The approval screen is not exposed through ngrok.</p>"
                 '<p><a href="' + html.escape(link, quote=True) + '">Continue to local approval</a></p>'
                 "<p>Only continue if you just started this connection from ChatGPT.</p>")
@@ -357,7 +357,7 @@ small{overflow-wrap:anywhere;color:#555}a{color:#175aab}
                 entry["csrf"] = csrf
                 detail = entry["detail"]
                 target = entry["auth"]["redirect_uri"]
-            return self.page(h, "Authorize T3 Agent Hub",
+            return self.page(h, "Authorize Sphere Agent Hub",
                 "<p>App: <strong>" + html.escape(detail.get("clientName","")) + "</strong> (self-declared)</p>"
                 "<p>Callback: <small>" + html.escape(target) + "</small></p>"
                 "<p>Public endpoint: " + html.escape(self.origin) + "</p>"
@@ -464,7 +464,7 @@ def ngrok_status(launcher):
 def pairing_command(hub, exe, entry, env):
     return [str(exe), str(entry), "auth", "pairing", "create", "--base-dir", str(hub),
             "--scope", "orchestration:read", "--scope", "orchestration:operate",
-            "--ttl", "5m", "--label", "T3 ngrok approval", "--json"]
+            "--ttl", "5m", "--label", "SAH ngrok approval", "--json"]
 
 
 def run_ngrok(launcher, domain=None):
@@ -538,7 +538,7 @@ def run_ngrok(launcher, domain=None):
             time.sleep(1)
         if not ready:
             raise RuntimeError("Public OAuth endpoint could not be verified")
-        print("\nT3 Agent Hub remote gateway READY:", gateway.origin + "/mcp", flush=True)
+        print("\nSphere Agent Hub remote gateway READY:", gateway.origin + "/mcp", flush=True)
         print("ChatGPT: Plugins > Add custom MCP server > public HTTPS URL > OAuth.", flush=True)
         print("Keep this terminal open. Ctrl+C stops ngrok and the local server.", flush=True)
         print("For local approval, open another Terminal and run t3-hub pairing.", flush=True)

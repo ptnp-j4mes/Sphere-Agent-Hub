@@ -208,7 +208,7 @@ function namedProjectReadme(name: string): string {
     "",
     `# ${name}`,
     "",
-    "Created in [T3 Code](https://t3.codes).",
+    "Created in [Sphere Agent Hub](https://github.com/ptnp-j4mes/Sphere-Agent-Hub).",
     "",
   ].join("\n");
 }

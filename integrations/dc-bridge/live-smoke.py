@@ -1,4 +1,4 @@
-"""Exercise DC CLI and direct MCP clients against an isolated, packaged T3 backend.
+"""Exercise DC CLI and direct MCP clients against an isolated, packaged SAH backend.
 Test-only OAuth pairing/approval; never uses the live app's home or credentials.
 """
 import importlib.util
@@ -35,7 +35,7 @@ def fixture_env(home):
 
 launcher.cli_env = fixture_env
 node = shutil.which("node")
-assert node and launcher.EXE.exists(), "Requires Node and a packaged T3 Agent Hub"
+assert node and launcher.EXE.exists(), "Requires Node and a packaged Sphere Agent Hub"
 
 with tempfile.TemporaryDirectory(prefix="t3-dc-bridge-live-", dir="/private/tmp") as tmp:
     home = Path(tmp)
@@ -80,7 +80,7 @@ with tempfile.TemporaryDirectory(prefix="t3-dc-bridge-live-", dir="/private/tmp"
         sign_in(native)
         rows = json.loads(subprocess.run([str(launcher.EXE), str(launcher.ENTRY), "auth", "session", "list",
             "--base-dir", str(home), "--json"], env=launcher.cli_env(home), capture_output=True, text=True, check=True).stdout)
-        ids = [r["sessionId"] for r in rows if r.get("subject") == "mcp-client" and r.get("client", {}).get("label") == "T3 Desktop Commander Bridge"]
+        ids = [r["sessionId"] for r in rows if r.get("subject") == "mcp-client" and r.get("client", {}).get("label") == "SAH Desktop Commander Bridge"]
         assert len(ids) == 2 and len(set(ids)) == 2, "Expected independent OAuth sessions"
         # Match the synthetic session to the local credential via signed token payload.
         # Do not inspect any live user token or print the fixture credential.
@@ -131,7 +131,7 @@ with tempfile.TemporaryDirectory(prefix="t3-dc-bridge-live-", dir="/private/tmp"
         assert cli(native, "call", "t3_harness_get", jid, success=False)["isError"]
         assert cli(bridge, "call", "t3_harness_list", "{}", success=False)["isError"]
         assert (workspace / "sample.txt").read_text() == "fixture"
-        print("PASS: real T3 OAuth PKCE, tool discovery, independent sessions, single grant isolation")
+        print("PASS: real SAH OAuth PKCE, tool discovery, independent sessions, single grant isolation")
         files = [f"batch-{i}.json" for i in range(16)]
         for file in files:
             (workspace / file).write_text('{"value":1}')

@@ -96,7 +96,7 @@ const unauthorized = (input: {
   return HttpServerResponse.jsonUnsafe(
     {
       error: "invalid_mcp_credential",
-      message: "A valid T3 Code MCP credential is required.",
+      message: "A valid Sphere Agent Hub MCP credential is required.",
     },
     {
       status: 401,
@@ -1001,7 +1001,7 @@ export const layerConversationToolkit = toolkitRegistration(
 );
 
 export const layerMcpTransport = McpServer.layerHttp({
-  name: "T3 Code",
+  name: "Sphere Agent Hub",
   version: packageJson.version,
   path: "/mcp",
   // Prefer the newer handshake revision without breaking existing bridge clients.

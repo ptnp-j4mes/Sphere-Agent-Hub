@@ -1,20 +1,20 @@
-# Desktop Commander to T3 bridge
+# Desktop Commander to SAH bridge
 
-Use T3 Native MCP directly, or use an existing Desktop Commander connection
-to reach the same T3 MCP server on the Mac. This is a client adapter, not a
+Use SAH Native MCP directly, or use an existing Desktop Commander connection
+to reach the same SAH MCP server on the Mac. This is a client adapter, not a
 second server or execution engine. Native MCP, the embedded Commander worker
 and Dev Relay remain unchanged.
 
 ## Enroll the bridge
 
-1. Open the packaged T3 Agent Hub and choose MCP Driven plus a dedicated
+1. Open the packaged Sphere Agent Hub and choose MCP Driven plus a dedicated
    workspace in **Settings > Agent Manager > Runtime & Access**.
 2. Under **Access Gateway**, enable Desktop Commander Bridge. Use the
    displayed command with the `login` subcommand in the Mac's terminal.
 3. Open the authorization URL locally, verify that the client is named
-   **T3 Desktop Commander Bridge**, and approve it using normal T3 OAuth.
+   **SAH Desktop Commander Bridge**, and approve it using normal SAH OAuth.
 4. Load OAuth sessions in Runtime & Access, select this client, and grant
-   supervised access (or explicitly approved Full Access). T3 requires the
+   supervised access (or explicitly approved Full Access). SAH requires the
    existing local confirmation. A separate OAuth client does not inherit
    another client's Harness grant.
 5. In ChatGPT use the existing DC app to run the displayed command via
@@ -38,7 +38,7 @@ manually).
 - `call TOOL JSON`: calls a discovered tool and prints the MCP result, including
   structured content and isError. Exit 1 on a tool or transport error.
 
-Use the existing T3 task/result/cancel tools for longer work. If a call times
+Use the existing SAH task/result/cancel tools for longer work. If a call times
 out, inspect the existing journal before retrying; the bridge does not replay
 operations. Do not pass credentials or secrets as command-line arguments.
 

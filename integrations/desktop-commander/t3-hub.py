@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Foreground launcher for the private T3 Agent Hub and OpenAI Secure MCP Tunnel."""
+"""Foreground launcher for the private Sphere Agent Hub and OpenAI Secure MCP Tunnel."""
 import argparse
 import base64
 import getpass
@@ -168,7 +168,7 @@ def mcp_probe(header):
     try:
         request(RESOURCE, json.dumps({"jsonrpc":"2.0","id":1,"method":"initialize",
             "params":{"protocolVersion":"2025-06-18","capabilities":{},
-                      "clientInfo":{"name":"T3 Hub tunnel check","version":"1"}}}).encode(),
+                      "clientInfo":{"name":"SAH tunnel check","version":"1"}}}).encode(),
             {"Content-Type":"application/json","Accept":"application/json, text/event-stream",
              "Authorization":header})
         return True
@@ -180,7 +180,7 @@ def mcp_probe(header):
 
 def oauth_login():
     # Local OAuth PKCE, not a privileged token or an authentication bypass.
-    label = "T3 Hub Tunnel " + secrets.token_hex(4)
+    label = "SAH Tunnel " + secrets.token_hex(4)
     state = secrets.token_urlsafe(32)
     verifier = secrets.token_urlsafe(48)
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
@@ -206,7 +206,7 @@ def oauth_login():
             self.send_header("Content-Type","text/plain; charset=utf-8")
             self.send_header("Cache-Control","no-store")
             self.end_headers()
-            self.wfile.write(b"Return to the T3 Hub terminal to finish setup.")
+            self.wfile.write(b"Return to the SAH terminal to finish setup.")
 
     with http.server.HTTPServer(("127.0.0.1", 0), Callback) as callback:
         callback.timeout = 1
@@ -218,25 +218,25 @@ def oauth_login():
         params = {"response_type":"code","client_id":client_id,"redirect_uri":redirect,
                   "code_challenge":challenge,"code_challenge_method":"S256","state":state,"resource":RESOURCE}
         url = ORIGIN + "/oauth/mcp/authorize?" + urllib.parse.urlencode(params)
-        print("Approve the new T3 Hub Tunnel client in the browser. Choose Read only or Supervised.")
-        print("Use the pairing code shown by the local server if T3 asks for one.")
+        print("Approve the new SAH Tunnel client in the browser. Choose Read only or Supervised.")
+        print("Use the pairing code shown by the local server if SAH asks for one.")
         subprocess.run(["/usr/bin/open", url], check=True)
         deadline = time.monotonic() + 300
         while not received and time.monotonic() < deadline:
             callback.handle_request()
         if "code" not in received:
-            raise RuntimeError("T3 OAuth was denied or timed out")
+            raise RuntimeError("SAH OAuth was denied or timed out")
         token = json.loads(request(ORIGIN + "/oauth/mcp/token", urllib.parse.urlencode({
             "grant_type":"authorization_code","code":received["code"],"client_id":client_id,
             "redirect_uri":redirect,"code_verifier":verifier,"resource":RESOURCE,
         }).encode(), {"Content-Type":"application/x-www-form-urlencoded"}))
     header = "Bearer " + token["access_token"]
     if token.get("token_type") != "Bearer" or "\n" in header or "\r" in header or not mcp_probe(header):
-        raise RuntimeError("T3 rejected the new OAuth session")
+        raise RuntimeError("SAH rejected the new OAuth session")
     private_write(STATE / "t3-authorization", header)
     private_write(STATE / "client-label", label)
-    print("T3 OAuth approved. Session is stored locally and can be revoked in T3 Connections.")
-    print("For direct Desktop tools, grant this exact client in T3's local admin command.")
+    print("SAH OAuth approved. Session is stored locally and can be revoked in SAH Connections.")
+    print("For direct Desktop tools, grant this exact client in SAH's local admin command.")
     print("Client label:", label)
     return header
 
@@ -254,7 +254,7 @@ def setup():
     if not key or not key.startswith("sk-") or any(c.isspace() for c in key):
         raise RuntimeError("Invalid runtime API key")
     print("Only use a private tunnel restricted to your approved account/workspace.")
-    print("Everyone authorized to use this tunnel shares the T3 client's approved access.")
+    print("Everyone authorized to use this tunnel shares the SAH client's approved access.")
     if input("Type private to save this configuration: ").strip() != "private":
         raise RuntimeError("Configuration not saved")
     if (STATE / "tunnel-id").exists() and private_read(STATE / "tunnel-id") != tunnel:
@@ -262,7 +262,7 @@ def setup():
             target = STATE / name
             if target.exists():
                 target.unlink()
-        print("Tunnel changed: a new T3 OAuth approval is required. Revoke the old client in T3.")
+        print("Tunnel changed: a new SAH OAuth approval is required. Revoke the old client in T3.")
     private_write(STATE / "tunnel-id", tunnel)
     private_write(STATE / "runtime-key", key)
     print("Configuration saved locally with mode 0600. Run t3-hub run.")
@@ -329,7 +329,7 @@ def grant_desktop():
 
 
 def status():
-    for name, port, endpoint in [("T3 Hub", PORT, "/.well-known/oauth-authorization-server"),
+    for name, port, endpoint in [("SAH Hub", PORT, "/.well-known/oauth-authorization-server"),
                                   ("Tunnel", HEALTH_PORT, "/readyz")]:
         try:
             request(f"http://127.0.0.1:{port}" + endpoint)
@@ -339,7 +339,7 @@ def status():
 
 
 def main():
-    parser = argparse.ArgumentParser(description="T3 Agent Hub private foreground remote launcher")
+    parser = argparse.ArgumentParser(description="Sphere Agent Hub private foreground remote launcher")
     parser.add_argument("command", choices=["setup","run","status","grant-desktop","revoke-desktop","self-test","ngrok","pairing","sessions","ngrok-test","remote","relay-pair","relay-forget","relay-test"], nargs="?", default="run")
     parser.add_argument("--domain", help="Assigned ngrok domain or self-hosted relay hostname")
     parser.add_argument("--session", help="Explicit approved MCP session ID for grant-desktop")
@@ -436,5 +436,5 @@ if __name__ == "__main__":
         print("\nStopped.")
     except Exception as error:
         # Do not dump request bodies or secret-bearing tracebacks.
-        print("T3 Hub:", str(error), file=sys.stderr)
+        print("SAH:", str(error), file=sys.stderr)
         sys.exit(1)

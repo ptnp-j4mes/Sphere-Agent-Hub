@@ -522,7 +522,7 @@ export async function createNativeController({
           throw new Error("Local administrator session unavailable");
         const data = Buffer.from(
           JSON.stringify({
-            label: "T3 native remote approval",
+            label: "SAH native remote approval",
             scopes:
               access === "read-only"
                 ? ["orchestration:read"]
@@ -555,7 +555,7 @@ export async function createNativeController({
           !result.data.credential ||
           result.data.credential.length > 512
         )
-          throw new Error("T3 refused to issue a pairing code");
+          throw new Error("SAH refused to issue a pairing code");
         if (fullTicket) gateway.bindFullAccessCode(fullTicket, result.data.credential);
         return { code: result.data.credential, expiresAt: result.data.expiresAt };
       }),

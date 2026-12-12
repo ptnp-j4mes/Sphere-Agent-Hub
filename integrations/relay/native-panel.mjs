@@ -83,7 +83,7 @@ export function createNativePanel(options) {
                 buttons: ["Cancel", "Enable auto-start"],
                 defaultId: 0,
                 cancelId: 0,
-                message: "Connect to this Dev relay whenever T3 opens?",
+                message: "Connect to this Dev relay whenever SAH opens?",
                 detail:
                   "Only the enrolled host " +
                   current.host +
@@ -116,7 +116,7 @@ export function createNativePanel(options) {
             ok: false,
             state: { ...c.state(), managed, profile },
             message:
-              "Operation refused or unavailable. Check the Dev hostname, enrollment and local T3 backend.",
+              "Operation refused or unavailable. Check the Dev hostname, enrollment and local SAH backend.",
           };
         }
       });

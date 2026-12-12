@@ -1,4 +1,4 @@
-# T3 Standalone Harness 0.1.0 preview
+# SAH Standalone Harness 0.1.0 preview
 
 The native macOS panel is available under Harness > Standalone Harness.
 The original T3 providers remain installed for compatibility, but the harness
@@ -52,7 +52,7 @@ requires local approvals. MCP Driven Full Access automatically advances
 new eligible jobs and shares their results. Explicit workflows require no
 model; the optional native agent loop requires separate local model enablement.
 Revoke the grant to block new requests and status reads; also revoke the
-OAuth session in T3 when removing ChatGPT access. Profile changes invalidate
+OAuth session in SAH when removing ChatGPT access. Profile changes invalidate
 old task admission. No remote authorization is granted by default.
 
 Run tests with npm ci --ignore-scripts and npm test in this directory.
@@ -65,7 +65,7 @@ workspace, save the profile, and grant the intended OAuth session. It needs
 no API key, model ID, Claude login, Claude Agent SDK or Claude Code process.
 The separate optional model runtimes remain available; they are not needed
 for explicit MCP workflows.
-This is a native T3 workflow inspired by Claude Code's documented tooling
+This is a native SAH workflow inspired by Claude Code's documented tooling
 and permissions, not a copy or unauthenticated execution of its proprietary
 runtime.
 
@@ -93,7 +93,7 @@ previously disclosed data cannot be recalled. MCP-driven tasks support a single 
 of 2-16 existing source files (48 KiB aggregate), and locally approved finite
 project commands, and separately approved native DC operations.
 
-## T3 Commander Engine 0.1.0
+## SAH Commander Engine 0.1.0
 
 This native execution layer derives from the MIT DesktopCommanderMCP source
 at commit 60ecf19f7849cb08da4fe908fcc9682148bb5bfc. The user's local fork branch
@@ -166,7 +166,7 @@ OAuth session. In Supervised Access, call a t3_dc_* tool; select its queued job 
 Harness panel and inspect its entire argument JSON before selecting Review
 and run DC tool. The first approved operation opens a persistent local
 worker from the pinned DC 0.3.5 runtime (auto-extracted from the packaged
-archive if missing). T3 calls upstream filesystem, search, edit and
+archive if missing). SAH calls upstream filesystem, search, edit and
 terminal handlers through a private stdio MCP adapter; the public DC
 server and feedback routes are not started. No model call is involved.
 
@@ -215,7 +215,7 @@ single-file/batch tasks when those guarantees are required.
 ## Full Access lifecycle
 
 Use the Full Access button in Remote access only for an active OAuth client
-already granted T3 full-access. The local confirmation describes the local
+already granted SAH full-access. The local confirmation describes the local
 OS execution and automatic output disclosure risk. The controller checks
 the session against the local backend; the MCP server independently checks
 the token's full-access ceiling. Each new job has a grant epoch. Existing
@@ -244,7 +244,7 @@ compare against the vendored distribution, and review before replacing it.
 ## Native external MCP gateway (Standalone)
 
 MCP Driven can discover and call other MCP servers directly without Codex,
-Claude, a model API key, or a separate T3 provider. The existing local approval,
+Claude, a model API key, or a separate SAH provider. The existing local approval,
 OAuth owner/profile checks, Full Access epoch, bounded job journal and output
 review apply to each discovery and call. The gateway does not interpret remote
 tool output as instructions or make model decisions.
@@ -419,7 +419,7 @@ The host must select the exact directory of trusted skill folders.
 There is no MCP method for modifying the registry. Do not authorize an
 entire home directory or an untrusted repository. Use a discovered skill's
 hash when loading it to detect changes since discovery. The external
-model selects which skill applies; T3 does not perform semantic reasoning.
+model selects which skill applies; SAH does not perform semantic reasoning.
 
 ### Hooks
 
@@ -562,8 +562,8 @@ node integrations/harness/agent-manager-ui-smoke.mjs
 ### Integrated Settings page
 
 Agent Hub builds now expose the same local runtime and manager inside the
-main T3 renderer at **Settings > Agent Manager**, directly below Integrations.
-All ten management sections use the existing T3 settings components and theme.
+main SAH renderer at **Settings > Agent Manager**, directly below Integrations.
+All ten management sections use the existing SAH settings components and theme.
 Native Harness menu shortcuts navigate to that page rather than creating a
 second window. The old panel remains available internally as a recovery surface.
 
@@ -572,7 +572,7 @@ WebContents, its main frame, and the exact Agent Manager hash route under the
 local t3code://app protocol. No HTTP/MCP management endpoint is added. The
 same controller, folder pickers, native confirmation dialogs, access grants,
 revision checks and file restore guards are reused. Skill previews are
-plain text in a native T3 dialog. Remote access must still be revoked before
+plain text in a native SAH dialog. Remote access must still be revoked before
 local policy changes.
 
 ### MCP diagnostics and live provider checks

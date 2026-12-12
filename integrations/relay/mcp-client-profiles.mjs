@@ -296,8 +296,8 @@ export function adaptGeminiResponse(req, raw, profile = "gemini-v1") {
         capabilities: { tools: { listChanged: false } },
         instructions:
           profile === "gemini-v2"
-            ? "T3 provides fixed workspace inspection and task-record operations. Only the locally granted workspace and owned jobs are available. Queued work requires local approval under supervised access. A job receipt is not a completed result."
-            : "Use T3 to inspect only the locally granted workspace and check your own jobs. Reading source may require local approval. Do not assume queued jobs are complete.",
+            ? "SAH provides fixed workspace inspection and task-record operations. Only the locally granted workspace and owned jobs are available. Queued work requires local approval under supervised access. A job receipt is not a completed result."
+            : "Use SAH to inspect only the locally granted workspace and check your own jobs. Reading source may require local approval. Do not assume queued jobs are complete.",
       },
     };
   }

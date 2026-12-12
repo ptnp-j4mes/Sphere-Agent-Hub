@@ -22,7 +22,7 @@ const print = (value) => console.log(JSON.stringify(value));
 async function main() {
   if (!verb || verb === "--help") {
     console.log(
-      "T3 DC Bridge: [--state-dir ABSOLUTE_PATH] [--conversation KEY] status | login | tools list | call TOOL JSON",
+      "SAH DC Bridge: [--state-dir ABSOLUTE_PATH] [--conversation KEY] status | login | tools list | call TOOL JSON",
     );
     return;
   }
@@ -33,7 +33,7 @@ async function main() {
   if (verb === "login" && !rest.length) {
     await login(dir, {
       onAuthorize: (url) =>
-        console.log("Open on this Mac and approve the T3 OAuth client:\n" + url),
+        console.log("Open on this Mac and approve the SAH OAuth client:\n" + url),
     });
     print(await status(dir));
     return;
@@ -81,9 +81,9 @@ main().catch((error) => {
     JSON.stringify({
       error:
         error?.message === "fetch failed"
-          ? "Local T3 endpoint unavailable"
+          ? "Local SAH endpoint unavailable"
           : error instanceof SyntaxError
-            ? "Invalid T3 response"
+            ? "Invalid SAH response"
             : String(error?.message ?? "Bridge operation failed").slice(0, 200),
     }),
   );

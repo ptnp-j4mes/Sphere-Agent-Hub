@@ -64,7 +64,7 @@ async function fixture(t, multiUser = false, options = {}) {
       baseDir: root,
       ...options,
       backend: async () => {
-        if (!ready) throw Error("T3 booting");
+        if (!ready) throw Error("SAH booting");
         return "http://127.0.0.1:" + backend.address().port + "/";
       },
       bearer:

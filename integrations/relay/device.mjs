@@ -297,7 +297,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     link = connectDevice({
       credential,
       localPort,
-      onEvent: (event) => console.log("T3 Relay device: " + event),
+      onEvent: (event) => console.log("SAH Relay device: " + event),
     });
     try {
       await link.ready;

@@ -207,7 +207,7 @@ async function createHarnessWithLease(
       const now = Date.now();
       if (lastWarningCode !== state || now - lastWarningAt >= 30000) {
         // Fixed local diagnostics only: never log OAuth credentials, paths or request contents.
-        console.warn("[T3 Harness Scheduler]", state, error);
+        console.warn("[SAH Harness Scheduler]", state, error);
         lastWarningAt = now;
         lastWarningCode = state;
       }

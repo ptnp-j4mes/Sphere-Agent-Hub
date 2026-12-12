@@ -67,7 +67,7 @@ try {
     if (page) break;
     await new Promise((r) => setTimeout(r, 500));
   }
-  assert.ok(page, "Packaged T3 main window did not start");
+  assert.ok(page, "Packaged SAH main window did not start");
   const paths = await electron.evaluate(({ app }) => ({
     userData: app.getPath("userData"),
     home: process.env.HOME,
@@ -485,7 +485,7 @@ try {
     assert.equal(winCount, 1, "Manager opened an extra window");
     assert.deepEqual(errors, []);
     console.log(
-      "PASS: actual packaged main T3 renderer; sidebar and native menu route; real IPC; skill preview/toggle; hook save; MCP toggle; context/runtime/scoped tabs; unauthorized route rejected; responsive layout; single window.",
+      "PASS: actual packaged main SAH renderer; sidebar and native menu route; real IPC; skill preview/toggle; hook save; MCP toggle; context/runtime/scoped tabs; unauthorized route rejected; responsive layout; single window.",
     );
   }
 } finally {

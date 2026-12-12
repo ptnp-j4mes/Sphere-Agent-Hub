@@ -134,7 +134,7 @@ export function loopbackPort(value) {
     u.search ||
     u.hash
   )
-    throw new Error("Only the primary loopback T3 backend is supported");
+    throw new Error("Only the primary loopback SAH backend is supported");
   const port = Number(u.port || 80);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid local backend");
   return port;
@@ -254,9 +254,9 @@ const page = (res, title, content, status = 200, headers = {}, animationOrigin) 
     status,
     "<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>" +
       esc(title) +
-      " | T3 Agent Hub</title><style>" +
+      " | Sphere Agent Hub</title><style>" +
       APPROVAL_CSS +
-      "</style></head><body><main><header><span class='logo' aria-hidden='true'>T3</span><div><div class='brand'>T3 Agent Hub</div><span class='eyebrow'>MCP Bridge</span></div></header><section class='body'><div class='art' aria-hidden='true'><span class='node'>T3</span><span class='connector'><span class='spark'>&#10022;</span></span><span class='node'>MCP</span></div><h1>" +
+      "</style></head><body><main><header><span class='logo' aria-hidden='true'>SAH</span><div><div class='brand'>Sphere Agent Hub</div><span class='eyebrow'>MCP Bridge</span></div></header><section class='body'><div class='art' aria-hidden='true'><span class='node'>SAH</span><span class='connector'><span class='spark'>&#10022;</span></span><span class='node'>MCP</span></div><h1>" +
       esc(title) +
       "</h1>" +
       content +
@@ -799,7 +799,7 @@ export async function createNativeGateway({
         if (r.status !== 302 || !loc.startsWith("/connect-agent?")) {
           if (r.status === 302 && matchesCallback(loc, auth.redirect_uri))
             return send(res, 302, "", { location: callback(loc) });
-          return send(res, 400, "T3 rejected authorization");
+          return send(res, 400, "SAH rejected authorization");
         }
         const approval = await small("POST", APPROVAL, Buffer.from(JSON.stringify(auth)));
         const detail = JSON.parse(approval.data);
@@ -815,7 +815,7 @@ export async function createNativeGateway({
         return page(
           res,
           "Approve on your Mac",
-          "<p>Open this page on the Mac running T3 Agent Hub. Only continue if you started this connection in ChatGPT or Gemini.</p><p><a href='" +
+          "<p>Open this page on the Mac running Sphere Agent Hub. Only continue if you started this connection in ChatGPT or Gemini.</p><p><a href='" +
             esc(localOrigin + "/approve?ticket=" + ticket) +
             "' class='action primary' rel='noreferrer'>Continue to local approval</a></p>",
         );
@@ -858,7 +858,7 @@ export async function createNativeGateway({
       p.csrf = random();
       return page(
         res,
-        "Authorize T3 Agent Hub",
+        "Authorize Sphere Agent Hub",
         "<p>Review the request before allowing an agent to access this Mac.</p>" +
           "<div class='notice'><strong>Only approve a connection you started.</strong> Never paste a pairing code into a chat, external website or a request you do not recognize.</div>" +
           "<dl class='details'><div><dt class='meta-label'>Callback provider</dt><dd><strong>" +
@@ -870,7 +870,7 @@ export async function createNativeGateway({
           "</dd></div><div><dt class='meta-label'>Public MCP endpoint</dt><dd class='address'>" +
           esc(urls.resource) +
           "</dd></div></dl>" +
-          "<p>In T3 Agent Hub, open <strong>Settings &rarr; Connections &rarr; MCP Pairing</strong>. Choose the matching profile and create a pairing code for the same access level. The approval request expires after five minutes.</p>" +
+          "<p>In Sphere Agent Hub, open <strong>Settings &rarr; Connections &rarr; MCP Pairing</strong>. Choose the matching profile and create a pairing code for the same access level. The approval request expires after five minutes.</p>" +
           "<form method='post' action='/approve' autocomplete='off'><input type='hidden' name='ticket' value='" +
           esc(ticket) +
           "'><input type='hidden' name='csrf' value='" +
@@ -896,7 +896,7 @@ export async function createNativeGateway({
                 true,
               )
             : "") +
-          "</fieldset><label class='field-label' for='pairing-code'>Local pairing code</label><input class='pairing' id='pairing-code' type='password' name='code' autocomplete='off' autocapitalize='off' spellcheck='false' required maxlength='512' aria-describedby='pairing-help'><small class='field-help' id='pairing-help'>Enter only the code generated in the local T3 app. It is not sent to the external agent.</small>" +
+          "</fieldset><label class='field-label' for='pairing-code'>Local pairing code</label><input class='pairing' id='pairing-code' type='password' name='code' autocomplete='off' autocapitalize='off' spellcheck='false' required maxlength='512' aria-describedby='pairing-help'><small class='field-help' id='pairing-help'>Enter only the code generated in the local SAH app. It is not sent to the external agent.</small>" +
           (approvalVfxReady ? APPROVAL_VFX_MARKUP : "") +
           "<div class='actions'><button class='action primary' type='submit' name='decision' value='approve' data-vfx='approve'>Approve</button><button class='action secondary' type='submit' name='decision' value='deny' data-vfx='reject' formnovalidate>Reject</button></div></form>",
         200,
