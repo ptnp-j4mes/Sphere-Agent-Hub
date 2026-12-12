@@ -109,7 +109,7 @@ test("Full Access preserves persistent interactive sessions and runs finite proj
   const j = await wait(
     h,
     await queueDc(h, "start_process", {
-      command: "printf 'ready\\n'; read line; printf 'received:%s\\n' \"$line\"; sleep 5",
+      command: "printf 'ready\\n'; read line; printf 'received:%s\\n' \"$line\"; exec sleep 60",
       timeout_ms: 200,
     }),
   );
@@ -121,7 +121,7 @@ test("Full Access preserves persistent interactive sessions and runs finite proj
   );
   assert.match(response.dcResult.text, /received:hello/);
   const ended = await wait(h, await queueDc(h, "force_terminate", { pid }));
-  assert.equal(ended.phase, "completed");
+  assert.equal(ended.phase, "completed", ended.error);
   const command = await wait(
     h,
     await remote(h, "request-command", {
@@ -255,6 +255,7 @@ test("revoked OAuth stops interactive DC and clears grant without local dialog",
     h,
     await queueDc(h, "start_process", { command: "sleep 30", timeout_ms: 100 }),
   );
+  assert.equal(started.phase, "completed", started.error);
   const { pid } = JSON.parse(started.dcResult.structuredJson);
   assert.ok(pid > 0);
   disableOAuth();
@@ -493,10 +494,11 @@ test("independent Full Access workers retain handles across client switches and 
   const started = await wait(
     h,
     await queueDc(h, "start_process", {
-      command: "printf 'ready\\n'; read line; printf 'received:%s\\n' \"$line\"; sleep 5",
+      command: "printf 'ready\\n'; read line; printf 'received:%s\\n' \"$line\"; exec sleep 60",
       timeout_ms: 200,
     }),
   );
+  assert.equal(started.phase, "completed", started.error);
   const { pid } = JSON.parse(started.dcResult.structuredJson);
   assert.ok(pid > 0);
   const b = await remote(
@@ -521,7 +523,7 @@ test("independent Full Access workers retain handles across client switches and 
   await until(async () => (await h.status()).config.remoteGrants.length === 1);
   assert.equal((await h.status()).config.remoteSession, "client-a");
   const end = await wait(h, await queueDc(h, "force_terminate", { pid }));
-  assert.equal(end.phase, "completed");
+  assert.equal(end.phase, "completed", end.error);
 });
 
 test("restart discards every Full Access epoch while preserving independently supervised grants", async (t) => {
