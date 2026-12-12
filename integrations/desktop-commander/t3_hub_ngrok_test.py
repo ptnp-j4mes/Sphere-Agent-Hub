@@ -60,7 +60,7 @@ def run(launcher, via_relay=False, native=False, harness=False, mcp_driven=False
                 local_port=ports["approvalPort"]
                 local_origin="http://127.0.0.1:"+str(local_port)
                 state=home/"agent-hub"/"relay"
-                print("PASS: native desktop controller and reverse WebSocket to real T3")
+                print("PASS: native desktop controller and reverse WebSocket to real SAH")
             else:
                 gateway = Gateway(domain, state, backend_port=43975, public_port=0, approval_port=0, allow_custom_domain=via_relay)
                 gateway.start()
@@ -70,7 +70,7 @@ def run(launcher, via_relay=False, native=False, harness=False, mcp_driven=False
                 if via_relay:
                     from t3_hub_relay_test import start_fixture
                     relay_proc, public_port = start_fixture(launcher, domain, home, public_port)
-                    print("PASS: authenticated reverse WebSocket relay to real T3")
+                    print("PASS: authenticated reverse WebSocket relay to real SAH")
 
             def call(method, path, payload=None, headers=None, local=False, host=None, raw=False):
                 if scope and not local and not raw:
@@ -123,7 +123,7 @@ def run(launcher, via_relay=False, native=False, harness=False, mcp_driven=False
             print("PASS: private routes and unauthorized MCP blocked")
             assert call("POST", REG, {"client_name":"Bad","redirect_uris":["https://evil.example/cb"]})[0] == 400
 
-            st, _, body = call("POST", REG, {"client_name":"T3 ngrok test",
+            st, _, body = call("POST", REG, {"client_name":"SAH ngrok test",
                              "redirect_uris":[cb], "token_endpoint_auth_method":"none"})
             assert st == 201, ("registration",st)
             client_id = json.loads(body)["client_id"]
@@ -174,17 +174,17 @@ def run(launcher, via_relay=False, native=False, harness=False, mcp_driven=False
             if agent_v2:
                 for tool_name in ("t3_mcp_list_servers","t3_mcp_call","t3_context_collect","t3_context_code_intelligence","t3_skills_list","t3_skills_load","t3_hooks_status","t3_task_create","t3_task_handoff","t3_checkpoint_restore","t3_agent_worktree_create"):
                     assert ('"'+tool_name+'"').encode() in body, ("Missing packaged tool",tool_name)
-            print("PASS: real T3 OAuth PKCE approval and MCP tool discovery")
+            print("PASS: real SAH OAuth PKCE approval and MCP tool discovery")
             ledger=state/"token-hashes.json" if not scope else state/("token-hashes-"+hashlib.sha256(scope.encode()).hexdigest()+".json")
             assert token not in ledger.read_text()
             assert ledger.stat().st_mode & 0o077 == 0
             print("PASS: local-only approval, no full-access option, no plaintext token in ledger")
-            # The existing T3 authorization boundary rejects revoked tokens.
+            # The existing SAH authorization boundary rejects revoked tokens.
             sessions = subprocess.run([str(launcher.EXE),str(launcher.ENTRY),"auth","session","list",
                 "--base-dir",str(home),"--json"], env=launcher.cli_env(home),
                 capture_output=True,text=True,check=True)
             rows = json.loads(sessions.stdout)
-            matches = [s for s in rows if s.get("subject")=="mcp-client" and s.get("client",{}).get("label")=="T3 ngrok test"]
+            matches = [s for s in rows if s.get("subject")=="mcp-client" and s.get("client",{}).get("label")=="SAH ngrok test"]
             assert len(matches)==1
             if harness:
                 assert b"t3_harness_request" in body and b"t3_harness_get" in body

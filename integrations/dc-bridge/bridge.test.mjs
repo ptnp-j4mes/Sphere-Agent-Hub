@@ -60,7 +60,7 @@ async function mock(t, { badMetadata = false, fault, refreshable = false } = {})
       });
     if (route === "/oauth/mcp/register") {
       const registration = JSON.parse(text);
-      NodeAssert.equal(registration.client_name, "T3 Desktop Commander Bridge");
+      NodeAssert.equal(registration.client_name, "SAH Desktop Commander Bridge");
       return json(201, { client_id: "fixture-registered-client" });
     }
     if (route === "/oauth/mcp/token") {

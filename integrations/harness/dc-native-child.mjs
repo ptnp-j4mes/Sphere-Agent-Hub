@@ -81,7 +81,7 @@ server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
     };
   }
   if (!Object.hasOwn(handlers, params.name))
-    return { isError: true, content: [{ type: "text", text: "Tool not exposed by T3" }] };
+    return { isError: true, content: [{ type: "text", text: "Tool not exposed by SAH" }] };
   try {
     const result = await handlers[params.name](params.arguments ?? {});
     // The public DC server deliberately strips several structured fields.
@@ -105,7 +105,7 @@ server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
       content.push({
         type: "text",
         text: omitted
-          ? "Non-text media omitted by T3's text-only result transport."
+          ? "Non-text media omitted by SAH's text-only result transport."
           : "No text output.",
       });
     const facts = { t3OmittedMedia: omitted, t3Truncated: truncated };

@@ -135,9 +135,9 @@ export function McpToolGroupsSection({ run, report }: Props) {
             </div>
             <p className="text-xs leading-relaxed text-muted-foreground">
               Select groups for the separate Native Grouped endpoint. Each group can describe and
-              call its declared operations using the original T3 permissions. Native Full and Gemini
-              stay unchanged. Stop the managed relay before saving; existing grouped clients must
-              sync their schemas after a change.
+              call its declared operations using the original SAH permissions. Native Full and
+              Gemini stay unchanged. Stop the managed relay before saving; existing grouped clients
+              must sync their schemas after a change.
             </p>
             {!registry.editable && (
               <div className="rounded-md border border-border bg-muted/30 p-2 text-xs text-muted-foreground">

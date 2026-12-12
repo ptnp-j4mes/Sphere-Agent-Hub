@@ -1,10 +1,10 @@
-# T3 Commander Hub
+# Sphere Agent Hub
 
-A single-repository, model-free MCP-driven coding harness combining T3 Code and the MIT Desktop Commander source. ChatGPT supplies reasoning over MCP; T3 owns policy, workflow, approvals, audit records, validation and local execution.
+A single-repository, model-free MCP-driven coding harness combining Sphere Agent Hub and the MIT Desktop Commander source. ChatGPT supplies reasoning over MCP; T3 owns policy, workflow, approvals, audit records, validation and local execution.
 
 ## Runtime
 
-Open the packaged T3 Agent Hub app. Its primary local backend owns the MCP server. Electron initializes the Harness journal and embedded Commander core automatically at startup. T3 starts the private native DC worker on the first authorized DC operation, using its packaged pinned runtime. No separate user-started DC command, public DC server, model login or API key is required.
+Open the packaged Sphere Agent Hub app. Its primary local backend owns the MCP server. Electron initializes the Harness journal and embedded Commander core automatically at startup. T3 starts the private native DC worker on the first authorized DC operation, using its packaged pinned runtime. No separate user-started DC command, public DC server, model login or API key is required.
 
 Remote access remains opt-in. In Remote > Dev Relay, enroll this Mac on the authorized HTTPS relay and enable "Start remote automatically with T3". The app waits for its local backend before opening the authenticated reverse connection. The preference is bound to the enrolled host and device ID. Stop disconnects and disables auto-start. Quitting the app disconnects but preserves the opt-in. Invalid preferences fail closed.
 
@@ -43,7 +43,7 @@ descendant processes cannot necessarily be undone by Revoke.
 ## Source layout and provenance
 
 - apps/desktop: T3 Electron application and native lifecycle.
-- apps/server: primary T3 MCP backend.
+- apps/server: primary SAH MCP backend.
 - integrations/harness: workflow and embedded Commander distribution.
 - integrations/relay: self-hosted Dev relay and native reverse connection.
 - third_party/desktop-commander: upstream MIT source snapshot at 60ecf19f7849cb08da4fe908fcc9682148bb5bfc, including the adapted build under t3-commander/.
@@ -74,7 +74,7 @@ The T3 compatibility catalog has 18 upstream operational handlers, scoped substi
 
 ## Desktop Commander bridge (optional)
 
-Keep using the existing native T3 MCP URL, or connect through an already
+Keep using the existing native SAH MCP URL, or connect through an already
 authorized Desktop Commander on the same Mac. Enable and enroll the separate
 bridge client from Runtime & Access > Access Gateway; DC invokes the packaged
 bridge using its normal process tool. No external DC installation is required
@@ -135,7 +135,7 @@ DC conversation keys.
 
 ### MCP History activity dialog
 
-In the local T3 Agent Hub desktop sidebar, use the History shortcut next to Usage
+In the local Sphere Agent Hub desktop sidebar, use the History shortcut next to Usage
 to open MCP History without leaving the current thread. The Settings → Agent
 Manager → MCP History view uses the same history store. Search conversations
 by tool, note, command or eligible file path; filter the current page by Commands,

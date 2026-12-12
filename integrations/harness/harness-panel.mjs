@@ -147,7 +147,7 @@ export function createHarnessPanel(options) {
                     params: {
                       protocolVersion: "2025-06-18",
                       capabilities: {},
-                      clientInfo: { name: "T3 local diagnostics", version: "1" },
+                      clientInfo: { name: "SAH local diagnostics", version: "1" },
                     },
                   }),
                 }
@@ -432,7 +432,7 @@ export function createHarnessPanel(options) {
                 profile +
                 " sign-in. Scope: " +
                 (access === "full-access"
-                  ? "Full Access OAuth. This client can operate T3, modify environment settings and source control. A separate workspace grant can enable automatic commands with your OS permissions. The code is bound to this pending ChatGPT sign-in and does not itself grant a workspace."
+                  ? "Full Access OAuth. This client can operate SAH, modify environment settings and source control. A separate workspace grant can enable automatic commands with your OS permissions. The code is bound to this pending ChatGPT sign-in and does not itself grant a workspace."
                   : (access === "read-only" ? "Read only" : "Supervised (requires approval)") +
                     ". The code does not grant a workspace or Full Access."),
               access === "full-access" ? "Create Full Access code" : "Create code",
@@ -452,12 +452,12 @@ export function createHarnessPanel(options) {
           try {
             const enable = operation === "dc-bridge-enable";
             const current = await bridgeInfo();
-            if (enable && !current.endpoint) throw Error("Local T3 endpoint unavailable");
+            if (enable && !current.endpoint) throw Error("Local SAH endpoint unavailable");
             if (
               !(await confirm(
                 enable ? "Enable Desktop Commander Bridge?" : "Disable Desktop Commander Bridge?",
                 enable
-                  ? "Allow this OS user to enroll a separate T3 OAuth client through the packaged local bridge. Login and Harness grant still require approval. The existing Native MCP stays enabled."
+                  ? "Allow this OS user to enroll a separate SAH OAuth client through the packaged local bridge. Login and Harness grant still require approval. The existing Native MCP stays enabled."
                   : "Remove the local bridge credential and block new bridge requests. Revoke the OAuth client in Connections and its Harness grant in Connections to stop other copies or previously admitted work.",
                 enable ? "Enable bridge" : "Disable bridge",
               ))
@@ -605,7 +605,7 @@ export function createHarnessPanel(options) {
             chosen.label +
               "\nWorkspace: " +
               cfg.root +
-              "\n\nThis client can execute DC shell commands, create and modify files, search, run project commands and automatically share results without per-operation prompts. Allowlisted external MCP tools may send arguments to third-party services; local memory is scoped to this workspace and OAuth session. Shell commands run as your OS user and can access files and networks beyond the workspace. Only grant this to a trusted client. Revoke stops new work and closes the managed DC worker; escaped processes and completed changes cannot be undone automatically. This grant lasts until revoked, changed or T3 exits.",
+              "\n\nThis client can execute DC shell commands, create and modify files, search, run project commands and automatically share results without per-operation prompts. Allowlisted external MCP tools may send arguments to third-party services; local memory is scoped to this workspace and OAuth session. Shell commands run as your OS user and can access files and networks beyond the workspace. Only grant this to a trusted client. Revoke stops new work and closes the managed DC worker; escaped processes and completed changes cannot be undone automatically. This grant lasts until revoked, changed or SAH exits.",
             "Enable Full Access",
           )
         )
@@ -950,7 +950,7 @@ export function createHarnessPanel(options) {
       return;
     }
     window = new BrowserWindow({
-      title: "T3 Agent Hub - Agent Manager",
+      title: "Sphere Agent Hub - Agent Manager",
       width: 1180,
       height: 850,
       minWidth: 820,

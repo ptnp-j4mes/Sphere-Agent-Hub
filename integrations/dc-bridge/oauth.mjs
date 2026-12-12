@@ -13,7 +13,7 @@ async function request(url, options = {}) {
   });
   if (!response.ok) {
     await response.body?.cancel();
-    throw Error("T3 OAuth HTTP " + response.status);
+    throw Error("SAH OAuth HTTP " + response.status);
   }
   return jsonResponse(response, 65536);
 }
@@ -39,7 +39,7 @@ export async function login(dir, { onAuthorize, timeoutMs = 300000 } = {}) {
     metadata.issuer !== issuer ||
     Object.entries(routes).some(([k, v]) => metadata[k] !== v)
   )
-    throw Error("T3 OAuth metadata mismatch");
+    throw Error("SAH OAuth metadata mismatch");
   let resolveCode, rejectCode, timer, callback;
   const codePromise = new Promise((resolve, reject) => {
     resolveCode = resolve;
@@ -75,7 +75,7 @@ export async function login(dir, { onAuthorize, timeoutMs = 300000 } = {}) {
     )
       return reply(400, "Invalid callback");
     if (u.searchParams.has("error")) {
-      rejectCode(Error("T3 sign-in was declined"));
+      rejectCode(Error("SAH sign-in was declined"));
       return reply(400, "Sign-in declined. Return to your terminal.");
     }
     const code = u.searchParams.get("code");
@@ -94,7 +94,7 @@ export async function login(dir, { onAuthorize, timeoutMs = 300000 } = {}) {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
-        client_name: "T3 Desktop Commander Bridge",
+        client_name: "SAH Desktop Commander Bridge",
         redirect_uris: [callback],
         grant_types: ["authorization_code", "refresh_token"],
         response_types: ["code"],
@@ -106,7 +106,7 @@ export async function login(dir, { onAuthorize, timeoutMs = 300000 } = {}) {
       !registration.client_id ||
       registration.client_id.length > 8192
     )
-      throw Error("Invalid T3 OAuth client registration");
+      throw Error("Invalid SAH OAuth client registration");
     const authorization = new URL(routes.authorization_endpoint);
     authorization.search = new URLSearchParams({
       response_type: "code",
@@ -117,7 +117,7 @@ export async function login(dir, { onAuthorize, timeoutMs = 300000 } = {}) {
       code_challenge: challenge,
       code_challenge_method: "S256",
     });
-    timer = setTimeout(() => rejectCode(Error("T3 OAuth approval timed out")), timeoutMs);
+    timer = setTimeout(() => rejectCode(Error("SAH OAuth approval timed out")), timeoutMs);
     await onAuthorize?.(authorization.href);
     const code = await codePromise;
     const token = await request(routes.token_endpoint, {

@@ -770,10 +770,10 @@
   function renderBridge(data) {
     const section = card(
       "Access Gateway",
-      row("T3 Native MCP", data.endpoint ?? "Local endpoint unavailable", [tag("Native")]),
+      row("SAH Native MCP", data.endpoint ?? "Local endpoint unavailable", [tag("Native")]),
       row(
         "Desktop Commander Bridge",
-        "Use DC to call the existing T3 MCP server.",
+        "Use DC to call the existing SAH MCP server.",
         [
           tag(
             !data.enabled

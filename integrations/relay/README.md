@@ -1,9 +1,9 @@
-# T3 Agent Hub Self-hosted Relay 0.1.0
+# Sphere Agent Hub Self-hosted Relay 0.1.0
 
 Development preview with legacy single-device mode and an opt-in SQLite multi-user mode. The Dev server exposes an
 HTTPS MCP endpoint and holds a hash-only device registry. A Mac initiates an
 authenticated outbound WebSocket. The relay forwards only the existing OAuth
-and MCP routes to the Mac's local T3 gateway. T3 retains its own OAuth PKCE,
+and MCP routes to the Mac's local SAH gateway. SAH retains its own OAuth PKCE,
 local consent, user-session permissions and revocation. It does not run the
 user's agents or shell commands on the Dev server.
 
@@ -15,7 +15,7 @@ user's agents or shell commands on the Dev server.
 - Install Docker Engine and Compose on the Dev machine. Use an existing Nginx
   reverse proxy or install one. Do not expose the relay's internal port 44080
   directly to the Internet.
-- The Mac already has the T3 Agent Hub preview and the local launcher. For
+- The Mac already has the Sphere Agent Hub preview and the local launcher. For
   another Mac with the preview installed, run integrations/relay/install-device.sh
   from the source repository. Node.js 22.13 or newer is required for the relay server.
 - Legacy mode intentionally supports one device. Use the opt-in SQLite mode below for multiple users on one hostname. Each user still needs a separate enrolled device/T3 environment; there is no shared-OS multi-tenant sandbox or SSO.
@@ -38,7 +38,7 @@ loopback port. The map belongs in Nginx's http context. Enable the site only aft
 confirming it does not conflict with existing configuration. Run nginx -t before
 reloading. Preserve the exact route allowlist and disable request/response
 logging that might contain Authorization headers, OAuth queries or credentials.
-The sample excludes the local approval and general T3 web/API routes.
+The sample excludes the local approval and general SAH web/API routes.
 
 Before pairing, /healthz on loopback returns 200 while /readyz with the correct
 Host returns 503. This means the relay process is alive but no device is online.
@@ -72,7 +72,7 @@ https://YOUR-DEV-HOSTNAME/mcp using OAuth and dynamic client registration.
 The old ngrok plugin URL must be replaced; do not reuse it unchanged.
 
 For ChatGPT OAuth consent, open the consent link in a browser on the Mac
-running T3. Generate a separate T3 OAuth approval code in a second terminal:
+running T3. Generate a separate SAH OAuth approval code in a second terminal:
 
 ```sh
 t3-hub pairing
@@ -118,7 +118,7 @@ docker compose exec relay node admin.mjs revoke
 Revoking the device prevents new relay requests and terminates its active
 connection when checked by the server (including the periodic heartbeat).
 Revocation does not undo actions already executed on the Mac. Revoke the
-individual OAuth session in T3 as well when removing ChatGPT access.
+individual OAuth session in SAH as well when removing ChatGPT access.
 After device revocation, use t3-hub relay-forget on the Mac before enrolling
 again. Back up the private relay-state volume securely. Do not copy local
 OAuth credentials, pairing codes or the Mac's state to Dev.
@@ -143,30 +143,30 @@ t3-hub ngrok-test
 
 Tests cover exact routes, enrollment and one-time use, connection authorization,
 duplicate device refusal, filtered headers, streamed responses, revocation,
-and real T3 OAuth PKCE + MCP initialization/tool discovery through a reverse
+and real SAH OAuth PKCE + MCP initialization/tool discovery through a reverse
 WebSocket on loopback. Compose uses a non-root read-only container and a
 private state volume. The actual Dev TLS hostname, production reverse proxy,
 network policy and ChatGPT app registration must still be tested after deployment.
 
-## Native Remote in T3 Agent Hub (macOS preview)
+## Native Remote in Sphere Agent Hub (macOS preview)
 
 The preview version 0.0.45-agenthub.20261126.3 adds **Remote > Dev Relay...**
 to the native application menu. The controller, OAuth/MCP gateway and reverse
 WebSocket connection run in Electron's main-process runtime, using the existing
-primary local T3 backend. No separate Python launcher, ngrok, Desktop Commander
+primary local SAH backend. No separate Python launcher, ngrok, Desktop Commander
 remote plugin or external Node CLI is required to start the relay in this mode.
-The T3 provider engines retain their existing runtime requirements.
+The SAH provider engines retain their existing runtime requirements.
 
 1. Deploy the Dev relay and issue the one-time enrollment code using its
    administrator command (this is a server-side administration operation).
-2. Open the T3 Agent Hub app and choose Remote > Dev Relay.
+2. Open the Sphere Agent Hub app and choose Remote > Dev Relay.
 3. Pair the Mac with the dedicated HTTPS hostname and one-time code.
 4. Select Start remote. Connected means the authenticated WebSocket is open.
    Verify public HTTPS discovery before installing or updating the ChatGPT app.
 5. For a ChatGPT OAuth approval, continue to the local browser page. In Dev Relay,
    select Read only or Supervised and Create OAuth code, then paste the code into
    the local approval form. The desktop bearer stays in the local main process.
-6. Select Stop to disconnect without stopping the T3 backend. Closing the panel
+6. Select Stop to disconnect without stopping the SAH backend. Closing the panel
    does not disconnect; quitting the app closes the relay. An interrupted
    connection reconnects with backoff while the app remains open.
 
@@ -178,7 +178,7 @@ existing local grants and approval boundaries. Legacy mode supports one enrolled
 engine's required CLI or SDK.
 
 The native integration fixture in native-fixture.mjs exercises the installed
-T3 server, controller and relay with an isolated temporary state; no external
+SAH server, controller and relay with an isolated temporary state; no external
 connection is made. The Python test harness is only used for automated tests,
 not the native application runtime.
 
@@ -199,7 +199,7 @@ docker compose exec relay node admin.mjs status
 docker compose exec relay node admin.mjs revoke user01
 ```
 
-Enter each one-time enrollment code only on the user's own T3 Agent Hub
+Enter each one-time enrollment code only on the user's own Sphere Agent Hub
 device. The updated native Remote > Dev Relay panel accepts the same
 hostname and code, and displays the exact user-scoped MCP URL:
 
@@ -231,7 +231,7 @@ OAuth issuer, resource and RFC 8414/9728 metadata URLs are scoped to
 the enrollment. The native gateway validates/rewrites the resource
 and issuer for its own local backend and stores token hashes in an
 enrollment-specific private ledger. Cross-tenant bearer tokens are
-rejected by the destination gateway; T3 independently authenticates
+rejected by the destination gateway; SAH independently authenticates
 and authorizes MCP tool calls. Each device must own its own local
 backend and workspace. Do not enroll multiple users against one
 shared local OS account/backend and assume it is a sandbox.
@@ -358,7 +358,7 @@ the exact GET-only issuer-suffix alias in addition to the RFC 8414 route.
 The metadata contents and tenant identity are identical on both paths.
 
 For a separate root-issuer compatibility experiment, enroll a dedicated
-`gemini-root-v1` device in a fresh isolated T3 backend state. Configure
+`gemini-root-v1` device in a fresh isolated SAH backend state. Configure
 `RELAY_MULTI_USER=1` and `RELAY_ROOT_SCOPE` to its **exact** enrolled
 scope; configure its native controller with `rootPublic: true`. The root
 resource is `https://<host>/mcp` and issuer is `https://<host>`. The
@@ -372,7 +372,7 @@ does not reuse scoped token hashes. Gemini receives the same four-tool
 compatibility contract and a JSON authentication challenge.
 
 This is a private developer rehearsal, **not** a cloud account service.
-The local T3 OAuth authority still verifies PKCE, user consent, session
+The local SAH OAuth authority still verifies PKCE, user consent, session
 ownership and workspace access; the hosted relay owns ingress routing
 and device authentication. Provision a distinct backend state for the
 root device. Do not share an OAuth signing state or turn on Full Access
@@ -395,11 +395,11 @@ In the desktop app open **Settings → Connections → MCP Pairing**.
 The **App-managed ngrok relay** uses the installed ngrok CLI and your
 existing macOS ngrok account configuration. Enter the enrolled public
 hostname (or your configured ngrok domain) and confirm **Start managed
-relay** locally. T3 provisions two private device enrollments, starts its
+relay** locally. SAH provisions two private device enrollments, starts its
 own loopback relay and ngrok process, and connects both profiles to the
-same already-running primary T3 backend. No auxiliary T3 backend or
+same already-running primary SAH backend. No auxiliary SAH backend or
 pairing helper app is needed. The managed service is stopped by an
-explicit Stop or quitting T3; auto-start of the managed public tunnel is
+explicit Stop or quitting SAH; auto-start of the managed public tunnel is
 not enabled by default.
 
 The Native profile preserves an existing scoped device URL and full

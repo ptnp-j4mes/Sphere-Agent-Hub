@@ -55,8 +55,8 @@ describe("resolveUserMessagePresentation", () => {
     }
   });
 
-  it("attributes older server-sent restart continuations to T3 Code, not another agent", () => {
-    const text = "Note: the T3 server restarted.";
+  it("attributes older server-sent restart continuations to Sphere Agent Hub, not another agent", () => {
+    const text = "Note: the SAH server restarted.";
     expect(
       resolveUserMessagePresentation({
         role: "user",

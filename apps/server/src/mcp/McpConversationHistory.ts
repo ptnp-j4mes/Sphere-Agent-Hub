@@ -129,7 +129,7 @@ const pageResult = Schema.Struct({ history: Schema.NullOr(Page) });
 const Current = Tool.make("t3_conversation_current", {
   ...common,
   description:
-    "Return the opaque T3 conversation ID for this MCP request. ChatGPT conversation metadata is used only for grouping, never authentication.",
+    "Return the opaque SAH conversation ID for this MCP request. ChatGPT conversation metadata is used only for grouping, never authentication.",
   success: Schema.Struct({ id: Schema.String, source: Source }),
 }).annotate(Tool.Readonly, true);
 const List = Tool.make("t3_conversation_list", {

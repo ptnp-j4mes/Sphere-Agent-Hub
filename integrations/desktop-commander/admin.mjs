@@ -102,7 +102,7 @@ if (command === "init") {
   await create(path.join(root, ".t3-agent-hub-export"), "t3-agent-hub-export-v1");
   await create(
     path.join(root, "welcome.txt"),
-    "T3 Agent Hub export folder. Place only explicitly shareable files here.\n",
+    "Sphere Agent Hub export folder. Place only explicitly shareable files here.\n",
   );
   await create(
     path.join(state, "recipes.json"),
@@ -120,7 +120,7 @@ if (command === "init") {
     JSON.stringify({ sessionId: id, exportFolder: config.root, state: config.state }, null, 2),
   );
   if (
-    (await confirm("Verify this is your approved T3 OAuth client. Type grant to enable: ")) ===
+    (await confirm("Verify this is your approved SAH OAuth client. Type grant to enable: ")) ===
     "grant"
   ) {
     await save({ ...config, enabled: true, sessionId: id });
@@ -129,7 +129,7 @@ if (command === "init") {
 } else if (command === "revoke") {
   await save({ ...(await load()), enabled: false, sessionId: "" });
   console.log(
-    "Revoked direct export access. Revoke the OAuth session in T3 to stop other T3 tools.",
+    "Revoked direct export access. Revoke the OAuth session in SAH to stop other SAH tools.",
   );
 } else {
   const config = await load();

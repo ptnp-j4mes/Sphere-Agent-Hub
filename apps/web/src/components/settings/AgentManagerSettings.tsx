@@ -3226,15 +3226,15 @@ function AccessGatewayPanel(p: ContextProps) {
   return (
     <SettingsSection id="mcp-access-gateway" title="Access Gateway">
       <SettingsRow
-        title="T3 Native MCP"
+        title="SAH Native MCP"
         description={
-          data?.endpoint ?? "Direct OAuth connection through the existing T3 MCP server."
+          data?.endpoint ?? "Direct OAuth connection through the existing SAH MCP server."
         }
         control={<Badge variant="secondary">Native</Badge>}
       />
       <SettingsRow
         title="Desktop Commander Bridge"
-        description="Use the existing DC connection to invoke the same local T3 MCP tools."
+        description="Use the existing DC connection to invoke the same local SAH MCP tools."
         control={
           <Badge variant={data?.enabled && data.endpointMatches ? "success" : "secondary"}>
             {!data?.enabled
@@ -3274,7 +3274,7 @@ function AccessGatewayPanel(p: ContextProps) {
             </Text>
             <Details value={data.command + " login"} />
             <Text>
-              After signing in, select the T3 Desktop Commander Bridge session under Remote access
+              After signing in, select the SAH Desktop Commander Bridge session under Remote access
               and grant the desired Harness access. DC can then run:
             </Text>
             <Details value={data.command + " tools list"} />
@@ -3282,7 +3282,7 @@ function AccessGatewayPanel(p: ContextProps) {
           </>
         )}
         <Text>
-          Both routes use the same T3 runtime. MCP Driven supports multiple individually approved
+          Both routes use the same SAH runtime. MCP Driven supports multiple individually approved
           workspace grants. A saved credential is not proof of a live OAuth session. Disabling the
           bridge removes its local credential; revoke its OAuth session in Connections separately.
         </Text>
@@ -3998,7 +3998,7 @@ export function AgentConnectionsSettings() {
         <div>
           <h2 className="text-lg font-semibold tracking-tight">MCP Connections</h2>
           <Text>
-            Connect external clients to T3, manage workspace grants and configure MCP servers.
+            Connect external clients to SAH, manage workspace grants and configure MCP servers.
           </Text>
         </div>
         <Button size="sm" variant="outline" onClick={refresh}>

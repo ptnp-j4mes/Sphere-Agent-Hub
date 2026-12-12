@@ -18,7 +18,7 @@ export function endpoint(value) {
     u.hash ||
     u.href !== value
   )
-    throw Error("Only the T3 loopback MCP endpoint is supported");
+    throw Error("Only the SAH loopback MCP endpoint is supported");
   return u;
 }
 async function folder(dir) {

@@ -47,10 +47,10 @@ describe("isTransportConnectionErrorMessage", () => {
     ).toBe(false);
   });
 
-  it("returns true for the T3 server WebSocket message", () => {
-    expect(isTransportConnectionErrorMessage("Unable to connect to the T3 server WebSocket.")).toBe(
-      true,
-    );
+  it("returns true for the SAH server WebSocket message", () => {
+    expect(
+      isTransportConnectionErrorMessage("Unable to connect to the SAH server WebSocket."),
+    ).toBe(true);
   });
 
   it("returns true for ping timeout", () => {

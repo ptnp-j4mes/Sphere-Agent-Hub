@@ -173,6 +173,7 @@ it.live("derives discovery metadata from the origin the client reached", () =>
       expect(yield* json<unknown>(resource)).toMatchObject({
         resource: `${ORIGIN}/mcp`,
         authorization_servers: [ORIGIN],
+        resource_name: "Sphere Agent Hub",
       });
       const server = yield* json<unknown>(
         yield* handler(at("/.well-known/oauth-authorization-server")),

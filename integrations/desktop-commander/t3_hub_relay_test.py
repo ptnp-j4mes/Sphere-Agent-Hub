@@ -1,4 +1,4 @@
-"""Native T3 OAuth and MCP smoke test through the real reverse relay."""
+"""Native SAH OAuth and MCP smoke test through the real reverse relay."""
 import os
 from pathlib import Path
 import select

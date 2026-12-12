@@ -770,7 +770,7 @@ const dcConfig = Tool.make("t3_dc_get_config", {
 const dcUsage = Tool.make("t3_dc_get_usage_stats", {
   ...shared,
   description:
-    "Read local request counts from this session's T3 DC job journal. No upstream telemetry or other clients' data.",
+    "Read local request counts from this session's SAH DC job journal. No upstream telemetry or other clients' data.",
   parameters: Tool.EmptyParams,
   success: DcUsage,
 })
@@ -1017,7 +1017,7 @@ const agent_context_parallel = Tool.make("t3_context_parallel", {
 const agent_skills_list = Tool.make("t3_skills_list", {
   ...writable,
   description:
-    "Discover local and workspace skill metadata from T3, Agents, Claude and Codex skill folders. No skill script is executed. Supervised mode requires local approval and output sharing; Full Access runs automatically. Poll t3_agent_get_result if queued.",
+    "Discover local and workspace skill metadata from SAH, Agents, Claude and Codex skill folders. No skill script is executed. Supervised mode requires local approval and output sharing; Full Access runs automatically. Poll t3_agent_get_result if queued.",
   parameters: Schema.Struct({ ...admissionFields, offset: Schema.optional(Schema.Number) }),
   success: HarnessJobSummary,
 })
