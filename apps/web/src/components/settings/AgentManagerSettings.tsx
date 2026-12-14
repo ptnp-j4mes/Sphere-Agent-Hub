@@ -3226,7 +3226,7 @@ function AccessGatewayPanel(p: ContextProps) {
   return (
     <SettingsSection id="mcp-access-gateway" title="Access Gateway">
       <SettingsRow
-        title="SAH Native MCP"
+        title="Native MCP"
         description={
           data?.endpoint ?? "Direct OAuth connection through the existing SAH MCP server."
         }
@@ -3861,7 +3861,7 @@ export function McpHistoryDialog({
   );
   const run = useCallback(async (action: string, input: Record<string, unknown> = {}) => {
     const bridge = window.desktopBridge?.agentManager;
-    if (!bridge) throw Error("MCP history is available in the local Sphere Agent Hub desktop app.");
+    if (!bridge) throw Error("MCP history is available in the local SAH desktop app.");
     const result = await bridge({ action, input });
     if (!result.ok) throw Error(result.message ?? "Local operation refused.");
     return result;
@@ -3926,7 +3926,7 @@ function useAgentManagerContext() {
   );
   const run = useCallback(async (action: string, input: Record<string, unknown> = {}) => {
     const bridge = window.desktopBridge?.agentManager;
-    if (!bridge) throw Error("Agent Manager is available in the Sphere Agent Hub desktop app.");
+    if (!bridge) throw Error("Agent Manager is available in the SAH desktop app.");
     const r = await bridge({ action, input });
     if (!r.ok) throw Error(r.message ?? "Local operation refused.");
     return r;
@@ -4051,7 +4051,7 @@ export function AgentManagerSettings({ tab }: { tab: AgentTab }) {
         </div>
         {!supported ? (
           <SettingsSection title="Desktop only">
-            <Empty>Available in the Sphere Agent Hub desktop build.</Empty>
+            <Empty>Available in the SAH desktop build.</Empty>
           </SettingsSection>
         ) : (
           <>

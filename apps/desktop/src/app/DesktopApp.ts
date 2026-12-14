@@ -1,6 +1,7 @@
 import * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
@@ -259,26 +260,48 @@ const bootstrap = Effect.gen(function* () {
     }
     yield* primaryBackend.start;
     yield* logBootstrapInfo("bootstrap backend start requested");
-    if (
+    const packagedNativeRemote =
       environment.platform === "darwin" &&
       environment.isPackaged &&
-      environment.appVersion.includes("-agenthub.")
-    ) {
+      environment.appVersion.includes("-agenthub.");
+    const devRemoteModulePath = environment.path.join(
+      environment.backendCwd,
+      "integrations",
+      "relay",
+      "native-panel.mjs",
+    );
+    const devHarnessModulePath = environment.path.join(
+      environment.backendCwd,
+      "integrations",
+      "harness",
+      "harness-panel.mjs",
+    );
+    const fs = yield* FileSystem.FileSystem;
+    const devNativeRemote =
+      environment.platform === "darwin" &&
+      !environment.isPackaged &&
+      (yield* fs.exists(devRemoteModulePath).pipe(Effect.orElseSucceed(() => false))) &&
+      (yield* fs.exists(devHarnessModulePath).pipe(Effect.orElseSucceed(() => false)));
+    if (packagedNativeRemote || devNativeRemote) {
       const localAuth = yield* DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth;
       const runRemotePromise = Effect.runPromiseWith(yield* Effect.context<never>());
       configureNativeRemote({
-        modulePath: environment.path.join(
-          environment.resourcesPath,
-          "agent-hub",
-          "remote",
-          "native-panel.mjs",
-        ),
-        harnessModulePath: environment.path.join(
-          environment.resourcesPath,
-          "agent-hub",
-          "harness",
-          "harness-panel.mjs",
-        ),
+        modulePath: packagedNativeRemote
+          ? environment.path.join(
+              environment.resourcesPath,
+              "agent-hub",
+              "remote",
+              "native-panel.mjs",
+            )
+          : devRemoteModulePath,
+        harnessModulePath: packagedNativeRemote
+          ? environment.path.join(
+              environment.resourcesPath,
+              "agent-hub",
+              "harness",
+              "harness-panel.mjs",
+            )
+          : devHarnessModulePath,
         baseDir: environment.baseDir,
         backend: async () => {
           const url = await runRemotePromise(

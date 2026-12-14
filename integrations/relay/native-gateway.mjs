@@ -60,6 +60,11 @@ const geminiCallbackHosts = new Set([
   "oauth-redirect-test.googleusercontent.com",
 ]);
 const isGeminiCallback = (url) => geminiCallbackHosts.has(url.host);
+const claudeCallbackHosts = new Set(["claude.ai", "claude.com"]);
+const isClaudeCallback = (url) =>
+  claudeCallbackHosts.has(url.host) && url.pathname === "/api/mcp/auth_callback";
+const callbackProviderLabel = (url) =>
+  isGeminiCallback(url) ? "Gemini / Google" : isClaudeCallback(url) ? "Claude" : "ChatGPT";
 export function callbackOK(value, response = false) {
   // eslint-disable-next-line no-control-regex -- Reject ambiguous URL control characters.
   if (typeof value !== "string" || value.length > 4096 || /[\\#\x00-\x20\x7f]/.test(value))
@@ -83,6 +88,7 @@ export function callbackOK(value, response = false) {
         u.pathname === "/connector_platform_oauth_redirect" ||
         /^\/connector\/oauth\/[A-Za-z0-9_-]{1,200}$/.test(u.pathname)
       );
+    if (isClaudeCallback(u)) return true;
     return (
       isGeminiCallback(u) && /^\/[ra]\/[A-Za-z0-9_~.-]+(?:\/[A-Za-z0-9_~.-]+)*$/.test(u.pathname)
     );
@@ -193,41 +199,47 @@ const json = (res, status, obj) =>
 // Static, first-party CSS only. The hash in CSP authorizes exactly this style
 // block; neither client-controlled values nor external assets enter it.
 const APPROVAL_CSS = `
-  :root{color-scheme:light;--ink:#25204c;--muted:#5e597d;--line:#ddd8ed;--paper:#fff;--accent:#6845c1;--focus:#b02c79;--danger:#912f49;font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:var(--ink);background:#f7f5fc}
+  :root{color-scheme:dark;--bg:#0c111a;--panel:#151d29;--surface:#0f1622;--line:#293547;--line-strong:#3c4d66;--ink:#edf2f8;--muted:#9eabc0;--accent:#8bb7ff;--btn:#2c5489;--btn-hover:#365e9b;--btn-border:#5075aa;--good:#68d6b0;--warn:#f3c382;--danger:#f08da0;--danger-border:#8f4657;font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:var(--ink);background:var(--bg)}
   *{box-sizing:border-box}
-  body{margin:0;min-height:100vh;padding:32px 16px;display:grid;place-items:center;background:radial-gradient(ellipse at 10% 10%,#ece5fc,transparent 46%),radial-gradient(ellipse at 90% 90%,#fbeaf4,transparent 42%),#f8f7fc;font-size:15px;line-height:1.55}
-  main{width:min(100%,600px);min-width:0;background:var(--paper);border:1.5px solid var(--line);border-radius:26px;box-shadow:0 12px 40px #30204a0c;overflow:hidden}
-  header{display:flex;align-items:center;gap:12px;padding:20px 24px;border-bottom:1px solid var(--line)}
-  .logo{display:grid;place-items:center;flex:0 0 42px;height:42px;border-radius:13px;background:#29234f;color:white;font-weight:850;letter-spacing:-1px}
-  .brand{font-weight:800;line-height:1.3}.eyebrow,.meta-label{display:block;color:var(--muted);font-size:12px;letter-spacing:.055em;font-weight:650}.eyebrow{text-transform:uppercase}
-  .body{padding:26px 24px 24px}.art{height:68px;display:flex;align-items:center;justify-content:center;gap:12px;margin:0 0 18px;pointer-events:none}
-  .node{display:grid;place-items:center;width:54px;height:54px;border:1.5px solid #d6c8f3;border-radius:18px;background:#f5f0ff;color:#52369c;font-size:14px;font-weight:850;transform:rotate(-5deg)}
-  .node:last-child{transform:rotate(5deg)}.connector{position:relative;width:66px;height:2px;border-top:2px dashed #a994de}.spark{position:absolute;top:-17px;left:17px;width:32px;height:32px;display:grid;place-items:center;background:#7954cd;color:#fff;border-radius:50%;font-size:21px;line-height:1;box-shadow:0 0 0 5px #eee6ff;animation:arrive .5s cubic-bezier(.2,1.5,.5,1) both}
-  h1{margin:0 0 8px;font-family:"Avenir Next",system-ui,sans-serif;font-size:clamp(25px,5vw,34px);font-weight:850;letter-spacing:-.045em;line-height:1.15}
+  body{margin:0;min-height:100vh;padding:32px 16px;display:grid;place-items:center;background:radial-gradient(ellipse at 12% 8%,#192b46 0,transparent 48%),radial-gradient(ellipse at 88% 92%,#162238 0,transparent 44%),var(--bg);font-size:15px;line-height:1.55}
+  main{width:min(100%,620px);min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:20px;box-shadow:0 20px 56px rgba(0,0,0,.45);overflow:hidden}
+  header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:18px 24px;border-bottom:1px solid var(--line);background:rgba(12,17,26,.45)}
+  .brand-wrap{display:flex;align-items:center;gap:12px;min-width:0}
+  .logo{display:grid;place-items:center;flex:0 0 38px;height:38px;border:1px solid #6885b3;border-radius:50%;background:rgba(139,183,255,.08);color:var(--accent);font-size:21px;line-height:1}
+  .brand{font-weight:750;letter-spacing:.01em;line-height:1.25}.eyebrow,.meta-label{display:block;color:var(--muted);font-size:12px;letter-spacing:.04em;font-weight:600}.eyebrow{font-size:12px;letter-spacing:.02em;font-weight:500}
+  .pill{flex:none;padding:4px 10px;border-radius:999px;border:1px solid var(--line-strong);background:#1b283b;color:var(--accent);font-size:12px;font-weight:600;white-space:nowrap}
+  .body{padding:26px 24px 24px}.art{height:58px;display:flex;align-items:center;justify-content:center;gap:12px;margin:0 0 20px;pointer-events:none}
+  .node{display:grid;place-items:center;min-width:54px;height:44px;padding:0 12px;border:1px solid var(--line-strong);border-radius:12px;background:var(--surface);color:var(--ink);font-size:12px;font-weight:750;letter-spacing:.06em}
+  .node.accent{border-color:#5075aa;color:var(--accent);background:rgba(44,84,137,.2)}
+  .connector{position:relative;width:72px;height:1px;border-top:1.5px dashed #5075aa}.spark{position:absolute;top:-14px;left:22px;width:28px;height:28px;display:grid;place-items:center;background:#1c304d;border:1px solid #6885b3;color:var(--accent);border-radius:50%;font-size:15px;line-height:1;box-shadow:0 0 0 4px rgba(139,183,255,.1);animation:arrive .45s cubic-bezier(.2,1.4,.5,1) both}
+  h1{margin:0 0 8px;font-size:clamp(23px,4.5vw,29px);font-weight:750;letter-spacing:-.03em;line-height:1.2;color:var(--ink)}
   p{margin:0 0 14px;color:var(--muted);overflow-wrap:anywhere}
-  .notice{padding:12px 14px;background:#fff9f1;border:1px solid #ebd4aa;border-radius:12px;color:#714b17;font-size:13px;margin:0 0 16px}
-  .details{margin:16px 0;padding:0 15px;border:1.5px solid var(--line);border-radius:15px;background:#faf9fd}
-  .details>div{padding:12px 0;min-width:0}.details>div+div{border-top:1px solid var(--line)}.details dd{margin:3px 0 0;overflow-wrap:anywhere;unicode-bidi:isolate;white-space:normal}.details .unverified{font-size:12px;color:var(--muted);font-weight:500}
-  .address{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px;line-height:1.6;overflow-wrap:anywhere;direction:ltr}
-  form{margin:20px 0 0}fieldset{border:0;padding:0;margin:0 0 20px;min-width:0}legend,.field-label{font-weight:750;margin-bottom:9px}
-  .choice{display:flex;align-items:flex-start;gap:12px;padding:13px 14px;border:1.5px solid var(--line);border-radius:14px;margin:8px 0;cursor:pointer;transition:background .16s,border-color .16s,transform .16s}
-  .choice:hover{border-color:#aa91e4;transform:translateY(-1px)}.choice:has(input:checked){background:#f5efff;border-color:#7954cd}.choice:focus-within{outline:2px solid var(--focus);outline-offset:2px}
-  .choice input{flex:none;width:19px;height:19px;margin:2px 0 0;accent-color:var(--accent)}.choice-copy{display:block;min-width:0}.choice-copy strong{display:block;font-size:14px}.choice-copy small{display:block;color:var(--muted);font-size:12px}.choice.danger:has(input:checked){background:#fff1f4;border-color:#b44e6d}.choice.danger strong{color:var(--danger)}
-  .field-label{display:block}.field-help{display:block;font-size:12px;color:var(--muted);margin:7px 0 0}.pairing{display:block;width:100%;min-height:48px;font:inherit;border:1.5px solid var(--line);border-radius:13px;background:white;color:var(--ink);padding:11px 14px;letter-spacing:.05em}
-  .pairing:focus{border-color:var(--accent);box-shadow:0 0 0 4px #e9e0fc}
-  :focus-visible{outline:2.5px solid var(--focus);outline-offset:3px}
-  .actions{display:grid;gap:10px;margin-top:22px}.action{display:block;width:100%;position:relative;overflow:hidden;text-align:center;min-height:48px;border:1.5px solid var(--accent);border-radius:14px;padding:11px 18px;font:inherit;font-weight:750;text-decoration:none;cursor:pointer;background:var(--accent);color:#fff;transition:transform .15s,box-shadow .15s,background .15s}
-  .action:hover{background:#53349e;box-shadow:0 4px 0 #38216d;transform:translateY(-2px)}.action:active{transform:scale(.97);box-shadow:none}.action.primary:active::after{content:"";position:absolute;inset:0;pointer-events:none;background:radial-gradient(circle at center,#fff8 0 5%,transparent 55%);animation:impact .22s ease-out both}
-  .secondary{background:#fff;color:var(--ink);border-color:var(--line)}.secondary:hover{background:#f7f4fc;box-shadow:0 3px 0 #ddd8ed}
-  .vfx-stage{position:relative;isolation:isolate;height:110px;margin:15px 0 0;border:1px dashed #ddd8ed;border-radius:14px;background:radial-gradient(ellipse,#f5efff,transparent 72%);overflow:hidden;pointer-events:none}
+  p strong{color:var(--ink)}
+  .notice{padding:12px 14px;background:rgba(243,195,130,.08);border:1px solid rgba(243,195,130,.3);border-left:3px solid var(--warn);border-radius:10px;color:#f6d4a1;font-size:13px;margin:0 0 18px}
+  .notice strong{color:var(--warn)}
+  .details{margin:16px 0;padding:0 16px;border:1px solid var(--line);border-radius:13px;background:var(--surface)}
+  .details>div{padding:12px 0;min-width:0}.details>div+div{border-top:1px solid var(--line)}.details dd{margin:4px 0 0;color:var(--ink);overflow-wrap:anywhere;unicode-bidi:isolate;white-space:normal}.details .unverified{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:999px;border:1px solid var(--line);background:var(--panel);font-size:11px;color:var(--muted);font-weight:500;vertical-align:middle}
+  .address{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px;line-height:1.6;color:#c7d5e8;overflow-wrap:anywhere;direction:ltr}
+  .steps{padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:rgba(15,22,34,.7);font-size:13px;color:var(--muted);margin:0 0 18px}
+  form{margin:18px 0 0}fieldset{border:0;padding:0;margin:0 0 20px;min-width:0}legend,.field-label{font-size:13px;font-weight:700;letter-spacing:.02em;color:var(--ink);margin-bottom:10px}
+  .choice{display:flex;align-items:flex-start;gap:12px;padding:13px 14px;border:1px solid var(--line);border-radius:12px;margin:8px 0;background:var(--surface);cursor:pointer;transition:background .16s,border-color .16s,transform .16s}
+  .choice:hover{border-color:#5075aa;background:#131d2d;transform:translateY(-1px)}.choice:has(input:checked){background:rgba(44,84,137,.22);border-color:var(--accent)}.choice:focus-within{outline:2px solid var(--accent);outline-offset:2px}
+  .choice input{flex:none;width:18px;height:18px;margin:2px 0 0;accent-color:var(--accent)}.choice-copy{display:block;min-width:0}.choice-copy strong{display:block;font-size:14px;color:var(--ink)}.choice-copy small{display:block;color:var(--muted);font-size:12.5px;margin-top:2px}.choice.danger:hover{border-color:var(--danger-border)}.choice.danger:has(input:checked){background:rgba(143,70,87,.2);border-color:var(--danger)}.choice.danger strong{color:var(--danger)}
+  .field-label{display:block}.field-help{display:block;font-size:12px;color:var(--muted);margin:7px 0 0}.pairing{display:block;width:100%;min-height:46px;font:inherit;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;border:1px solid var(--line);border-radius:11px;background:var(--bg);color:var(--ink);padding:10px 14px;letter-spacing:.06em;transition:border-color .15s,box-shadow .15s}
+  .pairing:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(139,183,255,.18);outline:none}
+  :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  .actions{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:20px}.action{display:inline-flex;align-items:center;justify-content:center;gap:8px;width:100%;position:relative;overflow:hidden;text-align:center;min-height:46px;border:1px solid var(--btn-border);border-radius:11px;padding:10px 18px;font:inherit;font-weight:650;text-decoration:none;cursor:pointer;background:var(--btn);color:#fff;transition:transform .15s,box-shadow .15s,background .15s,border-color .15s}
+  .action:hover{background:var(--btn-hover);border-color:var(--accent);transform:translateY(-1px)}.action:active{transform:scale(.98)}.action.primary:active::after{content:"";position:absolute;inset:0;pointer-events:none;background:radial-gradient(circle at center,#8bb7ff55 0 8%,transparent 58%);animation:impact .22s ease-out both}
+  .secondary{background:transparent;color:var(--ink);border-color:var(--line-strong)}.secondary:hover{background:rgba(255,255,255,.05);border-color:#6885b3}
+  .vfx-stage{position:relative;isolation:isolate;height:90px;margin:16px 0 0;border:1px dashed var(--line);border-radius:12px;background:radial-gradient(ellipse,rgba(139,183,255,.08),transparent 72%);overflow:hidden;pointer-events:none}
   .vfx-caption{position:absolute;left:12px;top:8px;color:var(--muted);font-size:10px;letter-spacing:.05em;text-transform:uppercase}
   .vfx-stage iframe{position:absolute;inset:0;width:100%;height:100%;border:0;pointer-events:none}
-  .vfx-stage+.actions{margin-top:12px}
-  .choice:active{transform:scale(.985)}.action.primary:active{transform:scale(1.025,.89)}
+  .vfx-stage+.actions{margin-top:14px}
+  .choice:active{transform:scale(.99)}.action.primary:active{transform:scale(1.01,.96)}
   @media(prefers-reduced-motion:reduce){.vfx-stage{display:none}}
-  footer{padding:14px 24px;text-align:center;background:#faf9fd;border-top:1px solid var(--line);color:var(--muted);font-size:12px}
-  @keyframes arrive{from{transform:scale(.65) rotate(-25deg);opacity:.6}to{transform:scale(1) rotate(0);opacity:1}}@keyframes impact{from{transform:scale(.2);opacity:1}to{transform:scale(2.6);opacity:0}}
-  @media(max-width:420px){body{padding:12px 10px;place-items:start center}header,.body,footer{padding-left:17px;padding-right:17px}main{border-radius:20px}}
+  footer{padding:14px 24px;text-align:center;background:var(--surface);border-top:1px solid var(--line);color:var(--muted);font-size:12px}
+  @keyframes arrive{from{transform:scale(.7) rotate(-20deg);opacity:.5}to{transform:scale(1) rotate(0);opacity:1}}@keyframes impact{from{transform:scale(.2);opacity:1}to{transform:scale(2.6);opacity:0}}
+  @media(max-width:480px){body{padding:14px 10px;place-items:start center}header,.body,footer{padding-left:16px;padding-right:16px}main{border-radius:16px}.actions{grid-template-columns:1fr}}
   @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;transform:none!important;scroll-behavior:auto!important}}
   @media(forced-colors:active){.choice:has(input:checked){outline:2px solid Highlight}.action{border:2px solid ButtonText}}
 `;
@@ -249,19 +261,22 @@ const page = (res, title, content, status = 200, headers = {}, animationOrigin) 
       animationOrigin +
       VFX_PATH
     : APPROVAL_CSP;
+  const badge = animationOrigin ? "Local approval" : "OAuth handoff";
   return send(
     res,
     status,
     "<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>" +
       esc(title) +
-      " | Sphere Agent Hub</title><style>" +
+      " | SAH</title><style>" +
       APPROVAL_CSS +
-      "</style></head><body><main><header><span class='logo' aria-hidden='true'>SAH</span><div><div class='brand'>Sphere Agent Hub</div><span class='eyebrow'>MCP Bridge</span></div></header><section class='body'><div class='art' aria-hidden='true'><span class='node'>SAH</span><span class='connector'><span class='spark'>&#10022;</span></span><span class='node'>MCP</span></div><h1>" +
+      "</style></head><body><main><header><div class='brand-wrap'><span class='logo' aria-hidden='true'>&#9678;</span><div><div class='brand'>SAH</div><span class='eyebrow'>MCP Gateway</span></div></div><span class='pill'>" +
+      badge +
+      "</span></header><section class='body'><div class='art' aria-hidden='true'><span class='node accent'>SAH</span><span class='connector'><span class='spark'>&#10022;</span></span><span class='node'>MCP</span></div><h1>" +
       esc(title) +
       "</h1>" +
       content +
-      "</section><footer>Local authorization &middot; " +
-      (animated ? "Isolated decorative VFX" : "No third-party scripts or assets") +
+      "</section><footer>SAH &middot; " +
+      (animated ? "Isolated local approval" : "No third-party scripts or assets") +
       "</footer></main>" +
       (animated ? "<script>" + APPROVAL_VFX_PARENT + "</script>" : "") +
       "</body></html>",
@@ -556,15 +571,11 @@ export async function createNativeGateway({
     const now = Date.now();
     for (const [id, p] of pending) if (p.expires <= now) pending.delete(id);
   }
-  // Full Access is opt-in only for an exact, named Native endpoint and a
-  // pending ChatGPT OAuth callback. Gemini Web retains its static read contract.
+  // Full Access is opt-in only for non-Gemini Native and Hosted endpoints with
+  // an approved OAuth callback. Gemini compatibility profiles retain their
+  // static contract without Full Access.
   // The locally issued code is bound to that one approval ticket in memory.
-  const eligibleFullAccess = (p) =>
-    !!p &&
-    !gemini &&
-    (scope.startsWith("/native-root-v1/") || scope.startsWith("/native-grouped-root-v1/")) &&
-    callbackOK(p.auth.redirect_uri) &&
-    new URL(p.auth.redirect_uri).host === "chatgpt.com";
+  const eligibleFullAccess = (p) => !!p && !gemini && callbackOK(p.auth.redirect_uri);
   function fullAccessTicket() {
     cleanupPending();
     if (pending.size !== 1) return null;
@@ -575,6 +586,16 @@ export async function createNativeGateway({
     if (fullAccessTicket() !== ticket || typeof code !== "string" || !code || code.length > 512)
       throw Error("Pending Full Access sign-in changed");
     pending.get(ticket).fullAccessCodeHash = tokenHash(code);
+  }
+  function clearPending() {
+    const cleared = pending.size;
+    if (cleared > 0) {
+      pending.clear();
+      try {
+        onApproval();
+      } catch {}
+    }
+    return cleared;
   }
   let localOrigin;
   async function publicRequest(req, res) {
@@ -790,7 +811,7 @@ export async function createNativeGateway({
         if (auth.dpop_jkt !== undefined)
           return send(res, 400, "Device proof is not supported by this relay");
         if (!callbackOK(auth.redirect_uri))
-          return send(res, 400, "Only approved ChatGPT and Gemini callbacks are allowed");
+          return send(res, 400, "Only approved ChatGPT, Claude and Gemini callbacks are allowed");
         const r = await small(
           "GET",
           scope ? AUTH + "?" + new URLSearchParams(auth).toString() : req.url,
@@ -812,12 +833,21 @@ export async function createNativeGateway({
         try {
           onApproval();
         } catch {}
+        const providerLabel = callbackProviderLabel(new URL(auth.redirect_uri));
         return page(
           res,
           "Approve on your Mac",
-          "<p>Open this page on the Mac running Sphere Agent Hub. Only continue if you started this connection in ChatGPT or Gemini.</p><p><a href='" +
+          "<p>Open this page on the Mac running <strong>SAH</strong>. Only continue if you started this connection in ChatGPT, Claude, or Gemini.</p>" +
+            "<dl class='details'><div><dt class='meta-label'>Callback provider</dt><dd><strong>" +
+            providerLabel +
+            "</strong></dd></div><div><dt class='meta-label'>Requesting application</dt><dd><strong><bdi>" +
+            esc(displayClientName(detail.clientName)) +
+            "</bdi></strong><span class='unverified'>self-declared, not verified</span></dd></div><div><dt class='meta-label'>Public MCP endpoint</dt><dd class='address'>" +
+            esc(urls.resource) +
+            "</dd></div></dl>" +
+            "<p><a href='" +
             esc(localOrigin + "/approve?ticket=" + ticket) +
-            "' class='action primary' rel='noreferrer'>Continue to local approval</a></p>",
+            "' class='action primary' rel='noreferrer'>Continue to local approval &rarr;</a></p>",
         );
       }
       return send(res, 404, "Not exposed");
@@ -858,19 +888,19 @@ export async function createNativeGateway({
       p.csrf = random();
       return page(
         res,
-        "Authorize Sphere Agent Hub",
-        "<p>Review the request before allowing an agent to access this Mac.</p>" +
-          "<div class='notice'><strong>Only approve a connection you started.</strong> Never paste a pairing code into a chat, external website or a request you do not recognize.</div>" +
+        "Authorize SAH",
+        "<p>Review the request before allowing an external agent to access this Mac.</p>" +
+          "<div class='notice'><strong>Only approve a connection you started.</strong> Never paste a pairing code into a chat, external website, or a request you do not recognize.</div>" +
           "<dl class='details'><div><dt class='meta-label'>Callback provider</dt><dd><strong>" +
-          (isGeminiCallback(new URL(p.auth.redirect_uri)) ? "Gemini / Google" : "ChatGPT") +
+          callbackProviderLabel(new URL(p.auth.redirect_uri)) +
           "</strong></dd></div><div><dt class='meta-label'>Requesting application</dt><dd><strong><bdi>" +
           esc(displayClientName(p.detail.clientName)) +
-          "</bdi></strong> <span class='unverified'>(self-declared, not verified)</span></dd></div><div><dt class='meta-label'>OAuth callback</dt><dd class='address'>" +
+          "</bdi></strong><span class='unverified'>self-declared, not verified</span></dd></div><div><dt class='meta-label'>OAuth callback</dt><dd class='address'>" +
           esc(p.auth.redirect_uri) +
           "</dd></div><div><dt class='meta-label'>Public MCP endpoint</dt><dd class='address'>" +
           esc(urls.resource) +
           "</dd></div></dl>" +
-          "<p>In Sphere Agent Hub, open <strong>Settings &rarr; Connections &rarr; MCP Pairing</strong>. Choose the matching profile and create a pairing code for the same access level. The approval request expires after five minutes.</p>" +
+          "<div class='steps'>In <strong>SAH</strong>, open <strong>Settings &rarr; Connections &rarr; MCP Pairing</strong>. Choose the matching access level and create a one-time pairing code. This approval request expires after five minutes.</div>" +
           "<form method='post' action='/approve' autocomplete='off'><input type='hidden' name='ticket' value='" +
           esc(ticket) +
           "'><input type='hidden' name='csrf' value='" +
@@ -1013,6 +1043,7 @@ export async function createNativeGateway({
       close,
       fullAccessTicket,
       bindFullAccessCode,
+      clearPending,
       portalSessionIds,
       pending: () => {
         cleanupPending();

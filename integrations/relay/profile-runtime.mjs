@@ -166,6 +166,10 @@ export function createProfileRuntime(
       available();
       return (await get(checked(profile))).createOAuthCode(access);
     },
+    clearPending: async (profile = "native") => {
+      available();
+      return (await get(checked(profile))).clearPending();
+    },
     startManaged: (host) =>
       exclusive(async () => {
         host = domain(host);

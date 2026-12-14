@@ -34,7 +34,7 @@ const v1Catalog = [
   tool(
     "t3_agent_get_result",
     "Check a job owned by your current session. Returns approved results only; a queued job is not complete.",
-    { id: text("Job ID returned by T3.") },
+    { id: text("Job ID returned by SAH.") },
     ["id"],
     true,
   ),

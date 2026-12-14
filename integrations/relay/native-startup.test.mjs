@@ -431,22 +431,25 @@ test("native Settings pairing uses the pending local consent and exact requested
   });
   assert.equal(response, 200);
   assert.equal(c.state().pending, 1);
-  await assert.rejects(c.createOAuthCode("full-access"), /Unsupported/);
+  assert.equal(c.state().fullAccessPairing, true);
+  await assert.rejects(c.createOAuthCode("invalid-scope"), /Unsupported/);
   assert.equal(approvals.length, 0);
   const read = await c.createOAuthCode("read-only");
   assert.equal(read.code, "fixture-one-time-code");
   assert.ok(Date.parse(read.expiresAt) > Date.now());
   await c.createOAuthCode("approval-required");
+  await c.createOAuthCode("full-access");
   assert.deepEqual(approvals, [
     ["orchestration:read"],
     ["orchestration:read", "orchestration:operate"],
+    ["orchestration:read", "orchestration:operate", "settings:write", "source-control:write"],
   ]);
   await c.stop();
   await assert.rejects(c.createOAuthCode("approval-required"), /sign-in/);
-  assert.equal(approvals.length, 2);
+  assert.equal(approvals.length, 3);
 });
 
-test("named Native Full Access requires exactly one pending ChatGPT sign-in and a ticket-bound locally issued code", async (t) => {
+test("named Native Full Access requires exactly one pending OAuth sign-in and a ticket-bound locally issued code", async (t) => {
   const origin = "https://" + host;
   const approvals = [],
     decisions = [];
@@ -550,12 +553,14 @@ test("named Native Full Access requires exactly one pending ChatGPT sign-in and 
       body: new URLSearchParams({ ticket: p.ticket, csrf: p.csrf, decision, access, code }),
     });
   const google = await openApproval("https://oauth-redirect.googleusercontent.com/r/fixture");
-  assert.equal(c.state().fullAccessPairing, false);
-  assert.doesNotMatch(google.page, /value='full-access'/);
-  await assert.rejects(c.createOAuthCode("full-access"), /Unsupported/);
-  assert.equal((await submit(google, "approve", "full-access", "fake")).status, 400);
+  assert.equal(c.state().fullAccessPairing, true);
+  assert.match(google.page, /value='full-access'/);
+  assert.equal((await submit(google, "approve", "full-access", "unbound")).status, 400);
   assert.equal(decisions.length, 0);
-  await submit(google, "deny", "read-only", "");
+  const googleFull = await c.createOAuthCode("full-access");
+  assert.equal((await submit(google, "approve", "full-access", googleFull.code)).status, 200);
+  assert.equal(decisions.at(-1).access, "full-access");
+  assert.equal(c.state().fullAccessPairing, false);
   const chatgpt = await openApproval("https://chatgpt.com/connector_platform_oauth_redirect");
   assert.equal(c.state().fullAccessPairing, true);
   assert.match(chatgpt.page, /value='full-access'/);
@@ -566,6 +571,7 @@ test("named Native Full Access requires exactly one pending ChatGPT sign-in and 
   await submit(another, "deny", "read-only", "");
   const full = await c.createOAuthCode("full-access");
   assert.deepEqual(approvals, [
+    ["orchestration:read", "orchestration:operate", "settings:write", "source-control:write"],
     ["orchestration:read", "orchestration:operate", "settings:write", "source-control:write"],
   ]);
   assert.equal((await submit(chatgpt, "approve", "full-access", "wrong-code")).status, 400);
@@ -599,4 +605,186 @@ test("Hosted mode accepts a dedicated tenant, reconnects with its scoped URL, an
   await assert.rejects(reserved.create(), /dedicated user enrollment/);
   const unscoped = await fixture(t, false, { dedicatedOnly: true });
   await assert.rejects(unscoped.create(), /dedicated user enrollment/);
+});
+
+test("legacy Native profile allows Full Access while Gemini compatibility profiles keep it disabled", async (t) => {
+  const revokedIds = [];
+  const runCase = async (tenant) => {
+    const f = await fixture(t, true, {
+      tenant,
+      bearer: async () => "fixture-admin-bearer",
+      backendHandler: (req, res, raw) => {
+        const target = req.url.split("?")[0];
+        const issuer = "https://" + req.headers.host;
+        if (target === "/oauth/mcp/authorize") {
+          res.writeHead(302, { location: "/connect-agent?fixture=1" });
+          res.end();
+          return;
+        }
+        res.setHeader("content-type", "application/json");
+        if (target === "/.well-known/oauth-authorization-server") {
+          res.end(
+            JSON.stringify({
+              issuer,
+              authorization_endpoint: issuer + "/oauth/mcp/authorize",
+              token_endpoint: issuer + "/oauth/mcp/token",
+              registration_endpoint: issuer + "/oauth/mcp/register",
+            }),
+          );
+        } else if (target === "/oauth/mcp/approval") {
+          res.end(JSON.stringify({ clientName: "MCP Client", environmentHost: req.headers.host }));
+        } else if (target === "/api/auth/pairing-token") {
+          assert.equal(req.headers.authorization, "Bearer fixture-admin-bearer");
+          res.end(
+            JSON.stringify({
+              id: "pairing-link-" + tenant,
+              credential: "legacy-full-code",
+              expiresAt: new Date(Date.now() + 60000).toISOString(),
+            }),
+          );
+        } else if (target === "/api/auth/pairing-links/revoke") {
+          assert.equal(req.headers.authorization, "Bearer fixture-admin-bearer");
+          let rawBody = "";
+          req.on("data", (chunk) => (rawBody += chunk));
+          req.on("end", () => {
+            revokedIds.push(JSON.parse(rawBody).id);
+            res.end(JSON.stringify({ revoked: true }));
+          });
+        } else if (target === "/oauth/mcp/decision") {
+          const { authorization } = JSON.parse(raw);
+          const callback = new URL(authorization.redirect_uri);
+          callback.searchParams.set("iss", issuer);
+          callback.searchParams.set("code", "fixture-code");
+          res.end(JSON.stringify({ redirectTo: callback.href }));
+        } else {
+          res.statusCode = 404;
+          res.end("{}");
+        }
+      },
+    });
+    const c = await f.create();
+    await c.start();
+    await f.connected(c);
+    const resource = c.state().mcpUrl;
+    const basePath = new URL(resource).pathname;
+    const query = new URLSearchParams({
+      client_id: "fixture",
+      response_type: "code",
+      redirect_uri: "https://chatgpt.com/connector_platform_oauth_redirect",
+      resource,
+    });
+    const html = await new Promise((resolve, reject) => {
+      const req = http.get(
+        {
+          hostname: "127.0.0.1",
+          port: f.relay.port,
+          path: basePath + "/oauth/mcp/authorize?" + query,
+          headers: { host },
+        },
+        (res) => {
+          let body = "";
+          res.on("data", (d) => (body += d));
+          res.on("end", () => (res.statusCode === 200 ? resolve(body) : reject(Error(body))));
+        },
+      );
+      req.on("error", reject);
+      req.setTimeout(5000, () => req.destroy(Error("fixture deadline")));
+    });
+    const link = html.match(/href='(http:\/\/127\.0\.0\.1:\d+\/approve\?ticket=[^']+)'/)[1];
+    const page = await (await fetch(link)).text();
+    return { c, page };
+  };
+
+  const legacyNative = await runCase("desktop01");
+  assert.equal(legacyNative.c.state().fullAccessPairing, true);
+  assert.match(legacyNative.page, /value='full-access'/);
+  const issued = await legacyNative.c.createOAuthCode("full-access");
+  assert.equal(issued.code, "legacy-full-code");
+  await legacyNative.c.clearPending();
+  assert.equal(legacyNative.c.state().pending, 0);
+  assert.equal(legacyNative.c.state().fullAccessPairing, false);
+  assert.deepEqual(revokedIds, ["pairing-link-desktop01"]);
+  await legacyNative.c.stop();
+
+  const geminiV1 = await runCase("gemini-v1");
+  assert.equal(geminiV1.c.state().fullAccessPairing, false);
+  assert.doesNotMatch(geminiV1.page, /value='full-access'/);
+  await assert.rejects(geminiV1.c.createOAuthCode("full-access"), /Unsupported/);
+  await geminiV1.c.stop();
+});
+
+test("Claude official MCP OAuth callback is permitted for Full Access pairing", async (t) => {
+  const f = await fixture(t, true, {
+    tenant: "user01",
+    routeVersion: 2,
+    bearer: async () => "fixture-admin-bearer",
+    backendHandler: (req, res) => {
+      const target = req.url.split("?")[0];
+      const issuer = "https://" + req.headers.host;
+      if (target === "/oauth/mcp/authorize") {
+        res.writeHead(302, { location: "/connect-agent?fixture=1" });
+        res.end();
+        return;
+      }
+      res.setHeader("content-type", "application/json");
+      if (target === "/.well-known/oauth-authorization-server") {
+        res.end(
+          JSON.stringify({
+            issuer,
+            authorization_endpoint: issuer + "/oauth/mcp/authorize",
+            token_endpoint: issuer + "/oauth/mcp/token",
+            registration_endpoint: issuer + "/oauth/mcp/register",
+          }),
+        );
+      } else if (target === "/oauth/mcp/approval") {
+        res.end(JSON.stringify({ clientName: "Claude", environmentHost: req.headers.host }));
+      } else if (target === "/api/auth/pairing-token") {
+        res.end(
+          JSON.stringify({
+            credential: "claude-full-code",
+            expiresAt: new Date(Date.now() + 60000).toISOString(),
+          }),
+        );
+      } else {
+        res.statusCode = 404;
+        res.end("{}");
+      }
+    },
+  });
+  const c = await f.create();
+  await c.start();
+  await f.connected(c);
+  const resource = c.state().mcpUrl;
+  const basePath = new URL(resource).pathname;
+  const query = new URLSearchParams({
+    client_id: "fixture",
+    response_type: "code",
+    redirect_uri: "https://claude.ai/api/mcp/auth_callback",
+    resource,
+  });
+  const html = await new Promise((resolve, reject) => {
+    const req = http.get(
+      {
+        hostname: "127.0.0.1",
+        port: f.relay.port,
+        path: basePath + "/oauth/mcp/authorize?" + query,
+        headers: { host },
+      },
+      (res) => {
+        let body = "";
+        res.on("data", (d) => (body += d));
+        res.on("end", () => (res.statusCode === 200 ? resolve(body) : reject(Error(body))));
+      },
+    );
+    req.on("error", reject);
+    req.setTimeout(5000, () => req.destroy(Error("fixture deadline")));
+  });
+  const link = html.match(/href='(http:\/\/127\.0\.0\.1:\d+\/approve\?ticket=[^']+)'/)[1];
+  const page = await (await fetch(link)).text();
+  assert.match(page, /<strong>Claude<\/strong>/);
+  assert.match(page, /value='full-access'/);
+  assert.equal(c.state().fullAccessPairing, true);
+  const issued = await c.createOAuthCode("full-access");
+  assert.equal(issued.code, "claude-full-code");
+  await c.stop();
 });

@@ -134,6 +134,34 @@ export async function createNativeController({
     loop = null,
     phase = "stopped",
     busy = false;
+  const issuedPairingIds = new Set();
+  async function revokeIssuedPairingCodes() {
+    if (issuedPairingIds.size === 0) return;
+    const ids = [...issuedPairingIds];
+    issuedPairingIds.clear();
+    try {
+      const p = loopbackPort(await backend());
+      const token = await bearer();
+      if (typeof token !== "string" || !token || /[\r\n]/.test(token)) return;
+      await Promise.allSettled(
+        ids.map((id) => {
+          const payload = Buffer.from(JSON.stringify({ id }));
+          return smallRequest(
+            NodeHttp,
+            {
+              hostname: "127.0.0.1",
+              port: p,
+              path: "/api/auth/pairing-links/revoke",
+              method: "POST",
+              headers: { ...jsonHeaders(payload), authorization: "Bearer " + token },
+              agent: false,
+            },
+            payload,
+          );
+        }),
+      );
+    } catch {}
+  }
   // Process-local counters; no credentials, endpoints, or request payloads.
   let connectionAttempts = 0,
     successfulConnections = 0,
@@ -188,6 +216,7 @@ export async function createNativeController({
     const g = gateway;
     gateway = null;
     if (g) await g.close();
+    await revokeIssuedPairingCodes();
     connectedSince = null;
     phase = "stopped";
     changed();
@@ -556,8 +585,16 @@ export async function createNativeController({
           result.data.credential.length > 512
         )
           throw new Error("SAH refused to issue a pairing code");
+        if (typeof result.data.id === "string" && result.data.id)
+          issuedPairingIds.add(result.data.id);
         if (fullTicket) gateway.bindFullAccessCode(fullTicket, result.data.credential);
         return { code: result.data.credential, expiresAt: result.data.expiresAt };
+      }),
+    clearPending: () =>
+      exclusive(async () => {
+        gateway?.clearPending?.();
+        await revokeIssuedPairingCodes();
+        return state();
       }),
     // Called on application shutdown; no user-level CLI involved.
     close: async () => {

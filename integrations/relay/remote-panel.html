@@ -13,10 +13,15 @@
   <body>
     <main>
       <header>
-        <span class="kicker">SPHERE AGENT HUB</span>
-        <h1>Dev Relay</h1>
+        <div class="brand-row">
+          <span class="mark" aria-hidden="true">◎</span>
+          <div>
+            <span class="kicker">SAH</span>
+            <h1>Dev Relay</h1>
+          </div>
+        </div>
         <p>
-          Connect this Mac to a trusted, self-hosted MCP relay. Your existing SAH backend stays in
+          Connect this Mac to a trusted, self-hosted MCP relay. Your existing local backend stays in
           charge of all agent permissions.
         </p>
       </header>
@@ -64,15 +69,21 @@
         <button id="forget" class="quiet">Forget device</button>
       </section>
       <section id="oauth" hidden>
-        <h2>MCP OAuth (ChatGPT / Gemini)</h2>
+        <h2>MCP OAuth (ChatGPT / Claude / Gemini)</h2>
         <p id="pending"></p>
         <label
           >Approval scope<select id="access">
             <option value="read-only">Read only</option>
             <option value="approval-required">Supervised</option>
+            <option id="access-full" value="full-access" disabled>
+              Full Access (trusted client session)
+            </option>
           </select></label
         >
-        <button id="create" class="secondary">Create OAuth code</button>
+        <div class="actions">
+          <button id="create">Create OAuth code</button>
+          <button id="clear-pending" class="secondary" hidden>Clear pending</button>
+        </div>
         <div id="approval" hidden>
           <label>One-time code<input id="code" readonly /></label>
           <p id="expiry" class="muted"></p>

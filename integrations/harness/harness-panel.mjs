@@ -417,11 +417,11 @@ export function createHarnessPanel(options) {
             return { ok: false, message: "Start an MCP sign-in first. No pending OAuth approval." };
           if (
             access === "full-access" &&
-            (!["native-short", "grouped-short"].includes(profile) ||
+            (!["hosted", "native-short", "grouped-short", "native", "grouped"].includes(profile) ||
               current.fullAccessPairing !== true)
           )
             throw Error(
-              "Full Access pairing requires one pending ChatGPT sign-in on a named Native endpoint",
+              "Full Access pairing requires one pending OAuth sign-in on an eligible Hosted or Native endpoint",
             );
           if (
             !(await confirm(
@@ -432,7 +432,7 @@ export function createHarnessPanel(options) {
                 profile +
                 " sign-in. Scope: " +
                 (access === "full-access"
-                  ? "Full Access OAuth. This client can operate SAH, modify environment settings and source control. A separate workspace grant can enable automatic commands with your OS permissions. The code is bound to this pending ChatGPT sign-in and does not itself grant a workspace."
+                  ? "Full Access OAuth. This client can operate SAH, modify environment settings and source control. A separate workspace grant can enable automatic commands with your OS permissions. The code is bound to this pending OAuth sign-in and does not itself grant a workspace."
                   : (access === "read-only" ? "Read only" : "Supervised (requires approval)") +
                     ". The code does not grant a workspace or Full Access."),
               access === "full-access" ? "Create Full Access code" : "Create code",
@@ -444,6 +444,29 @@ export function createHarnessPanel(options) {
           if (!authorized() || parent.isDestroyed() || disposed)
             throw Error("Agent Manager is no longer active");
           return { ok: true, data: approval };
+        }
+        if (operation === "native-pairing-clear") {
+          if (!options.clearNativePending) throw Error("Native pairing unavailable");
+          const profile = pairingProfile();
+          await options.clearNativePending(profile);
+          const state = await options.relayStatus?.(profile);
+          return {
+            ok: true,
+            data: {
+              paired: state?.paired === true,
+              phase: typeof state?.phase === "string" ? state.phase : "unavailable",
+              pending:
+                Number.isSafeInteger(state?.pending) && state.pending > 0 ? state.pending : 0,
+              fullAccessPairing: state?.fullAccessPairing === true,
+              autoStart: state?.autoStart === true,
+              ...(typeof state?.host === "string" ? { host: state.host } : {}),
+              ...(typeof state?.mcpUrl === "string" ? { mcpUrl: state.mcpUrl } : {}),
+              ...(typeof state?.managedHost === "string" ? { managedHost: state.managedHost } : {}),
+              ...(typeof state?.managedPhase === "string"
+                ? { managedPhase: state.managedPhase }
+                : {}),
+            },
+          };
         }
         if (operation === "dc-bridge-status") return { ok: true, data: await bridgeInfo() };
         if (operation === "dc-bridge-enable" || operation === "dc-bridge-disable") {
@@ -950,7 +973,7 @@ export function createHarnessPanel(options) {
       return;
     }
     window = new BrowserWindow({
-      title: "Sphere Agent Hub - Agent Manager",
+      title: "SAH - Agent Manager",
       width: 1180,
       height: 850,
       minWidth: 820,

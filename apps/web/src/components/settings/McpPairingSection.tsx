@@ -128,9 +128,13 @@ export function McpPairingSection({ run, report }: Props) {
     return () => clearTimeout(timer);
   }, [approval]);
 
-  const fullPairingEligible =
-    (profile === "native-short" || profile === "grouped-short") &&
-    status?.fullAccessPairing === true;
+  const fullAccessProfile =
+    profile === "hosted" ||
+    profile === "native-short" ||
+    profile === "grouped-short" ||
+    profile === "native" ||
+    profile === "grouped";
+  const fullPairingEligible = fullAccessProfile && status?.fullAccessPairing === true;
   const canCreate =
     !!status?.paired &&
     status.phase === "connected" &&
@@ -146,7 +150,8 @@ export function McpPairingSection({ run, report }: Props) {
     if (operation === "native-pairing-code") setApproval(null);
     try {
       const scoped =
-        operation === "native-pairing-code" && profile !== "native"
+        (operation === "native-pairing-code" || operation === "native-pairing-clear") &&
+        profile !== "native"
           ? { ...params, profile }
           : params;
       const result = await run("manager", { operation, params: scoped });
@@ -164,6 +169,10 @@ export function McpPairingSection({ run, report }: Props) {
         )
           throw Error("Invalid or expired pairing code.");
         setApproval({ code: data.code, expiresAt: data.expiresAt });
+      } else if (operation === "native-pairing-clear") {
+        if (result.data) setStatus(result.data as Status);
+        setApproval(null);
+        setMessage("Cleared pending OAuth approvals. Start one fresh sign-in to pair.");
       } else if (operation === "native-managed-start" || operation === "native-managed-stop") {
         const result = await run("manager", {
           operation: "native-pairing-status",
@@ -253,31 +262,44 @@ export function McpPairingSection({ run, report }: Props) {
       report(error);
     }
   };
+  const pendingCount = status?.pending ?? 0;
+  const profileBadgeLabel = fullAccessProfile ? "Full Access capable" : "Static inspection only";
   return (
     <SettingsSection id="mcp-pairing" title="MCP Pairing">
-      <div className="space-y-3 px-3 py-3 sm:px-4">
-        <label className="block space-y-1.5 text-sm font-medium">
-          <span>Connection mode</span>
-          <select
-            aria-label="MCP connection mode"
-            value={hosted ? "hosted" : "ngrok"}
-            disabled={busy}
-            onChange={(event) =>
-              changeProfile(event.target.value === "ngrok" ? "native-short" : "hosted")
-            }
-            className="min-h-8 w-full rounded-lg border border-input bg-background px-2 text-sm text-foreground"
-          >
-            <option value="hosted">SAH Hosted Relay (recommended)</option>
-            <option value="ngrok">Local ngrok relay (alternative)</option>
-          </select>
-        </label>
-        <p className="text-xs text-muted-foreground">
-          Switching views does not start or stop a relay. Manage each connection separately.
-        </p>
+      <div className="space-y-4 px-3 py-3 sm:px-4">
+        <div className="space-y-3 rounded-xl border border-border bg-muted/20 p-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-sm font-semibold">Profile &amp; transport</div>
+            <Badge variant={fullAccessProfile ? "info" : "secondary"}>{profileBadgeLabel}</Badge>
+          </div>
+          <label className="block space-y-1.5 text-sm font-medium">
+            <span>Connection mode</span>
+            <select
+              aria-label="MCP connection mode"
+              value={hosted ? "hosted" : "ngrok"}
+              disabled={busy}
+              onChange={(event) =>
+                changeProfile(event.target.value === "ngrok" ? "native-short" : "hosted")
+              }
+              className="min-h-9 w-full rounded-lg border border-input bg-background px-2.5 text-sm text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring dark:bg-input/32"
+            >
+              <option value="hosted">SAH Hosted Relay (recommended)</option>
+              <option value="ngrok">Local ngrok relay (alternative)</option>
+            </select>
+          </label>
+          <p className="text-xs text-muted-foreground">
+            Switching views does not start or stop a relay. Manage each connection separately.
+          </p>
+        </div>
         {hosted ? (
-          <div className="space-y-3 rounded-lg border border-border p-3">
+          <div className="space-y-3 rounded-xl border border-border bg-card/40 p-3.5">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-sm font-medium">SAH Hosted Relay</span>
+              <div>
+                <div className="text-sm font-semibold">SAH Hosted Relay</div>
+                <p className="text-xs text-muted-foreground">
+                  Dedicated per-user relay route with Full Access OAuth support
+                </p>
+              </div>
               <Badge variant={status?.phase === "connected" ? "success" : "secondary"}>
                 {status?.phase === "connected" ? "Connected" : (status?.phase ?? "Checking")}
               </Badge>
@@ -307,13 +329,23 @@ export function McpPairingSection({ run, report }: Props) {
                 {status?.paired ? "Manage hosted device" : "Pair hosted device"}
               </Button>
             </div>
-            <div className="grid grid-cols-2 gap-2 text-xs">
-              <span className="text-muted-foreground">Device enrollment</span>
-              <span>{status?.paired ? "Enrolled" : "Not enrolled"}</span>
-              <span className="text-muted-foreground">Connect on app launch</span>
-              <span>{status?.autoStart ? "Enabled" : "Disabled"}</span>
-              <span className="text-muted-foreground">Client profile</span>
-              <span>Native Full (scoped)</span>
+            <div className="grid grid-cols-3 gap-2 rounded-lg border border-border bg-muted/25 p-2.5 text-xs">
+              <div>
+                <div className="text-muted-foreground">Device enrollment</div>
+                <div className="mt-0.5 font-medium">
+                  {status?.paired ? "Enrolled" : "Not enrolled"}
+                </div>
+              </div>
+              <div>
+                <div className="text-muted-foreground">Connect on launch</div>
+                <div className="mt-0.5 font-medium">
+                  {status?.autoStart ? "Enabled" : "Disabled"}
+                </div>
+              </div>
+              <div>
+                <div className="text-muted-foreground">Client profile</div>
+                <div className="mt-0.5 font-medium">Native Full (scoped)</div>
+              </div>
             </div>
             <p className="text-xs text-muted-foreground">
               New hosted enrollments use /mcp/&#123;user-id&#125;/&#123;route-id&#125;. The enrolled
@@ -330,9 +362,14 @@ export function McpPairingSection({ run, report }: Props) {
               )}
           </div>
         ) : (
-          <>
+          <div className="space-y-3 rounded-xl border border-border bg-card/40 p-3.5">
             <div className="flex items-center justify-between gap-2">
-              <div className="text-sm font-medium">App-managed ngrok relay</div>
+              <div>
+                <div className="text-sm font-semibold">App-managed ngrok relay</div>
+                <p className="text-xs text-muted-foreground">
+                  Start all MCP profiles on this backend using your configured ngrok account
+                </p>
+              </div>
               <Badge variant={managed === "connected" ? "success" : "secondary"}>
                 {managed === "connected"
                   ? "Online"
@@ -344,8 +381,7 @@ export function McpPairingSection({ run, report }: Props) {
               </Badge>
             </div>
             <p className="text-xs text-muted-foreground">
-              Start all MCP profiles on this SAH backend. Uses your configured ngrok account; no
-              separate test backend or Terminal. Stops when SAH quits.
+              No separate test backend or Terminal required. Stops automatically when the app quits.
             </p>
             <label className="block space-y-1.5 text-sm font-medium">
               <span>Public hostname</span>
@@ -390,10 +426,10 @@ export function McpPairingSection({ run, report }: Props) {
                   if (!next || next === "hosted") return;
                   changeProfile(next);
                 }}
-                className="min-h-8 w-full rounded-lg border border-input bg-background px-2 text-sm text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring dark:bg-input/32"
+                className="min-h-9 w-full rounded-lg border border-input bg-background px-2.5 text-sm text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring dark:bg-input/32"
               >
                 <option value="native-short">
-                  Native Full — ChatGPT / standard MCP (/mcp/native)
+                  Native Full — ChatGPT / Claude / Gemini (/mcp/native)
                 </option>
                 <option value="grouped-short">
                   Native Grouped — compact MCP catalog (/mcp/grouped)
@@ -404,9 +440,9 @@ export function McpPairingSection({ run, report }: Props) {
                 <option value="grouped">Native Grouped — legacy scoped URL</option>
               </select>
             </label>
-          </>
+          </div>
         )}
-        <div className="space-y-1.5">
+        <div className="space-y-2 rounded-xl border border-border bg-muted/20 p-3.5">
           <label className="block space-y-1.5 text-sm font-medium">
             <span>MCP server URL</span>
             <Input
@@ -468,20 +504,20 @@ export function McpPairingSection({ run, report }: Props) {
               server.
             </p>
           )}
+          <p className="text-xs text-muted-foreground">
+            {hosted
+              ? "Copy the enrolled URL into your MCP client. Start the hosted connection before beginning OAuth sign-in."
+              : profile === "gemini-v2"
+                ? "Uses /mcp/v2 with 15 fixed workspace and task inspection operations. Choose Supervised for jobs. Native Grouped remains separate; no generic dispatcher is exposed to Gemini."
+                : profile === "gemini"
+                  ? "Uses the root /mcp endpoint and a compact tool catalog. Choose Supervised if you need to request source reads."
+                  : profile === "grouped" || profile === "grouped-short"
+                    ? "Separate Native endpoint with selected tool groups. Describe an operation to get its exact schema; calls use the original permissions. Not for Gemini Connected Apps."
+                    : profile === "native-short"
+                      ? "Uses /mcp/native on the app-managed relay with the full native catalog. Existing scoped clients remain available under the legacy profile."
+                      : "Native clients retain the complete tool catalog and existing scoped endpoint."}
+          </p>
         </div>
-        <p className="text-xs text-muted-foreground">
-          {hosted
-            ? "Copy the enrolled URL into your MCP client. Start the hosted connection before beginning OAuth sign-in."
-            : profile === "gemini-v2"
-              ? "Uses /mcp/v2 with 15 fixed workspace and task inspection operations. Choose Supervised for jobs. Native Grouped remains separate; no generic dispatcher is exposed to Gemini."
-              : profile === "gemini"
-                ? "Uses the root /mcp endpoint and a compact tool catalog. Choose Supervised if you need to request source reads."
-                : profile === "grouped" || profile === "grouped-short"
-                  ? "Separate Native endpoint with selected tool groups. Describe an operation to get its exact schema; calls use the original permissions. Not for Gemini Connected Apps."
-                  : profile === "native-short"
-                    ? "Uses /mcp/native on the app-managed relay with the full native catalog. Existing scoped clients remain available under the legacy profile."
-                    : "Native clients retain the complete tool catalog and existing scoped endpoint."}
-        </p>
       </div>
       <SettingsRow
         title={
@@ -497,7 +533,7 @@ export function McpPairingSection({ run, report }: Props) {
         }
         description={
           status?.phase === "connected"
-            ? "Start sign-in in ChatGPT or Gemini, then create a code here."
+            ? "Start sign-in in ChatGPT, Claude, or Gemini, then create a code here."
             : hosted
               ? "Pair and start the hosted device in the local relay panel."
               : "Enroll and start the Native Relay before connecting an external MCP client."
@@ -510,9 +546,27 @@ export function McpPairingSection({ run, report }: Props) {
       />
       <SettingsRow
         title="Pending OAuth approvals"
-        description="Only approve the sign-in that you started on this device."
+        description={
+          pendingCount > 1
+            ? "Multiple pending sign-ins block Full Access. Clear stale requests and start one fresh sign-in."
+            : "Only approve the sign-in that you started on this device."
+        }
         control={
-          <Badge variant={canCreate ? "success" : "secondary"}>{status?.pending ?? 0}</Badge>
+          <div className="flex items-center gap-2">
+            {pendingCount > 0 && (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={busy}
+                onClick={() => void invoke("native-pairing-clear")}
+              >
+                Clear pending
+              </Button>
+            )}
+            <Badge variant={pendingCount > 1 ? "warning" : canCreate ? "success" : "secondary"}>
+              {pendingCount}
+            </Badge>
+          </div>
         }
       />
       <div className="space-y-3 px-3 py-3 sm:px-4">
@@ -527,19 +581,21 @@ export function McpPairingSection({ run, report }: Props) {
               setApproval(null);
               setMessage("");
             }}
-            className="min-h-8 w-full rounded-lg border border-input bg-background px-2 text-sm text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring dark:bg-input/32"
+            className="min-h-9 w-full rounded-lg border border-input bg-background px-2.5 text-sm text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring dark:bg-input/32"
           >
             <option value="read-only">Read only</option>
             <option value="approval-required">Supervised (requires approval)</option>
-            {(profile === "native-short" || profile === "grouped-short") && (
+            {fullAccessProfile && (
               <option value="full-access" disabled={!fullPairingEligible}>
-                Full Access (trusted ChatGPT session)
+                Full Access (trusted client session)
               </option>
             )}
           </select>
-          {(profile === "native-short" || profile === "grouped-short") && !fullPairingEligible && (
+          {fullAccessProfile && !fullPairingEligible && (
             <p className="text-xs font-normal text-muted-foreground">
-              Full Access requires one pending ChatGPT sign-in on this Native endpoint.
+              {pendingCount > 1
+                ? "Multiple pending OAuth sign-ins detected. Clear pending requests and start one fresh sign-in for Full Access."
+                : "Full Access requires one pending OAuth sign-in on this endpoint."}
             </p>
           )}
         </label>
