@@ -87,7 +87,7 @@ server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
     // The public DC server deliberately strips several structured fields.
     // Retain only typed ownership facts and bounded text here, before IPC.
     const content = [];
-    let remaining = 32 * 1024,
+    let remaining = 128 * 1024,
       omitted = 0,
       truncated = false;
     for (const item of result.content ?? []) {

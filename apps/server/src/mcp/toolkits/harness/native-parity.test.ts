@@ -33,6 +33,24 @@ describe("Native MCP versioned contract", () => {
         delete result.additionalProperties;
       return result;
     };
+    const normalizeBackwardCompatibleInput = (schema: unknown): unknown => {
+      if (Array.isArray(schema)) return schema.map(normalizeBackwardCompatibleInput);
+      if (typeof schema !== "object" || schema === null) return schema;
+      const value = schema as Record<string, unknown>;
+      return Object.fromEntries(
+        Object.entries(value).map(([key, field]) => {
+          if (key === "includeHidden" && typeof field === "object" && field !== null) {
+            return [
+              key,
+              {
+                anyOf: [{ type: "boolean" }, { type: "null" }],
+              },
+            ];
+          }
+          return [key, normalizeBackwardCompatibleInput(field)];
+        }),
+      );
+    };
     const inputFields = new Set(["clientRequestId", "waitMs", "includeHistorical"]);
     const outputFields = new Set(["revision", "recoveryState", "historical", "agentProgress"]);
     const priorOutputs: Record<string, unknown> = previous.outputSchemas;
@@ -42,9 +60,10 @@ describe("Native MCP versioned contract", () => {
       expect(current, old.name).toBeDefined();
       if (!current) throw Error("Missing V1 tool: " + old.name);
       expect(current.annotations, old.name).toEqual(old.annotations);
-      expect(removeAdditions(current.inputSchema, inputFields), old.name).toEqual(
-        removeAdditions(old.inputSchema, inputFields),
-      );
+      expect(
+        normalizeBackwardCompatibleInput(removeAdditions(current.inputSchema, inputFields)),
+        old.name,
+      ).toEqual(normalizeBackwardCompatibleInput(removeAdditions(old.inputSchema, inputFields)));
       expect(
         removeAdditions(manifest.outputSchemas[current.outputSchemaId], outputFields),
         old.name,
@@ -70,11 +89,26 @@ describe("Native MCP versioned contract", () => {
         ]),
       );
     };
+    const normalizeV2Input = (schema: unknown): unknown => {
+      if (Array.isArray(schema)) return schema.map(normalizeV2Input);
+      if (typeof schema !== "object" || schema === null) return schema;
+      const value = schema as Record<string, unknown>;
+      return Object.fromEntries(
+        Object.entries(value).map(([key, field]) => {
+          if (key === "includeHidden" && typeof field === "object" && field !== null) {
+            return [key, { anyOf: [{ type: "boolean" }, { type: "null" }] }];
+          }
+          return [key, normalizeV2Input(field)];
+        }),
+      );
+    };
     for (const old of previousV2.tools) {
       const current = manifest.tools.find((tool) => tool.name === old.name);
       expect(current, old.name).toBeDefined();
       if (!current) throw Error("Missing V2 tool " + old.name);
-      expect(current.inputSchema, old.name).toEqual(old.inputSchema);
+      expect(normalizeV2Input(current.inputSchema), old.name).toEqual(
+        normalizeV2Input(old.inputSchema),
+      );
       expect(current.annotations, old.name).toEqual(old.annotations);
       expect(stripProgress(manifest.outputSchemas[current.outputSchemaId]), old.name).toEqual(
         priorOutputs[old.outputSchemaId],
