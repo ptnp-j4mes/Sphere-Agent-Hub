@@ -1,4 +1,3 @@
-import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 
 import { parsePersistedServerObservabilitySettings } from "@t3tools/shared/serverSettings";
@@ -554,10 +553,13 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
   ): Effect.fn.Return<
     DesktopBackendManager.DesktopBackendStartConfig,
     never,
-    DesktopEnvironment.DesktopEnvironment | DesktopServerExposure.DesktopServerExposure
+    | DesktopEnvironment.DesktopEnvironment
+    | DesktopServerExposure.DesktopServerExposure
+    | FileSystem.FileSystem
   > {
     const environment = yield* DesktopEnvironment.DesktopEnvironment;
     const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
+    const fs = yield* FileSystem.FileSystem;
     const backendExposure = yield* serverExposure.backendConfig;
 
     const bootstrap = {
@@ -599,7 +601,11 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
       "dc-bridge",
       "bridge.mjs",
     );
-    const devAgentHub = !environment.isPackaged && NodeFS.existsSync(devHarnessModule);
+    const devAgentHub =
+      !environment.isPackaged &&
+      (yield* fs.exists(devHarnessModule).pipe(Effect.orElseSucceed(() => false)));
+    const devDcBridgeExists =
+      devAgentHub && (yield* fs.exists(devDcBridge).pipe(Effect.orElseSucceed(() => false)));
     const agentHubEnv = packagedAgentHub
       ? {
           T3_HARNESS_MODULE: environment.path.join(
@@ -626,7 +632,7 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
             T3_HARNESS_MODULE: devHarnessModule,
             T3_HARNESS_STATE: environment.path.join(environment.baseDir, "agent-hub", "harness"),
             T3_AGENT_HUB_DC_NODE: process.execPath,
-            ...(NodeFS.existsSync(devDcBridge) ? { T3_AGENT_HUB_DC_BRIDGE: devDcBridge } : {}),
+            ...(devDcBridgeExists ? { T3_AGENT_HUB_DC_BRIDGE: devDcBridge } : {}),
             T3_AGENT_HUB_DC_CONFIG: environment.path.join(
               environment.baseDir,
               "agent-hub",
@@ -979,6 +985,7 @@ export const make = Effect.gen(function* () {
     return yield* resolvePrimaryStartConfig({ ...shared, resourceMonitorPath, cliPath }).pipe(
       Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
       Effect.provideService(DesktopServerExposure.DesktopServerExposure, serverExposure),
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
     );
   });
 
