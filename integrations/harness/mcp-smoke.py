@@ -11,7 +11,7 @@ spec.loader.exec_module(launcher)
 # A new artifact can be tested without replacing the live installed app.
 if os.environ.get("T3_AGENT_HUB_TEST_APP"):
     launcher.APP=Path(os.environ["T3_AGENT_HUB_TEST_APP"]).resolve(strict=True)
-    launcher.EXE=launcher.APP/"Contents/MacOS/T3 Agent Hub"
+    launcher.EXE=launcher.resolve_app_executable(launcher.APP)
     launcher.ENTRY=launcher.APP/"Contents/Resources/app.asar/apps/server/dist/bin.mjs"
     launcher.RESOURCES=launcher.APP/"Contents/Resources/agent-hub"
 old=launcher.cli_env

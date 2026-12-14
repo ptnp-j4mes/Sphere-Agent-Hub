@@ -2823,9 +2823,6 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   const buildConfig: Record<string, unknown> = {
     appId: version.includes("-agenthub.") ? "local.t3.agenthub" : DESKTOP_APP_ID,
     productName: resolveDesktopProductName(version),
-    // Integrations launch this executable by its stable name; productName sets
-    // the user-visible .app name independently.
-    ...(version.includes("-agenthub.") ? { executableName: "T3 Agent Hub" } : {}),
     artifactName: "Sphere-Agent-Hub-${version}-${arch}.${ext}",
     electronLanguages: [...DESKTOP_ELECTRON_LANGUAGES],
     files: [

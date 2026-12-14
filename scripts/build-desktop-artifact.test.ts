@@ -275,7 +275,10 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
 
   it("switches desktop packaging product names to nightly for nightly builds", () => {
     assert.equal(resolveDesktopProductName("0.0.17"), "Sphere Agent Hub (Alpha)");
-    assert.equal(resolveDesktopProductName("0.0.17-nightly.20260413.42"), "Sphere Agent Hub (Nightly)");
+    assert.equal(
+      resolveDesktopProductName("0.0.17-nightly.20260413.42"),
+      "Sphere Agent Hub (Nightly)",
+    );
   });
 
   it("uses Sphere icons for stable and nightly versions", () => {
@@ -413,7 +416,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       assert.equal(config.forceCodeSigning, true);
       assert.equal(config.appId, "local.t3.agenthub");
       assert.equal(config.productName, "Sphere Agent Hub");
-      assert.equal(config.executableName, "T3 Agent Hub");
+      assert.equal(config.executableName, undefined);
       assert.equal(config.artifactName, "Sphere-Agent-Hub-${version}-${arch}.${ext}");
       assert.equal(
         (config.mac as { extendInfo: { CFBundleDisplayName: string } }).extendInfo
