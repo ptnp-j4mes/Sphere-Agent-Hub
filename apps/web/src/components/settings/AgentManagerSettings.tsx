@@ -3987,10 +3987,24 @@ function useAgentManagerContext() {
 
 export function AgentConnectionsSettings() {
   const context = useAgentManagerContext();
-  const { supported, overview, busy, error, message, run, report, refresh } = context;
+  const { supported, overview, busy, error, message, run, report, refresh, go } = context;
+  const [showAdvanced, setShowAdvanced] = useState(() => {
+    try {
+      return (
+        window.location.hash === "#mcp-access-gateway" ||
+        window.location.hash === "#mcp-tool-groups" ||
+        window.location.hash === "#mcp-diagnostics"
+      );
+    } catch {
+      return false;
+    }
+  });
   if (!supported) return null;
   const props = overview
     ? { ...context, overview, locked: busy || overview.grantActive || overview.active }
+    : null;
+  const workspaceName = overview?.root
+    ? (overview.root.split(/[\\/]/).filter(Boolean).pop() ?? overview.root)
     : null;
   return (
     <div id="agent-connections" className="space-y-4">
@@ -3998,13 +4012,41 @@ export function AgentConnectionsSettings() {
         <div>
           <h2 className="text-lg font-semibold tracking-tight">MCP Connections</h2>
           <Text>
-            Connect external clients to SAH, manage workspace grants and configure MCP servers.
+            Pair ChatGPT, Claude, or Gemini, grant workspace access, and connect external MCP
+            servers.
           </Text>
         </div>
         <Button size="sm" variant="outline" onClick={refresh}>
           <RefreshCwIcon /> Refresh
         </Button>
       </div>
+      {overview && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/60 bg-card/40 px-3.5 py-2.5">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <Badge variant={workspaceName ? "secondary" : "warning"}>
+              {workspaceName ? `Workspace: ${workspaceName}` : "No workspace"}
+            </Badge>
+            <Badge variant={overview.provider === "mcp-driven" ? "info" : "secondary"}>
+              {overview.provider === "mcp-driven"
+                ? "MCP Driven"
+                : overview.provider
+                  ? `Provider: ${overview.provider}`
+                  : "Provider unset"}
+            </Badge>
+            <Badge variant={overview.grantActive ? "success" : "secondary"}>
+              {overview.grantActive ? "Workspace grant active" : "Not granted"}
+            </Badge>
+            <Badge variant="outline">
+              {overview.counts.servers} MCP {overview.counts.servers === 1 ? "server" : "servers"}
+            </Badge>
+          </div>
+          {(!workspaceName || overview.provider !== "mcp-driven") && (
+            <Button size="xs" variant="outline" onClick={() => go("runtime")}>
+              Configure workspace
+            </Button>
+          )}
+        </div>
+      )}
       {error && (
         <div
           role="alert"
@@ -4018,14 +4060,49 @@ export function AgentConnectionsSettings() {
           {message}
         </p>
       )}
-      <McpPairingSection run={run} report={report} />
-      <McpToolGroupsSection run={run} report={report} />
+      <div className="space-y-1">
+        <p className="px-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+          Step 1 · Pair Web AI &amp; Policy
+        </p>
+        <McpPairingSection run={run} report={report} />
+      </div>
       {props ? (
         <>
-          <AccessGatewayPanel {...props} />
-          <RemoteAccessPanel {...props} />
-          <McpPanel {...props} />
-          <DiagnosticsPanel {...props} />
+          <div className="space-y-1">
+            <p className="px-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+              Step 2 · Grant Workspace Access
+            </p>
+            <RemoteAccessPanel {...props} />
+          </div>
+          <div className="space-y-1">
+            <p className="px-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+              Step 3 · External MCP Servers
+            </p>
+            <McpPanel {...props} />
+          </div>
+          <SettingsSection title="Advanced & Legacy">
+            <SettingsRow
+              title="Tool groups, Desktop Commander Bridge, and diagnostics"
+              description="Optional settings for legacy DC Bridge, grouped tool filtering, and connection probes."
+              control={
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setShowAdvanced((current) => !current)}
+                >
+                  {showAdvanced ? <ChevronUpIcon /> : <ChevronDownIcon />}
+                  {showAdvanced ? "Hide advanced" : "Show advanced"}
+                </Button>
+              }
+            />
+          </SettingsSection>
+          {showAdvanced && (
+            <div className="space-y-4">
+              <McpToolGroupsSection run={run} report={report} />
+              <AccessGatewayPanel {...props} />
+              <DiagnosticsPanel {...props} />
+            </div>
+          )}
         </>
       ) : (
         <Empty>{error ? "Refresh to retry." : "Loading local MCP connections…"}</Empty>

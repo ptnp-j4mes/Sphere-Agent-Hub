@@ -3,6 +3,7 @@ import type { DesktopAgentManagerResponse } from "@t3tools/contracts";
 import { Button } from "../ui/button";
 import { Badge } from "../ui/badge";
 import { Input } from "../ui/input";
+import { Switch } from "../ui/switch";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 import { ensureLocalApi } from "../../localApi";
 
@@ -59,6 +60,8 @@ type Status = {
   managedHost?: string;
   managedPhase?: string;
   autoStart?: boolean;
+  allowEnvInFullAccess?: boolean;
+  workspaceConfigured?: boolean;
 };
 type Approval = { code: string; expiresAt: string };
 type Props = {
@@ -77,6 +80,8 @@ export function McpPairingSection({ run, report }: Props) {
   const [approval, setApproval] = useState<Approval | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const [allowEnvInFullAccess, setAllowEnvInFullAccess] = useState(false);
+  const [workspaceConfigured, setWorkspaceConfigured] = useState(false);
   const lock = useRef(false);
   const live = useRef(false);
 
@@ -96,6 +101,8 @@ export function McpPairingSection({ run, report }: Props) {
         if (active) {
           setStatus(next);
           setHost((old) => old || next.managedHost || next.host || "");
+          setAllowEnvInFullAccess(next.allowEnvInFullAccess === true);
+          setWorkspaceConfigured(next.workspaceConfigured === true);
           if (next.phase !== "connected" || next.pending < 1) setApproval(null);
         }
       } catch {
@@ -182,6 +189,35 @@ export function McpPairingSection({ run, report }: Props) {
       }
     } catch (error) {
       if (live.current) report(error);
+    } finally {
+      lock.current = false;
+      if (live.current) setBusy(false);
+    }
+  };
+
+  const toggleAllowEnv = async (checked: boolean) => {
+    if (lock.current) return;
+    lock.current = true;
+    setBusy(true);
+    setMessage("");
+    try {
+      const result = await run("set-full-access-policy", { allowEnv: checked });
+      const cfg = (
+        result?.state as
+          | { config?: { allowEnvInFullAccess?: boolean; root?: string | null } }
+          | undefined
+      )?.config;
+      if (live.current) {
+        setAllowEnvInFullAccess(cfg?.allowEnvInFullAccess === true);
+        setWorkspaceConfigured(Boolean(cfg?.root));
+        setMessage(
+          checked
+            ? "Remote Full Access can now read and edit .env files in the granted workspace."
+            : "Blocked .env files for remote Full Access (local-only; .env.example templates remain readable).",
+        );
+      }
+    } catch (error) {
+      report(error);
     } finally {
       lock.current = false;
       if (live.current) setBusy(false);
@@ -569,6 +605,20 @@ export function McpPairingSection({ run, report }: Props) {
           </div>
         }
       />
+      {fullAccessProfile && (
+        <SettingsRow
+          title="Allow .env files in Full Access"
+          description="Off by default so .env secrets stay local-only. Safe templates (.env.example, .env.sample, .env.template) remain readable."
+          control={
+            <Switch
+              aria-label="Allow .env files in Full Access"
+              checked={allowEnvInFullAccess}
+              disabled={busy || !workspaceConfigured}
+              onCheckedChange={(checked) => void toggleAllowEnv(checked)}
+            />
+          }
+        />
+      )}
       <div className="space-y-3 px-3 py-3 sm:px-4">
         <label className="block min-w-0 space-y-1.5 text-sm font-medium">
           <span>Approval scope</span>

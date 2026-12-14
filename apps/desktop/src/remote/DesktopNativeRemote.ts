@@ -71,6 +71,7 @@ const connectionActions = new Set([
   "clients",
   "grant",
   "grant-full-access",
+  "set-full-access-policy",
   "revoke",
   "close-dc",
 ]);

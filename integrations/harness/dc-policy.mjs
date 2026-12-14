@@ -52,6 +52,9 @@ function dcLimits(accessMode) {
 }
 const sensitive =
   /(^|[._-])(secret|secrets|password|passwd|credentials?|tokens?|private[-_]?key|id_rsa|id_ed25519|keychain|auth)([._-]|$)/i;
+const envFile = /^\.env(?:\..+)?$/i;
+const safeEnvTemplate = /^\.env\.(example|sample|template)$/i;
+const isBlockedEnv = (p) => envFile.test(p) && !safeEnvTemplate.test(p);
 const hash = (value) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const text = (v, max, empty = false) => {
   if (
@@ -82,19 +85,24 @@ function keys(v, allowed) {
   if (!object(v) || Object.keys(v).some((k) => !allowed.includes(k)))
     throw Error("Unexpected DC argument");
 }
-function relative(v, { root = false, fullAccess = false } = {}) {
+function relative(v, { root = false, fullAccess = false, allowEnv = false } = {}) {
   text(v, 512);
   if (fullAccess) {
     let normalized = v;
     while (normalized.startsWith("./")) normalized = normalized.slice(2);
     if (!normalized) normalized = ".";
     if (normalized === "." && root) return ".";
+    const segments = normalized.split("/");
     if (
       path.isAbsolute(normalized) ||
       /[\x00-\x1f\x7f\\]/.test(normalized) ||
-      normalized.split("/").some((p) => !p || p === "." || p === "..")
+      segments.some((p) => !p || p === "." || p === "..")
     )
       throw Error("Use an eligible relative workspace path");
+    if (!allowEnv && segments.some((p) => isBlockedEnv(p)))
+      throw Error(
+        "Accessing .env files is disabled for remote Full Access (enable in Settings → Connections)",
+      );
     return normalized;
   }
   if (v === "." && root) return v;
@@ -124,14 +132,19 @@ function fields(a, spec) {
   }
   return result;
 }
-export function normalizeDcRequest(tool, input, { accessMode = "approval-required" } = {}) {
+export function normalizeDcRequest(
+  tool,
+  input,
+  { accessMode = "approval-required", allowEnv = false } = {},
+) {
   if (!DC_NAMES.includes(tool)) throw Error("DC operation is not available through SAH");
   const limits = dcLimits(accessMode);
   if (!object(input) || Buffer.byteLength(JSON.stringify(input)) > limits.maxArgs)
     throw Error("DC arguments exceed limits");
   const a = input;
   let args;
-  const rel = (v, { root = false } = {}) => relative(v, { root, fullAccess: limits.full });
+  const rel = (v, { root = false } = {}) =>
+    relative(v, { root, fullAccess: limits.full, allowEnv });
   const optional = (allowed, spec) => {
     keys(a, allowed);
     return fields(a, spec);
@@ -473,10 +486,14 @@ async function checkedPath(
   };
 }
 
-export async function prepareDcRequest(root, request, { accessMode = "approval-required" } = {}) {
+export async function prepareDcRequest(
+  root,
+  request,
+  { accessMode = "approval-required", allowEnv = false } = {},
+) {
   await rootCheck(root);
   const fullAccess = accessMode === "full-access";
-  const normalized = normalizeDcRequest(request.tool, request.args, { accessMode }),
+  const normalized = normalizeDcRequest(request.tool, request.args, { accessMode, allowEnv }),
     a = structuredClone(normalized.args),
     identities = [];
   const resolve = async (v, options) => {

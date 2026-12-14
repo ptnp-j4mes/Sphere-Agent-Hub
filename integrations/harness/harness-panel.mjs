@@ -377,7 +377,10 @@ export function createHarnessPanel(options) {
           return { ok: true };
         }
         if (operation === "native-pairing-status") {
-          const state = await options.relayStatus?.(pairingProfile());
+          const [state, harnessStatus] = await Promise.all([
+            options.relayStatus?.(pairingProfile()),
+            c.status().catch(() => null),
+          ]);
           return {
             ok: true,
             data: {
@@ -387,6 +390,8 @@ export function createHarnessPanel(options) {
                 Number.isSafeInteger(state?.pending) && state.pending > 0 ? state.pending : 0,
               fullAccessPairing: state?.fullAccessPairing === true,
               autoStart: state?.autoStart === true,
+              allowEnvInFullAccess: harnessStatus?.config?.allowEnvInFullAccess === true,
+              workspaceConfigured: Boolean(harnessStatus?.config?.root),
               ...(typeof state?.host === "string" ? { host: state.host } : {}),
               ...(typeof state?.mcpUrl === "string" ? { mcpUrl: state.mcpUrl } : {}),
               ...(typeof state?.managedHost === "string" ? { managedHost: state.managedHost } : {}),
@@ -641,6 +646,8 @@ export function createHarnessPanel(options) {
           "approval-required",
           input.id === undefined ? {} : { revokeId: input.id },
         );
+      } else if (action === "set-full-access-policy") {
+        await c.setFullAccessPolicy({ allowEnv: input?.allowEnv === true });
       } else if (action === "close-dc") {
         if (
           await confirm(
