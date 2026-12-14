@@ -10,11 +10,13 @@ import { admitGroupedRequest, adaptGroupedResponse, normalizeGroupIds } from "./
 import { dedicatedPortalScope, portalSessionId } from "./portal-telemetry.mjs";
 // Native desktop OAuth/MCP gateway. No CLI process or administrator token
 // is used for public requests. Only T3 can issue and revoke MCP sessions.
+import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeStreamPromises from "node:stream/promises";
+import * as NodeURL from "node:url";
 import {
   profileForScope,
   admitGeminiRequest,
@@ -33,6 +35,67 @@ import {
   MAX_PENDING,
   TIMEOUT,
 } from "./protocol.mjs";
+
+const ICONS_DIR = NodePath.join(NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)), "icons");
+const readIcon = (file) => {
+  try {
+    return NodeFS.readFileSync(NodePath.join(ICONS_DIR, file));
+  } catch {
+    return null;
+  }
+};
+const ICON_APPLE_PNG = readIcon("apple-touch-icon.png");
+const ICON_32_PNG = readIcon("favicon-32x32.png");
+function mcpServerIcons(host) {
+  const icons = [];
+  if (ICON_APPLE_PNG && host)
+    icons.push({
+      src: `https://${host}/apple-touch-icon.png`,
+      mimeType: "image/png",
+      sizes: ["180x180"],
+    });
+  if (ICON_32_PNG)
+    icons.push({
+      src: `data:image/png;base64,${ICON_32_PNG.toString("base64")}`,
+      mimeType: "image/png",
+      sizes: ["32x32"],
+    });
+  return icons;
+}
+function isInitializeJsonRpc(data) {
+  if (!data || data.length === 0 || data.length > 64 * 1024) return false;
+  try {
+    const parsed = JSON.parse(data.toString("utf8"));
+    return (
+      parsed &&
+      typeof parsed === "object" &&
+      !Array.isArray(parsed) &&
+      parsed.method === "initialize"
+    );
+  } catch {
+    return false;
+  }
+}
+function attachServerIcons(payload, host) {
+  const icons = mcpServerIcons(host);
+  if (!icons.length || !payload || typeof payload !== "object" || Array.isArray(payload))
+    return payload;
+  const serverInfo = payload.result?.serverInfo;
+  if (
+    !serverInfo ||
+    typeof serverInfo !== "object" ||
+    Array.isArray(serverInfo) ||
+    serverInfo.icons
+  )
+    return payload;
+  return {
+    ...payload,
+    result: {
+      ...payload.result,
+      serverInfo: { ...serverInfo, icons },
+    },
+  };
+}
 
 const AUTH = "/oauth/mcp/authorize",
   REG = "/oauth/mcp/register",
@@ -199,47 +262,54 @@ const json = (res, status, obj) =>
 // Static, first-party CSS only. The hash in CSP authorizes exactly this style
 // block; neither client-controlled values nor external assets enter it.
 const APPROVAL_CSS = `
-  :root{color-scheme:dark;--bg:#0c111a;--panel:#151d29;--surface:#0f1622;--line:#293547;--line-strong:#3c4d66;--ink:#edf2f8;--muted:#9eabc0;--accent:#8bb7ff;--btn:#2c5489;--btn-hover:#365e9b;--btn-border:#5075aa;--good:#68d6b0;--warn:#f3c382;--danger:#f08da0;--danger-border:#8f4657;font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:var(--ink);background:var(--bg)}
+  :root{color-scheme:dark;--bg:#090d14;--panel:#111722;--surface:#0c111b;--surface-2:#161e2e;--line:#222d40;--line-strong:#34445e;--ink:#f1f5f9;--muted:#94a3b8;--accent:#3b82f6;--accent-soft:#60a5fa;--warm:#f97316;--btn:#2563eb;--btn-hover:#1d4ed8;--btn-border:#3b82f6;--good:#34d399;--warn:#fbbf24;--danger:#fb7185;--danger-border:#9f1239;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",system-ui,sans-serif;color:var(--ink);background:var(--bg)}
   *{box-sizing:border-box}
-  body{margin:0;min-height:100vh;padding:32px 16px;display:grid;place-items:center;background:radial-gradient(ellipse at 12% 8%,#192b46 0,transparent 48%),radial-gradient(ellipse at 88% 92%,#162238 0,transparent 44%),var(--bg);font-size:15px;line-height:1.55}
-  main{width:min(100%,620px);min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:20px;box-shadow:0 20px 56px rgba(0,0,0,.45);overflow:hidden}
-  header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:18px 24px;border-bottom:1px solid var(--line);background:rgba(12,17,26,.45)}
-  .brand-wrap{display:flex;align-items:center;gap:12px;min-width:0}
-  .logo{display:grid;place-items:center;flex:0 0 38px;height:38px;border:1px solid #6885b3;border-radius:50%;background:rgba(139,183,255,.08);color:var(--accent);font-size:21px;line-height:1}
-  .brand{font-weight:750;letter-spacing:.01em;line-height:1.25}.eyebrow,.meta-label{display:block;color:var(--muted);font-size:12px;letter-spacing:.04em;font-weight:600}.eyebrow{font-size:12px;letter-spacing:.02em;font-weight:500}
-  .pill{flex:none;padding:4px 10px;border-radius:999px;border:1px solid var(--line-strong);background:#1b283b;color:var(--accent);font-size:12px;font-weight:600;white-space:nowrap}
-  .body{padding:26px 24px 24px}.art{height:58px;display:flex;align-items:center;justify-content:center;gap:12px;margin:0 0 20px;pointer-events:none}
-  .node{display:grid;place-items:center;min-width:54px;height:44px;padding:0 12px;border:1px solid var(--line-strong);border-radius:12px;background:var(--surface);color:var(--ink);font-size:12px;font-weight:750;letter-spacing:.06em}
-  .node.accent{border-color:#5075aa;color:var(--accent);background:rgba(44,84,137,.2)}
-  .connector{position:relative;width:72px;height:1px;border-top:1.5px dashed #5075aa}.spark{position:absolute;top:-14px;left:22px;width:28px;height:28px;display:grid;place-items:center;background:#1c304d;border:1px solid #6885b3;color:var(--accent);border-radius:50%;font-size:15px;line-height:1;box-shadow:0 0 0 4px rgba(139,183,255,.1);animation:arrive .45s cubic-bezier(.2,1.4,.5,1) both}
-  h1{margin:0 0 8px;font-size:clamp(23px,4.5vw,29px);font-weight:750;letter-spacing:-.03em;line-height:1.2;color:var(--ink)}
+  body{margin:0;min-height:100vh;padding:28px 16px;display:grid;place-items:center;background:radial-gradient(ellipse 65% 45% at 15% 5%,rgba(59,130,246,.16) 0,transparent 65%),radial-gradient(ellipse 55% 40% at 88% 92%,rgba(249,115,22,.10) 0,transparent 60%),var(--bg);font-size:14.5px;line-height:1.55;-webkit-font-smoothing:antialiased}
+  main{width:min(100%,540px);min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:20px;box-shadow:0 24px 64px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.04);overflow:hidden}
+  header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 22px;border-bottom:1px solid var(--line);background:rgba(9,13,20,.65)}
+  .brand-wrap{display:flex;align-items:center;gap:11px;min-width:0}
+  .logo{display:grid;place-items:center;flex:0 0 36px;height:36px;border-radius:11px;background:linear-gradient(135deg,#2563eb 0%,#3b82f6 58%,#f97316 100%);color:#fff;font-size:17px;font-weight:800;letter-spacing:-.04em;box-shadow:0 6px 18px rgba(37,99,235,.32)}
+  .brand{font-weight:700;font-size:14.5px;letter-spacing:-.01em;line-height:1.25;color:var(--ink)}.eyebrow,.meta-label{display:block;color:var(--muted);font-size:11.5px;letter-spacing:.03em;font-weight:600}.eyebrow{font-weight:500;letter-spacing:.01em}
+  .pill{flex:none;padding:4px 10px;border-radius:999px;border:1px solid rgba(59,130,246,.35);background:rgba(59,130,246,.12);color:var(--accent-soft);font-size:11.5px;font-weight:600;white-space:nowrap}
+  .stepper{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:12px 22px;background:var(--surface);border-bottom:1px solid var(--line)}
+  .step{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:600;color:var(--muted);padding:6px 10px;border-radius:9px;border:1px solid transparent}
+  .step-num{display:grid;place-items:center;flex:0 0 20px;height:20px;border-radius:999px;font-size:11px;font-weight:700;border:1px solid var(--line-strong);color:var(--muted)}
+  .step.active{color:var(--ink);background:rgba(59,130,246,.1);border-color:rgba(59,130,246,.3)}.step.active .step-num{background:var(--accent);border-color:var(--accent);color:#fff}
+  .step.done{color:var(--good)}.step.done .step-num{background:rgba(52,211,153,.16);border-color:rgba(52,211,153,.4);color:var(--good)}
+  .body{padding:22px 22px 24px}
+  h1{margin:0 0 6px;font-size:clamp(21px,4vw,25px);font-weight:750;letter-spacing:-.025em;line-height:1.22;color:var(--ink)}
   p{margin:0 0 14px;color:var(--muted);overflow-wrap:anywhere}
   p strong{color:var(--ink)}
-  .notice{padding:12px 14px;background:rgba(243,195,130,.08);border:1px solid rgba(243,195,130,.3);border-left:3px solid var(--warn);border-radius:10px;color:#f6d4a1;font-size:13px;margin:0 0 18px}
+  .notice{padding:11px 13px;background:rgba(251,191,36,.07);border:1px solid rgba(251,191,36,.26);border-left:3px solid var(--warn);border-radius:10px;color:#fde68a;font-size:12.5px;margin:0 0 16px}
   .notice strong{color:var(--warn)}
-  .details{margin:16px 0;padding:0 16px;border:1px solid var(--line);border-radius:13px;background:var(--surface)}
-  .details>div{padding:12px 0;min-width:0}.details>div+div{border-top:1px solid var(--line)}.details dd{margin:4px 0 0;color:var(--ink);overflow-wrap:anywhere;unicode-bidi:isolate;white-space:normal}.details .unverified{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:999px;border:1px solid var(--line);background:var(--panel);font-size:11px;color:var(--muted);font-weight:500;vertical-align:middle}
-  .address{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px;line-height:1.6;color:#c7d5e8;overflow-wrap:anywhere;direction:ltr}
-  .steps{padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:rgba(15,22,34,.7);font-size:13px;color:var(--muted);margin:0 0 18px}
-  form{margin:18px 0 0}fieldset{border:0;padding:0;margin:0 0 20px;min-width:0}legend,.field-label{font-size:13px;font-weight:700;letter-spacing:.02em;color:var(--ink);margin-bottom:10px}
-  .choice{display:flex;align-items:flex-start;gap:12px;padding:13px 14px;border:1px solid var(--line);border-radius:12px;margin:8px 0;background:var(--surface);cursor:pointer;transition:background .16s,border-color .16s,transform .16s}
-  .choice:hover{border-color:#5075aa;background:#131d2d;transform:translateY(-1px)}.choice:has(input:checked){background:rgba(44,84,137,.22);border-color:var(--accent)}.choice:focus-within{outline:2px solid var(--accent);outline-offset:2px}
-  .choice input{flex:none;width:18px;height:18px;margin:2px 0 0;accent-color:var(--accent)}.choice-copy{display:block;min-width:0}.choice-copy strong{display:block;font-size:14px;color:var(--ink)}.choice-copy small{display:block;color:var(--muted);font-size:12.5px;margin-top:2px}.choice.danger:hover{border-color:var(--danger-border)}.choice.danger:has(input:checked){background:rgba(143,70,87,.2);border-color:var(--danger)}.choice.danger strong{color:var(--danger)}
-  .field-label{display:block}.field-help{display:block;font-size:12px;color:var(--muted);margin:7px 0 0}.pairing{display:block;width:100%;min-height:46px;font:inherit;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;border:1px solid var(--line);border-radius:11px;background:var(--bg);color:var(--ink);padding:10px 14px;letter-spacing:.06em;transition:border-color .15s,box-shadow .15s}
-  .pairing:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(139,183,255,.18);outline:none}
+  .details{margin:14px 0 18px;padding:0 15px;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
+  .details>div{padding:11px 0;min-width:0}.details>div+div{border-top:1px solid var(--line)}.details dd{margin:3px 0 0;color:var(--ink);font-size:13.5px;overflow-wrap:anywhere;unicode-bidi:isolate;white-space:normal}.details .unverified{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:999px;border:1px solid var(--line);background:var(--surface-2);font-size:10.5px;color:var(--muted);font-weight:500;vertical-align:middle}
+  .provider-tag{display:inline-flex;align-items:center;gap:6px;padding:2px 9px;border-radius:999px;background:rgba(59,130,246,.14);border:1px solid rgba(59,130,246,.32);color:var(--accent-soft);font-size:12.5px;font-weight:650}
+  .address{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11.5px;line-height:1.55;color:#cbd5e1;overflow-wrap:anywhere;direction:ltr}
+  .steps{padding:11px 13px;border:1px solid var(--line);border-radius:11px;background:var(--surface);font-size:12.5px;color:var(--muted);margin:0 0 18px}
+  .steps strong{color:var(--ink)}
+  form{margin:0}fieldset{border:0;padding:0;margin:0 0 18px;min-width:0}legend,.field-label{font-size:12.5px;font-weight:700;letter-spacing:.02em;text-transform:uppercase;color:var(--muted);margin-bottom:8px}
+  .choice{display:flex;align-items:flex-start;gap:11px;padding:12px 13px;border:1px solid var(--line);border-radius:12px;margin:7px 0;background:var(--surface);cursor:pointer;transition:background .15s,border-color .15s,box-shadow .15s}
+  .choice:hover{border-color:var(--line-strong);background:var(--surface-2)}.choice:has(input:checked){background:rgba(37,99,235,.15);border-color:var(--accent);box-shadow:0 0 0 1px rgba(59,130,246,.35)}.choice:focus-within{outline:2px solid var(--accent);outline-offset:2px}
+  .choice input{flex:none;width:17px;height:17px;margin:2px 0 0;accent-color:var(--accent)}.choice-copy{display:block;min-width:0;flex:1}.choice-head{display:flex;align-items:center;justify-content:space-between;gap:8px}.choice-copy strong{display:block;font-size:13.5px;color:var(--ink)}.choice-copy small{display:block;color:var(--muted);font-size:12px;margin-top:2px;line-height:1.45}
+  .choice-tag{flex:none;padding:1px 7px;border-radius:999px;font-size:10.5px;font-weight:600;border:1px solid var(--line-strong);color:var(--muted);background:var(--panel)}
+  .choice.danger:hover{border-color:var(--danger-border)}.choice.danger:has(input:checked){background:rgba(159,18,57,.18);border-color:var(--danger);box-shadow:0 0 0 1px rgba(251,113,133,.35)}.choice.danger strong{color:var(--danger)}.choice.danger .choice-tag{border-color:rgba(251,113,133,.35);color:var(--danger);background:rgba(159,18,57,.18)}
+  .field-label{display:block;margin-bottom:7px}.field-help{display:block;font-size:12px;color:var(--muted);margin:6px 0 0}.pairing{display:block;width:100%;min-height:46px;font:inherit;font-size:14px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;border:1px solid var(--line-strong);border-radius:11px;background:var(--bg);color:var(--ink);padding:10px 14px;letter-spacing:.06em;transition:border-color .15s,box-shadow .15s}
+  .pairing::placeholder{color:#64748b;letter-spacing:normal;font-family:inherit;font-size:13px}
+  .pairing:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(59,130,246,.22);outline:none}
   :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-  .actions{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:20px}.action{display:inline-flex;align-items:center;justify-content:center;gap:8px;width:100%;position:relative;overflow:hidden;text-align:center;min-height:46px;border:1px solid var(--btn-border);border-radius:11px;padding:10px 18px;font:inherit;font-weight:650;text-decoration:none;cursor:pointer;background:var(--btn);color:#fff;transition:transform .15s,box-shadow .15s,background .15s,border-color .15s}
-  .action:hover{background:var(--btn-hover);border-color:var(--accent);transform:translateY(-1px)}.action:active{transform:scale(.98)}.action.primary:active::after{content:"";position:absolute;inset:0;pointer-events:none;background:radial-gradient(circle at center,#8bb7ff55 0 8%,transparent 58%);animation:impact .22s ease-out both}
-  .secondary{background:transparent;color:var(--ink);border-color:var(--line-strong)}.secondary:hover{background:rgba(255,255,255,.05);border-color:#6885b3}
-  .vfx-stage{position:relative;isolation:isolate;height:90px;margin:16px 0 0;border:1px dashed var(--line);border-radius:12px;background:radial-gradient(ellipse,rgba(139,183,255,.08),transparent 72%);overflow:hidden;pointer-events:none}
+  .actions{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:18px}.action{display:inline-flex;align-items:center;justify-content:center;gap:8px;width:100%;position:relative;overflow:hidden;text-align:center;min-height:46px;border:1px solid var(--btn-border);border-radius:11px;padding:11px 18px;font:inherit;font-size:14px;font-weight:650;text-decoration:none;cursor:pointer;background:linear-gradient(180deg,#3b82f6 0%,#2563eb 100%);color:#fff;box-shadow:0 8px 20px rgba(37,99,235,.26);transition:transform .14s,box-shadow .14s,filter .14s,border-color .14s}
+  .action:hover{filter:brightness(1.07);box-shadow:0 10px 24px rgba(37,99,235,.34);transform:translateY(-1px)}.action:active{transform:scale(.985)}
+  .secondary{background:var(--surface);color:var(--ink);border-color:var(--line-strong);box-shadow:none}.secondary:hover{background:var(--surface-2);border-color:#64748b;box-shadow:none;filter:none}
+  .handoff-hint{margin:10px 0 0;text-align:center;font-size:12px;color:var(--muted)}
+  .vfx-stage{position:relative;isolation:isolate;height:78px;margin:14px 0 0;border:1px dashed var(--line);border-radius:11px;background:radial-gradient(ellipse,rgba(59,130,246,.08),transparent 72%);overflow:hidden;pointer-events:none}
   .vfx-caption{position:absolute;left:12px;top:8px;color:var(--muted);font-size:10px;letter-spacing:.05em;text-transform:uppercase}
   .vfx-stage iframe{position:absolute;inset:0;width:100%;height:100%;border:0;pointer-events:none}
   .vfx-stage+.actions{margin-top:14px}
-  .choice:active{transform:scale(.99)}.action.primary:active{transform:scale(1.01,.96)}
+  .choice:active{transform:scale(.995)}
   @media(prefers-reduced-motion:reduce){.vfx-stage{display:none}}
-  footer{padding:14px 24px;text-align:center;background:var(--surface);border-top:1px solid var(--line);color:var(--muted);font-size:12px}
-  @keyframes arrive{from{transform:scale(.7) rotate(-20deg);opacity:.5}to{transform:scale(1) rotate(0);opacity:1}}@keyframes impact{from{transform:scale(.2);opacity:1}to{transform:scale(2.6);opacity:0}}
-  @media(max-width:480px){body{padding:14px 10px;place-items:start center}header,.body,footer{padding-left:16px;padding-right:16px}main{border-radius:16px}.actions{grid-template-columns:1fr}}
+  footer{padding:13px 22px;text-align:center;background:var(--surface);border-top:1px solid var(--line);color:var(--muted);font-size:11.5px}
+  @media(max-width:480px){body{padding:14px 10px;place-items:start center}header,.stepper,.body,footer{padding-left:16px;padding-right:16px}main{border-radius:16px}.actions{grid-template-columns:1fr}}
   @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;transform:none!important;scroll-behavior:auto!important}}
   @media(forced-colors:active){.choice:has(input:checked){outline:2px solid Highlight}.action{border:2px solid ButtonText}}
 `;
@@ -261,22 +331,27 @@ const page = (res, title, content, status = 200, headers = {}, animationOrigin) 
       animationOrigin +
       VFX_PATH
     : APPROVAL_CSP;
-  const badge = animationOrigin ? "Local approval" : "OAuth handoff";
+  const badge = animationOrigin ? "Step 2 of 2 · Local approval" : "Step 1 of 2 · Local handoff";
+  const stepper = animationOrigin
+    ? "<div class='stepper' aria-hidden='true'><div class='step done'><span class='step-num'>&#10003;</span>Handoff verified</div><div class='step active'><span class='step-num'>2</span>Pair &amp; approve</div></div>"
+    : "<div class='stepper' aria-hidden='true'><div class='step active'><span class='step-num'>1</span>Verify handoff</div><div class='step'><span class='step-num'>2</span>Pair &amp; approve</div></div>";
   return send(
     res,
     status,
     "<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>" +
       esc(title) +
-      " | SAH</title><style>" +
+      " | Sphere Agent Hub</title><style>" +
       APPROVAL_CSS +
-      "</style></head><body><main><header><div class='brand-wrap'><span class='logo' aria-hidden='true'>&#9678;</span><div><div class='brand'>SAH</div><span class='eyebrow'>MCP Gateway</span></div></div><span class='pill'>" +
+      "</style></head><body><main><header><div class='brand-wrap'><span class='logo' aria-hidden='true'>S</span><div><div class='brand'>Sphere Agent Hub</div><span class='eyebrow'>Native MCP Gateway</span></div></div><span class='pill'>" +
       badge +
-      "</span></header><section class='body'><div class='art' aria-hidden='true'><span class='node accent'>SAH</span><span class='connector'><span class='spark'>&#10022;</span></span><span class='node'>MCP</span></div><h1>" +
+      "</span></header>" +
+      stepper +
+      "<section class='body'><h1>" +
       esc(title) +
       "</h1>" +
       content +
-      "</section><footer>SAH &middot; " +
-      (animated ? "Isolated local approval" : "No third-party scripts or assets") +
+      "</section><footer>Sphere Agent Hub &middot; " +
+      (animated ? "Isolated local approval on 127.0.0.1" : "Zero third-party scripts or trackers") +
       "</footer></main>" +
       (animated ? "<script>" + APPROVAL_VFX_PARENT + "</script>" : "") +
       "</body></html>",
@@ -303,7 +378,7 @@ function displayClientName(value) {
   const characters = Array.from(name);
   return characters.length > 160 ? characters.slice(0, 160).join("") + "..." : name;
 }
-function accessChoice(value, title, description, selected = false, danger = false) {
+function accessChoice(value, title, description, selected = false, danger = false, tag = "") {
   return (
     "<label class='choice" +
     (danger ? " danger" : "") +
@@ -311,9 +386,11 @@ function accessChoice(value, title, description, selected = false, danger = fals
     esc(value) +
     "'" +
     (selected ? " checked" : "") +
-    " required><span class='choice-copy'><strong>" +
+    " required><span class='choice-copy'><span class='choice-head'><strong>" +
     esc(title) +
-    "</strong><small>" +
+    "</strong>" +
+    (tag ? "<span class='choice-tag'>" + esc(tag) + "</span>" : "") +
+    "</span><small>" +
     esc(description) +
     "</small></span></label>"
   );
@@ -662,6 +739,10 @@ export async function createNativeGateway({
           profileRequest = admission.request;
           data = admission.data;
         }
+        const isInitialize =
+          req.method === "POST" &&
+          /^application\/json(?:\s*;|\s*$)/i.test(headerOnce(req, "content-type") ?? "") &&
+          isInitializeJsonRpc(data);
         const controller = new AbortController();
         const cancel = () => controller.abort();
         res.once("close", cancel);
@@ -677,13 +758,18 @@ export async function createNativeGateway({
           );
           const headers = filterHeaders(upstreamResponse.headers, "response");
           if (scope && upstreamResponse.statusCode === 401) headers["www-authenticate"] = challenge;
+          const isJsonResponse = /^application\/json(?:\s*;|\s*$)/i.test(
+            headers["content-type"] ?? "",
+          );
           if (
             upstreamResponse.statusCode === 200 &&
-            (groupedRequest || (profileRequest && adaptsGeminiResponse(profileRequest.method)))
+            (groupedRequest ||
+              (profileRequest && adaptsGeminiResponse(profileRequest.method)) ||
+              (isInitialize && isJsonResponse))
           ) {
             // Native T3 stateful POSTs return JSON. Bound the buffered adapter
             // response and fail closed on a format this profile cannot handle.
-            if (!/^application\/json(?:\s*;|\s*$)/i.test(headers["content-type"] ?? "")) {
+            if (!isJsonResponse) {
               upstreamResponse.destroy();
               return send(res, 502, "Unsupported profile response");
             }
@@ -699,13 +785,16 @@ export async function createNativeGateway({
             }
             let adapted;
             try {
-              adapted = Buffer.from(
-                JSON.stringify(
-                  groupedRequest
-                    ? adaptGroupedResponse(groupedRequest, Buffer.concat(chunks))
-                    : adaptGeminiResponse(profileRequest, Buffer.concat(chunks), profile),
-                ),
-              );
+              const rawBuffer = Buffer.concat(chunks);
+              const parsedResponse = groupedRequest
+                ? adaptGroupedResponse(groupedRequest, rawBuffer)
+                : profileRequest && adaptsGeminiResponse(profileRequest.method)
+                  ? adaptGeminiResponse(profileRequest, rawBuffer, profile)
+                  : JSON.parse(rawBuffer.toString("utf8"));
+              const finalResponse = isInitialize
+                ? attachServerIcons(parsedResponse, host)
+                : parsedResponse;
+              adapted = Buffer.from(JSON.stringify(finalResponse));
             } catch {
               return send(res, 502, "Invalid profile response");
             }
@@ -836,18 +925,19 @@ export async function createNativeGateway({
         const providerLabel = callbackProviderLabel(new URL(auth.redirect_uri));
         return page(
           res,
-          "Approve on your Mac",
-          "<p>Open this page on the Mac running <strong>SAH</strong>. Only continue if you started this connection in ChatGPT, Claude, or Gemini.</p>" +
-            "<dl class='details'><div><dt class='meta-label'>Callback provider</dt><dd><strong>" +
+          "Continue on your Mac",
+          "<p>Confirm this request on the Mac running <strong>Sphere Agent Hub</strong>. Only continue if you started this connection in ChatGPT, Claude, or Gemini.</p>" +
+            "<dl class='details'><div><dt class='meta-label'>Callback provider</dt><dd><span class='provider-tag'><strong>" +
             providerLabel +
-            "</strong></dd></div><div><dt class='meta-label'>Requesting application</dt><dd><strong><bdi>" +
+            "</strong></span></dd></div><div><dt class='meta-label'>Requesting application</dt><dd><strong><bdi>" +
             esc(displayClientName(detail.clientName)) +
             "</bdi></strong><span class='unverified'>self-declared, not verified</span></dd></div><div><dt class='meta-label'>Public MCP endpoint</dt><dd class='address'>" +
             esc(urls.resource) +
             "</dd></div></dl>" +
             "<p><a href='" +
             esc(localOrigin + "/approve?ticket=" + ticket) +
-            "' class='action primary' rel='noreferrer'>Continue to local approval &rarr;</a></p>",
+            "' class='action primary' rel='noreferrer'>Continue to local approval &rarr;</a></p>" +
+            "<p class='handoff-hint'>Opens local approval on <strong>127.0.0.1</strong> &middot; expires in 5 minutes</p>",
         );
       }
       return send(res, 404, "Not exposed");
@@ -888,47 +978,53 @@ export async function createNativeGateway({
       p.csrf = random();
       return page(
         res,
-        "Authorize SAH",
-        "<p>Review the request before allowing an external agent to access this Mac.</p>" +
-          "<div class='notice'><strong>Only approve a connection you started.</strong> Never paste a pairing code into a chat, external website, or a request you do not recognize.</div>" +
-          "<dl class='details'><div><dt class='meta-label'>Callback provider</dt><dd><strong>" +
+        "Authorize Sphere Agent Hub",
+        "<p>Choose the access level and enter your local one-time pairing code to connect this agent.</p>" +
+          "<div class='notice'><strong>Only approve a connection you started.</strong> Never paste a pairing code into a chat or external website.</div>" +
+          "<dl class='details'><div><dt class='meta-label'>Callback provider</dt><dd><span class='provider-tag'><strong>" +
           callbackProviderLabel(new URL(p.auth.redirect_uri)) +
-          "</strong></dd></div><div><dt class='meta-label'>Requesting application</dt><dd><strong><bdi>" +
+          "</strong></span></dd></div><div><dt class='meta-label'>Requesting application</dt><dd><strong><bdi>" +
           esc(displayClientName(p.detail.clientName)) +
           "</bdi></strong><span class='unverified'>self-declared, not verified</span></dd></div><div><dt class='meta-label'>OAuth callback</dt><dd class='address'>" +
           esc(p.auth.redirect_uri) +
           "</dd></div><div><dt class='meta-label'>Public MCP endpoint</dt><dd class='address'>" +
           esc(urls.resource) +
           "</dd></div></dl>" +
-          "<div class='steps'>In <strong>SAH</strong>, open <strong>Settings &rarr; Connections &rarr; MCP Pairing</strong>. Choose the matching access level and create a one-time pairing code. This approval request expires after five minutes.</div>" +
+          "<div class='steps'>In <strong>Sphere Agent Hub</strong>, open <strong>Settings &rarr; Connections &rarr; Step 1 · MCP Pairing</strong>, select the matching access level, and click <strong>Create pairing code</strong>.</div>" +
           "<form method='post' action='/approve' autocomplete='off'><input type='hidden' name='ticket' value='" +
           esc(ticket) +
           "'><input type='hidden' name='csrf' value='" +
           esc(p.csrf) +
-          "'><fieldset><legend>Access permissions</legend>" +
+          "'><fieldset><legend>Access level</legend>" +
           accessChoice(
             "read-only",
             "Read only",
             "Inspect permitted workspace data without write access.",
             true,
+            false,
+            "Safe",
           ) +
           accessChoice(
             "approval-required",
             "Supervised",
-            "Operations requiring approval remain subject to local confirmation.",
+            "Writes and commands wait for local confirmation in SAH.",
+            false,
+            false,
+            "Reviewed",
           ) +
           (fullAccessTicket() === ticket
             ? accessChoice(
                 "full-access",
-                "Full Access (trusted client only)",
-                "Broad operating and write privileges. Use only for a trusted client with a matching local code.",
+                "Full Access",
+                "Automatic workspace reads, writes, and commands. Trusted client only.",
                 false,
                 true,
+                "Trusted only",
               )
             : "") +
-          "</fieldset><label class='field-label' for='pairing-code'>Local pairing code</label><input class='pairing' id='pairing-code' type='password' name='code' autocomplete='off' autocapitalize='off' spellcheck='false' required maxlength='512' aria-describedby='pairing-help'><small class='field-help' id='pairing-help'>Enter only the code generated in the local SAH app. It is not sent to the external agent.</small>" +
+          "</fieldset><label class='field-label' for='pairing-code'>One-time pairing code</label><input class='pairing' id='pairing-code' type='password' name='code' placeholder='Paste code from SAH Settings → Connections' autocomplete='off' autocapitalize='off' spellcheck='false' required maxlength='512' aria-describedby='pairing-help'><small class='field-help' id='pairing-help'>Verified locally on this Mac only — never sent to the external AI.</small>" +
           (approvalVfxReady ? APPROVAL_VFX_MARKUP : "") +
-          "<div class='actions'><button class='action primary' type='submit' name='decision' value='approve' data-vfx='approve'>Approve</button><button class='action secondary' type='submit' name='decision' value='deny' data-vfx='reject' formnovalidate>Reject</button></div></form>",
+          "<div class='actions'><button class='action primary' type='submit' name='decision' value='approve' data-vfx='approve'>Approve connection</button><button class='action secondary' type='submit' name='decision' value='deny' data-vfx='reject' formnovalidate>Reject</button></div></form>",
         200,
         // Preserve Origin on same-origin browser form POSTs, without sending
         // the local approval URL (ticket) to any external origin.
