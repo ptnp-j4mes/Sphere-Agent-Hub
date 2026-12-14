@@ -517,6 +517,7 @@ export function createDcGateway({ runtimeDir, archive, guard = async () => {} })
     const fullAccess = Boolean(job.automationId);
     const fresh = await prepareDcRequest(job.root, job.dcRequest, {
       accessMode: fullAccess ? "full-access" : "approval-required",
+      allowEnv: job.allowEnv === true,
     });
     if (fresh.hash !== prepared.hash) throw Error("Approved DC target changed before dispatch");
     let result;

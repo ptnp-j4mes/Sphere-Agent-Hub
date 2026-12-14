@@ -565,6 +565,25 @@ test("Full Access supports DC workspace parity (dotfiles, auth filenames, includ
 
   // Dotfiles, hidden directories, auth/token filenames, and leading ./ paths work in Full Access
   await wait(h, await queueDc(h, "create_directory", { path: ".github/workflows" }));
+  // .env secrets are local-only by default in Full Access, while .env.example templates are allowed
+  assert.equal((await h.status()).config.allowEnvInFullAccess, false);
+  await assert.rejects(
+    queueDc(h, "write_file", { path: ".env", content: "APP_MODE=dev\n" }),
+    /\.env/,
+  );
+  await assert.rejects(
+    queueDc(h, "write_file", { path: ".env.local", content: "SECRET=1\n" }),
+    /\.env/,
+  );
+  const writeEnvExample = await wait(
+    h,
+    await queueDc(h, "write_file", { path: ".env.example", content: "APP_MODE=example\n" }),
+  );
+  assert.equal(writeEnvExample.phase, "completed", writeEnvExample.error);
+
+  // Enabling allowEnvInFullAccess permits .env reads/writes; disabling blocks them again
+  await h.setFullAccessPolicy({ allowEnv: true });
+  assert.equal((await h.status()).config.allowEnvInFullAccess, true);
   const writeEnv = await wait(
     h,
     await queueDc(h, "write_file", { path: ".env", content: "APP_MODE=dev\n" }),
@@ -590,6 +609,10 @@ test("Full Access supports DC workspace parity (dotfiles, auth filenames, includ
   const readEnv = await wait(h, await queueDc(h, "read_file", { path: ".env" }));
   assert.equal(readEnv.phase, "completed", readEnv.error);
   assert.match(readEnv.dcResult.text, /APP_MODE=dev/);
+
+  await h.setFullAccessPolicy({ allowEnv: false });
+  assert.equal((await h.status()).config.allowEnvInFullAccess, false);
+  await assert.rejects(queueDc(h, "read_file", { path: ".env" }), /\.env/);
 
   // includeHidden: true works in Full Access
   const searchHidden = await wait(

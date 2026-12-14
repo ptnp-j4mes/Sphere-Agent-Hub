@@ -480,12 +480,20 @@ async function createHarnessWithLease(
         remoteSession: unchanged ? (old.remoteSession ?? null) : null,
         accessMode: unchanged ? accessMode(old) : "approval-required",
         fullAccessGrant: unchanged ? (old.fullAccessGrant ?? null) : null,
+        allowEnvInFullAccess: old?.allowEnvInFullAccess === true,
         ...(unchanged && old.additionalGrants ? { additionalGrants: old.additionalGrants } : {}),
       });
       if (!unchanged) await retireStaleAutomaticJobs();
     } finally {
       changing = false;
     }
+  }
+  async function setFullAccessPolicy({ allowEnv } = {}) {
+    if (changing || closed) throw Error("Harness is busy");
+    if (typeof allowEnv !== "boolean") throw Error("Invalid allowEnv policy");
+    const c = await store.config();
+    if (!c) throw Error("Configure a workspace first");
+    await saveConfig({ ...c, allowEnvInFullAccess: allowEnv });
   }
   async function setRemote(session, mode = "approval-required", { append = false, revokeId } = {}) {
     if (changing || closed || (session && active) || (revokeId && active))
@@ -614,6 +622,7 @@ async function createHarnessWithLease(
       throw Error("No valid queued DC request");
     return prepareDcRequest(job.root, job.dcRequest, {
       accessMode: job.automationId ? "full-access" : "approval-required",
+      allowEnv: job.allowEnv === true,
     });
   }
   async function previewExternal(id) {
@@ -904,6 +913,7 @@ async function createHarnessWithLease(
               throw Error("DC call requires explicit local approval");
             const prepared = await prepareDcRequest(job.root, job.dcRequest, {
               accessMode: job.automationId ? "full-access" : "approval-required",
+              allowEnv: job.allowEnv === true,
             });
             if (prepared.hash !== expectedHash)
               throw Error("DC request or target changed; reopen approval");
@@ -1479,6 +1489,7 @@ async function createHarnessWithLease(
     store,
     configure,
     setRemote,
+    setFullAccessPolicy,
     step,
     previewCommand,
     previewDc,
@@ -1577,6 +1588,7 @@ async function createHarnessWithLease(
               hasKey: !!c.sealedKey,
               remoteSession: c.remoteSession,
               accessMode: accessMode(c),
+              allowEnvInFullAccess: c.allowEnvInFullAccess === true,
               remoteGrants: grantViews(c).map((g) => ({
                 id: g.remoteSession,
                 accessMode: accessMode(g),

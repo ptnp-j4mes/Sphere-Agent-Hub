@@ -623,10 +623,12 @@ export async function createStore(folder) {
             : normalizeFiles(input.files, relativeFile)
           : null;
       const automatic = owner !== null && accessMode(c) === "full-access";
+      const allowEnv = automatic && c.allowEnvInFullAccess === true;
       const dcRequest =
         input.kind === "dc"
           ? normalizeDcRequest(input.tool, input.args, {
               accessMode: automatic ? "full-access" : "approval-required",
+              allowEnv,
             })
           : null;
       const externalRequest =
@@ -754,6 +756,7 @@ export async function createStore(folder) {
         updatedAt: time,
         events: [{ phase: "queued", at: time }],
         ...(automatic ? { automationId: c.fullAccessGrant } : {}),
+        ...(allowEnv ? { allowEnv: true } : {}),
         ...(command ? { command } : {}),
         ...(files ? { files } : {}),
         ...(directChanges ? { directChanges } : {}),
