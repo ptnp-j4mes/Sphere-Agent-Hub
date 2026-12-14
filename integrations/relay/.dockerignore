@@ -15,3 +15,5 @@
 !portal-http.mjs
 !portal-ui.mjs
 !portal-telemetry.mjs
+!icons
+!icons/*
