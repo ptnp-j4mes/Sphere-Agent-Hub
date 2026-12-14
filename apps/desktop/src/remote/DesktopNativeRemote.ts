@@ -25,6 +25,7 @@ interface NativeRemoteOptions {
     access: "read-only" | "approval-required" | "full-access",
     profile?: McpClientProfile,
   ) => Promise<{ readonly code: string; readonly expiresAt: string }>;
+  readonly clearNativePending?: (profile?: McpClientProfile) => Promise<unknown>;
   readonly isTrustedManagerRenderer?: (event: IpcMainInvokeEvent, request?: unknown) => boolean;
 }
 interface NativeRemotePanel {
@@ -40,6 +41,7 @@ interface NativeRemotePanel {
     access: "read-only" | "approval-required" | "full-access",
     profile?: McpClientProfile,
   ) => Promise<{ readonly code: string; readonly expiresAt: string }>;
+  readonly clearPending?: (profile?: McpClientProfile) => Promise<unknown>;
 }
 
 const trustedManagerRenderers = new WeakSet<WebContents>();
@@ -77,6 +79,7 @@ const connectionOperations = new Set([
   "native-pairing-status",
   "native-pairing-open",
   "native-pairing-code",
+  "native-pairing-clear",
   "native-managed-start",
   "native-managed-stop",
   "native-tool-groups",
@@ -193,6 +196,11 @@ function harness(): Promise<NativeRemotePanel> {
           const issue = (await remote()).createOAuthCode;
           if (!issue) throw Error("Native MCP pairing unavailable.");
           return issue(access, profile);
+        },
+        clearNativePending: async (profile) => {
+          const clear = (await remote()).clearPending;
+          if (!clear) throw Error("Native MCP pairing unavailable.");
+          return clear(profile);
         },
       });
     })().catch((error) => {

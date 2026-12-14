@@ -1,3 +1,4 @@
+import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 
 import { parsePersistedServerObservabilitySettings } from "@t3tools/shared/serverSettings";
@@ -584,6 +585,56 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
       ...buildObservabilityFragment(input.observabilitySettings),
     };
 
+    const packagedAgentHub =
+      environment.isPackaged && environment.appVersion.includes("-agenthub.");
+    const devHarnessModule = environment.path.join(
+      environment.backendCwd,
+      "integrations",
+      "harness",
+      "store.mjs",
+    );
+    const devDcBridge = environment.path.join(
+      environment.backendCwd,
+      "integrations",
+      "dc-bridge",
+      "bridge.mjs",
+    );
+    const devAgentHub = !environment.isPackaged && NodeFS.existsSync(devHarnessModule);
+    const agentHubEnv = packagedAgentHub
+      ? {
+          T3_HARNESS_MODULE: environment.path.join(
+            environment.resourcesPath,
+            "agent-hub",
+            "harness",
+            "store.mjs",
+          ),
+          T3_HARNESS_STATE: environment.path.join(environment.baseDir, "agent-hub", "harness"),
+          T3_AGENT_HUB_DC_NODE: process.execPath,
+          T3_AGENT_HUB_DC_BRIDGE: environment.path.join(
+            environment.resourcesPath,
+            "agent-hub",
+            "bridge.mjs",
+          ),
+          T3_AGENT_HUB_DC_CONFIG: environment.path.join(
+            environment.baseDir,
+            "agent-hub",
+            "config.json",
+          ),
+        }
+      : devAgentHub
+        ? {
+            T3_HARNESS_MODULE: devHarnessModule,
+            T3_HARNESS_STATE: environment.path.join(environment.baseDir, "agent-hub", "harness"),
+            T3_AGENT_HUB_DC_NODE: process.execPath,
+            ...(NodeFS.existsSync(devDcBridge) ? { T3_AGENT_HUB_DC_BRIDGE: devDcBridge } : {}),
+            T3_AGENT_HUB_DC_CONFIG: environment.path.join(
+              environment.baseDir,
+              "agent-hub",
+              "config.json",
+            ),
+          }
+        : {};
+
     return {
       executablePath: process.execPath,
       // Packaged builds only, so a dev instance never shares the cache with the
@@ -600,28 +651,7 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
       cwd: environment.backendCwd,
       env: {
         ...backendChildEnvPatch(),
-        ...(environment.isPackaged && environment.appVersion.includes("-agenthub.")
-          ? {
-              T3_HARNESS_MODULE: environment.path.join(
-                environment.resourcesPath,
-                "agent-hub",
-                "harness",
-                "store.mjs",
-              ),
-              T3_HARNESS_STATE: environment.path.join(environment.baseDir, "agent-hub", "harness"),
-              T3_AGENT_HUB_DC_NODE: process.execPath,
-              T3_AGENT_HUB_DC_BRIDGE: environment.path.join(
-                environment.resourcesPath,
-                "agent-hub",
-                "bridge.mjs",
-              ),
-              T3_AGENT_HUB_DC_CONFIG: environment.path.join(
-                environment.baseDir,
-                "agent-hub",
-                "config.json",
-              ),
-            }
-          : {}),
+        ...agentHubEnv,
         ELECTRON_RUN_AS_NODE: "1",
         // The server names this launcher in commands it asks a person to run.
         T3CODE_CLI_PATH: Option.getOrUndefined(input.cliPath),

@@ -21,9 +21,13 @@ function render(s) {
   by("paired").hidden = !s.paired;
   by("oauth").hidden = !s.paired || s.phase === "stopped";
   by("mcp-url").value = s.mcpUrl;
-  by("pending").textContent = s.pending
-    ? s.pending + " pending OAuth approval request(s)."
-    : "No pending approvals. Start sign-in from ChatGPT or Gemini.";
+  by("pending").textContent =
+    s.pending > 1
+      ? s.pending +
+        " pending OAuth approval requests. Clear stale requests so Full Access can bind to one sign-in."
+      : s.pending
+        ? "1 pending OAuth approval request."
+        : "No pending approvals. Start sign-in from ChatGPT, Claude, or Gemini.";
   const busy = operating || s.busy;
   by("pair").disabled = busy;
   by("start").disabled = busy || s.managed || s.phase !== "stopped";
@@ -33,7 +37,13 @@ function render(s) {
   by("auto-start").disabled = busy || s.managed || !s.paired;
   by("startup-error").hidden = !s.startupError;
   by("startup-error").textContent = s.startupError ?? "";
-  by("create").disabled = busy || !s.pending;
+  const fullEligible = s.fullAccessPairing === true;
+  by("access-full").disabled = !fullEligible;
+  if (!fullEligible && by("access").value === "full-access") by("access").value = "read-only";
+  by("create").disabled =
+    busy || !s.pending || (by("access").value === "full-access" && !fullEligible);
+  by("clear-pending").hidden = !s.pending;
+  by("clear-pending").disabled = busy;
   by("copy").disabled = !s.mcpUrl;
   if (s.phase === "stopped") {
     by("code").value = "";
@@ -56,7 +66,7 @@ async function action(name, input) {
         "Expires: " + String(r.approval.expiresAt ?? "See SAH Connections");
     } else if (name === "copy-url") by("message").textContent = "MCP URL copied.";
   } catch {
-    by("message").textContent = "Remote panel unavailable. Reopen from T3.";
+    by("message").textContent = "Remote panel unavailable. Reopen from SAH.";
   } finally {
     operating = false;
     if (state) render(state);
@@ -75,7 +85,11 @@ for (const [id, name] of [
 ])
   by(id).onclick = () => void action(name);
 by("auto-start").onchange = () => void action("auto-start", { enabled: by("auto-start").checked });
+by("access").onchange = () => {
+  if (state) render(state);
+};
 by("create").onclick = () => void action("create-code", { access: by("access").value });
+by("clear-pending").onclick = () => void action("clear-pending");
 by("hide-code").onclick = () => {
   by("code").value = "";
   by("approval").hidden = true;

@@ -429,9 +429,11 @@ it("uses only the enrolled scoped Hosted URL and does not reuse a saved ngrok UR
     .find((x) => x.type === "input");
   expect(field?.props.value).toBe(hostedUrl);
   expect(field?.props.readOnly).toBe(true);
-  expect(renderer.root.findAllByType("option").some((x) => x.props.value === "full-access")).toBe(
-    false,
-  );
+  const fullAccessOption = renderer.root
+    .findAllByType("option")
+    .find((x) => x.props.value === "full-access");
+  expect(fullAccessOption).toBeDefined();
+  expect(fullAccessOption?.props.disabled).toBe(true);
   await act(async () => button("Copy MCP URL").props.onClick());
   expect(writeText).toHaveBeenCalledWith(hostedUrl);
   await act(async () => button("Create pairing code").props.onClick());
@@ -450,4 +452,137 @@ it("uses only the enrolled scoped Hosted URL and does not reuse a saved ngrok UR
       .findAllByProps({ "aria-label": "One-time pairing code" })
       .filter((x) => x.type === "input"),
   ).toHaveLength(0);
+});
+
+it("allows selecting and creating a Full Access pairing code for Hosted Relay when eligible", async () => {
+  const hostedUrl = "https://dev-mcp.biccorp.com/mcp/user01/" + "a".repeat(43);
+  const run = vi.fn(async (_action: string, input?: Record<string, unknown>) => {
+    if (input?.operation === "native-pairing-status")
+      return {
+        ok: true,
+        data: {
+          phase: "connected",
+          paired: true,
+          pending: 1,
+          fullAccessPairing: true,
+          host: "dev-mcp.biccorp.com",
+          mcpUrl: hostedUrl,
+          autoStart: true,
+        },
+      };
+    return {
+      ok: true,
+      data: {
+        code: "hosted-full-access-code",
+        expiresAt: new Date(Date.now() + 300000).toISOString(),
+      },
+    };
+  });
+  await act(async () => {
+    renderer = create(<McpPairingSection run={run} report={vi.fn()} />);
+  });
+  const fullAccessOption = renderer.root
+    .findAllByType("option")
+    .find((x) => x.props.value === "full-access");
+  expect(fullAccessOption).toBeDefined();
+  expect(fullAccessOption?.props.disabled).toBe(false);
+  await act(async () =>
+    renderer.root
+      .findByProps({ "aria-label": "Pairing approval scope" })
+      .props.onChange({ target: { value: "full-access" } }),
+  );
+  await act(async () => button("Create pairing code").props.onClick());
+  expect(run).toHaveBeenCalledWith("manager", {
+    operation: "native-pairing-code",
+    params: { profile: "hosted", access: "full-access" },
+  });
+});
+
+it("allows Full Access pairing for legacy Native profile when eligible", async () => {
+  const run = vi.fn(async (_action: string, input?: Record<string, unknown>) => {
+    if (input?.operation === "native-pairing-status")
+      return {
+        ok: true,
+        data: {
+          phase: "connected",
+          paired: true,
+          pending: 1,
+          fullAccessPairing: true,
+          host: "native.example.com",
+          mcpUrl: "https://native.example.com/desktop01/" + "b".repeat(43),
+        },
+      };
+    return {
+      ok: true,
+      data: {
+        code: "legacy-native-full-code",
+        expiresAt: new Date(Date.now() + 300000).toISOString(),
+      },
+    };
+  });
+  await act(async () => {
+    renderer = create(<McpPairingSection run={run} report={vi.fn()} />);
+  });
+  await act(async () =>
+    renderer.root
+      .findByProps({ "aria-label": "MCP connection mode" })
+      .props.onChange({ target: { value: "ngrok" } }),
+  );
+  await act(async () =>
+    renderer.root
+      .findByProps({ "aria-label": "MCP client profile" })
+      .props.onChange({ target: { value: "native" } }),
+  );
+  const fullAccessOption = renderer.root
+    .findAllByType("option")
+    .find((x) => x.props.value === "full-access");
+  expect(fullAccessOption).toBeDefined();
+  expect(fullAccessOption?.props.disabled).toBe(false);
+  await act(async () =>
+    renderer.root
+      .findByProps({ "aria-label": "Pairing approval scope" })
+      .props.onChange({ target: { value: "full-access" } }),
+  );
+  await act(async () => button("Create pairing code").props.onClick());
+  expect(run).toHaveBeenCalledWith("manager", {
+    operation: "native-pairing-code",
+    params: { access: "full-access" },
+  });
+});
+
+it("offers Clear pending when multiple OAuth approvals block Full Access", async () => {
+  const hostedUrl = "https://dev-mcp.biccorp.com/mcp/user01/" + "a".repeat(43);
+  const run = vi.fn(async (_action: string, input?: Record<string, unknown>) => {
+    if (input?.operation === "native-pairing-clear")
+      return {
+        ok: true,
+        data: {
+          phase: "connected",
+          paired: true,
+          pending: 0,
+          fullAccessPairing: false,
+          host: "dev-mcp.biccorp.com",
+          mcpUrl: hostedUrl,
+        },
+      };
+    return {
+      ok: true,
+      data: {
+        phase: "connected",
+        paired: true,
+        pending: 2,
+        fullAccessPairing: false,
+        host: "dev-mcp.biccorp.com",
+        mcpUrl: hostedUrl,
+      },
+    };
+  });
+  await act(async () => {
+    renderer = create(<McpPairingSection run={run} report={vi.fn()} />);
+  });
+  await act(async () => button("Clear pending").props.onClick());
+  expect(run).toHaveBeenCalledWith("manager", {
+    operation: "native-pairing-clear",
+    params: { profile: "hosted" },
+  });
 });

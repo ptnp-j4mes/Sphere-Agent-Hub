@@ -29,7 +29,7 @@ export function createNativePanel(options) {
     }
     windowProfile = profile;
     window = new BrowserWindow({
-      title: "Sphere Agent Hub - Dev Relay",
+      title: "SAH - Dev Relay",
       width: 640,
       height: 720,
       minWidth: 500,
@@ -66,7 +66,7 @@ export function createNativePanel(options) {
           throw new Error("Unauthorized remote panel");
         const profile = windowProfile;
         const managed = profile === "native" && runtime.isManaged();
-        if (managed && !["status", "copy-url", "create-code"].includes(action))
+        if (managed && !["status", "copy-url", "create-code", "clear-pending"].includes(action))
           return { ok: false, message: "Manage the app-owned relay in Settings → Connections." };
         const c = await runtime.controller(profile);
         try {
@@ -106,8 +106,29 @@ export function createNativePanel(options) {
             const value = c.state().mcpUrl;
             if (value) clipboard.writeText(value);
           } else if (action === "create-code") {
-            const result = await c.createOAuthCode(input?.access);
+            const access = input?.access;
+            if (access === "full-access") {
+              if (c.state().fullAccessPairing !== true)
+                throw Error("Full Access pairing requires one pending OAuth sign-in");
+              const answer = await dialog.showMessageBox(owner, {
+                type: "warning",
+                buttons: ["Cancel", "Create Full Access code"],
+                defaultId: 0,
+                cancelId: 0,
+                message: "Create Full Access OAuth pairing code?",
+                detail:
+                  "Only continue if you initiated the pending " +
+                  profile +
+                  " sign-in. Scope: Full Access OAuth. This client can operate SAH, modify environment settings and source control. A separate workspace grant can enable automatic commands with your OS permissions. The code is bound to this pending OAuth sign-in and does not itself grant a workspace.",
+              });
+              if (answer.response !== 1)
+                return { ok: true, state: { ...c.state(), managed, profile } };
+            }
+            const result = await c.createOAuthCode(access);
             return { ok: true, state: { ...c.state(), managed, profile }, approval: result };
+          } else if (action === "clear-pending") {
+            await c.clearPending();
+            return { ok: true, state: { ...c.state(), managed, profile } };
           } else throw new Error("Unsupported operation");
           return { ok: true, state: { ...c.state(), managed, profile } };
         } catch {
@@ -136,6 +157,10 @@ export function createNativePanel(options) {
     createOAuthCode: async (access, profile = "native") => {
       if (disposed) throw Error("Remote panel is shutting down");
       return runtime.createOAuthCode(access, profile);
+    },
+    clearPending: async (profile = "native") => {
+      if (disposed) throw Error("Remote panel is shutting down");
+      return runtime.clearPending(profile);
     },
     diagnostics: async (profile = "native") => {
       if (disposed)

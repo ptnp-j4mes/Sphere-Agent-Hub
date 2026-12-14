@@ -9,7 +9,72 @@ const date = (value) =>
     ? new Date(value).toISOString().replace("T", " ").slice(0, 19) + " UTC"
     : "—";
 const css = `
-:root{color-scheme:dark;--bg:#0c111a;--panel:#151d29;--line:#293547;--ink:#edf2f8;--muted:#9eabc0;--accent:#8bb7ff;--good:#68d6b0;--warn:#f3c382;font:15px/1.55 system-ui,sans-serif}*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at top left,#192b46 0,transparent 45%),var(--bg);color:var(--ink);min-height:100vh}main{max-width:1100px;margin:auto;padding:28px 24px 60px}header{display:flex;align-items:center;justify-content:space-between;gap:16px;border-bottom:1px solid var(--line);padding-bottom:20px;margin-bottom:30px}.brand{display:flex;align-items:center;gap:12px;font-weight:750;letter-spacing:.02em}.mark{display:grid;place-items:center;border:1px solid #6885b3;border-radius:50%;width:38px;height:38px;color:var(--accent);font-size:24px}.sub,small{color:var(--muted);font-size:13px}.login{width:min(100%,420px);margin:8vh auto;padding:30px;border:1px solid var(--line);border-radius:18px;background:var(--panel)}h1{font-size:29px;letter-spacing:-.035em;margin:0 0 4px}h2{font-size:18px;margin:0 0 12px}p{margin:0 0 16px}.muted{color:var(--muted)}label{display:block;margin:15px 0 6px;color:var(--muted)}input{font:inherit;width:100%;padding:11px 12px;background:var(--bg);border:1px solid var(--line);color:var(--ink);border-radius:8px}button,.button{font:inherit;display:inline-block;background:#2c5489;color:white;border:1px solid #5075aa;border-radius:8px;padding:8px 14px;text-decoration:none;cursor:pointer}button:hover,.button:hover{background:#365e9b}.secondary{background:transparent;color:var(--ink);border-color:var(--line)}.danger{background:#40272e;border-color:#82505a}.login button{width:100%;margin-top:20px}.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:24px 0}.panel,.metric{border:1px solid var(--line);border-radius:13px;background:var(--panel);padding:20px;margin-bottom:14px}.metric strong{display:block;font-size:27px;margin-top:5px}.metric{margin:0}.tag{color:var(--accent);background:#1c304d;padding:3px 8px;border-radius:5px;font-size:12px}.ok{color:var(--good)}.warn{color:var(--warn)}.table{overflow:auto}table{border-collapse:collapse;width:100%;text-align:left;white-space:nowrap}th,td{padding:10px 8px;border-bottom:1px solid var(--line)}th{color:var(--muted);font-size:12px;font-weight:600}tr:last-child td{border:0}form{margin:0}.actions{display:flex;gap:8px;flex-wrap:wrap}code{display:block;overflow-wrap:anywhere;padding:12px;background:var(--bg);border:1px solid var(--line);border-radius:8px;margin:10px 0}a{color:var(--accent)}.notice{color:var(--warn);border-left:2px solid var(--warn);padding:8px 12px;margin:14px 0}.sr{position:absolute;width:1px;height:1px;overflow:hidden}footer{margin-top:26px;color:var(--muted);font-size:12px}@media(max-width:650px){main{padding:18px 14px 40px}.grid{grid-template-columns:repeat(2,1fr)}.panel,.metric{padding:14px}h1{font-size:23px}}
+:root{color-scheme:dark;--bg:#0c111a;--panel:#151d29;--surface:#0f1622;--line:#293547;--line-strong:#3c4d66;--ink:#edf2f8;--muted:#9eabc0;--accent:#8bb7ff;--btn:#2c5489;--btn-hover:#365e9b;--btn-border:#5075aa;--good:#68d6b0;--warn:#f3c382;--danger:#f08da0;--danger-border:#8f4657;font:15px/1.55 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 12% 6%,#192b46 0,transparent 46%),radial-gradient(ellipse at 88% 92%,#162238 0,transparent 42%),var(--bg);color:var(--ink)}
+main{max-width:1080px;margin:auto;padding:28px 24px 64px}
+header{display:flex;align-items:center;justify-content:space-between;gap:16px;border-bottom:1px solid var(--line);padding-bottom:18px;margin-bottom:26px}
+.brand{display:flex;align-items:center;gap:12px;font-weight:750;letter-spacing:.01em}
+.mark{display:grid;place-items:center;flex:none;border:1px solid #6885b3;background:rgba(139,183,255,.08);border-radius:50%;width:40px;height:40px;color:var(--accent);font-size:22px;line-height:1}
+.sub,small{color:var(--muted);font-size:12.5px;font-weight:500}
+.pill{display:inline-flex;align-items:center;gap:6px;padding:4px 11px;border-radius:999px;border:1px solid var(--line-strong);background:#1b283b;color:var(--accent);font-size:12px;font-weight:600;white-space:nowrap}
+.pill.good{border-color:rgba(104,214,176,.35);background:rgba(104,214,176,.1);color:var(--good)}
+.pill.warn{border-color:rgba(243,195,130,.35);background:rgba(243,195,130,.1);color:var(--warn)}
+.pill.danger{border-color:rgba(240,141,160,.35);background:rgba(240,141,160,.1);color:var(--danger)}
+.pill.muted{border-color:var(--line);background:var(--surface);color:var(--muted)}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--muted);flex:none}
+.dot.good{background:var(--good)}.dot.warn{background:var(--warn)}.dot.danger{background:var(--danger)}
+.login-shell{min-height:calc(100vh - 150px);display:grid;place-items:center;padding:12px 0}
+.login{width:min(100%,430px);padding:32px 30px 26px;border:1px solid var(--line);border-radius:20px;background:var(--panel);box-shadow:0 22px 58px rgba(0,0,0,.44)}
+.login-top{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:20px}
+.login h1{margin:0 0 6px;font-size:28px;font-weight:750;letter-spacing:-.035em}
+.login .sub-copy{margin:0 0 22px;color:var(--muted);font-size:14px}
+.profile-hero{display:flex;align-items:center;justify-content:space-between;gap:18px;flex-wrap:wrap;padding:22px 24px;border:1px solid var(--line);border-radius:18px;background:linear-gradient(135deg,rgba(44,84,137,.22),rgba(21,29,41,.94) 52%),var(--panel);box-shadow:0 14px 36px rgba(0,0,0,.28);margin-bottom:18px}
+.profile-id{display:flex;align-items:center;gap:16px;min-width:0}
+.avatar{display:grid;place-items:center;flex:none;width:54px;height:54px;border-radius:16px;border:1px solid #5075aa;background:rgba(139,183,255,.12);color:var(--accent);font-size:22px;font-weight:750;letter-spacing:-.02em}
+.profile-meta{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:6px}
+h1{font-size:26px;font-weight:750;letter-spacing:-.03em;margin:0;line-height:1.2}
+h2{font-size:16.5px;font-weight:700;letter-spacing:-.01em;margin:0}
+h3{font-size:14.5px;font-weight:700;margin:20px 0 10px}
+p{margin:0 0 14px}
+.muted{color:var(--muted)}
+label{display:block;margin:14px 0 6px;color:var(--muted);font-size:13px;font-weight:600}
+input{font:inherit;width:100%;min-height:44px;padding:10px 13px;background:var(--bg);border:1px solid var(--line);color:var(--ink);border-radius:10px;transition:border-color .15s,box-shadow .15s}
+input:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(139,183,255,.18);outline:none}
+button,.button{font:inherit;font-size:14px;font-weight:650;display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:40px;background:var(--btn);color:#fff;border:1px solid var(--btn-border);border-radius:10px;padding:8px 15px;text-decoration:none;cursor:pointer;transition:background .15s,border-color .15s,transform .12s}
+button:hover,.button:hover{background:var(--btn-hover);border-color:var(--accent)}
+button:active,.button:active{transform:scale(.99)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.secondary{background:var(--surface);color:var(--ink);border-color:var(--line-strong)}
+.secondary:hover{background:#192334;border-color:#6885b3}
+.danger{background:rgba(143,70,87,.24);color:#ffd6de;border-color:var(--danger-border)}
+.danger:hover{background:rgba(143,70,87,.38);border-color:var(--danger)}
+.login button{width:100%;min-height:44px;margin-top:20px}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:0 0 18px}
+.metric{border:1px solid var(--line);border-radius:14px;background:var(--panel);padding:16px 18px}
+.metric small{display:block;font-size:12px;letter-spacing:.02em;color:var(--muted)}
+.metric strong{display:block;font-size:25px;font-weight:750;letter-spacing:-.025em;margin-top:6px;font-variant-numeric:tabular-nums}
+.panel{border:1px solid var(--line);border-radius:16px;background:var(--panel);padding:20px 22px;margin-bottom:14px;box-shadow:0 8px 24px rgba(0,0,0,.18)}
+.panel-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+.table{overflow:auto;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
+table{border-collapse:collapse;width:100%;text-align:left;white-space:nowrap;font-size:13.5px}
+th,td{padding:11px 13px;border-bottom:1px solid var(--line)}
+th{color:var(--muted);font-size:11.5px;font-weight:650;letter-spacing:.03em;text-transform:uppercase;background:rgba(12,17,26,.45)}
+tbody tr:hover{background:rgba(139,183,255,.04)}
+tr:last-child td{border:0}
+form{margin:0}
+.actions{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+code{display:block;overflow-wrap:anywhere;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12.5px;padding:12px 14px;background:var(--surface);border:1px solid var(--line);border-radius:10px;color:#c7d5e8;margin:8px 0 14px}
+a{color:var(--accent)}
+.notice{padding:12px 14px;background:rgba(243,195,130,.08);border:1px solid rgba(243,195,130,.28);border-left:3px solid var(--warn);border-radius:10px;color:#f6d4a1;font-size:13.5px;margin:0 0 16px}
+details{margin:16px 0 6px;border:1px solid var(--line);border-radius:12px;background:var(--surface);padding:12px 14px}
+summary{cursor:pointer;font-weight:650;font-size:14px;color:var(--ink)}
+details form{margin-top:10px;max-width:420px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden}
+footer{margin-top:24px;padding-top:16px;border-top:1px solid var(--line);color:var(--muted);font-size:12.5px}
+.login footer{margin-top:20px;padding-top:14px}
+@media(max-width:700px){main{padding:18px 14px 44px}.grid{grid-template-columns:repeat(2,1fr)}.panel,.profile-hero{padding:16px}.login{padding:24px 20px}h1{font-size:22px}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;transform:none!important}}
 `;
 export function portalPage(res, status, title, body) {
   const nonce = randomBytes(18).toString("base64");
@@ -37,7 +102,7 @@ export function portalPage(res, status, title, body) {
   res.end(html);
 }
 const brand =
-  '<div class="brand"><span class="mark" aria-hidden="true">◎</span><div>SAH<div class="sub">Sphere Agent Hub</div></div></div>';
+  '<div class="brand"><span class="mark" aria-hidden="true">◎</span><div>SAH<div class="sub">Access Portal</div></div></div>';
 const form = (path, csrf, label, style = "secondary") =>
   '<form method="post" action="/portal/' +
   path +
@@ -55,9 +120,9 @@ export function loginPage(res, status = 200, message = "") {
     "Sign in",
     "<header>" +
       brand +
-      '<small>Access portal</small></header><section class="login"><h1>Sign in</h1><p class="muted">Manage your own device and monitor MCP access.</p>' +
+      '<span class="pill">Access portal</span></header><div class="login-shell"><section class="login"><div class="login-top"><div><h1>Sign in</h1><p class="sub-copy">Manage your enrolled device and monitor MCP access.</p></div></div>' +
       (message ? '<p class="notice" role="alert">' + escape(message) + "</p>" : "") +
-      '<form method="post" action="/portal/login"><label for="user">Username</label><input id="user" name="user" autocomplete="username" maxlength="32" required><label for="password">Password</label><input id="password" type="password" name="password" autocomplete="current-password" maxlength="256" required><button type="submit">Sign in</button></form><footer>Account provisioning is handled by your administrator. Portal sign-in does not grant MCP access.</footer></section>',
+      '<form method="post" action="/portal/login"><label for="user">Username</label><input id="user" name="user" autocomplete="username" maxlength="32" required><label for="password">Password</label><input id="password" type="password" name="password" autocomplete="current-password" maxlength="256" required><button type="submit">Sign in</button></form><footer>Account provisioning is handled by your administrator. Portal sign-in does not grant MCP access.</footer></section></div>',
   );
 }
 const metric = (label, val) =>
@@ -66,13 +131,28 @@ const metric = (label, val) =>
   "</small><strong>" +
   escape(val) +
   "</strong></div>";
-function table(headers, rows, empty) {
+const badge = (value, tone = "muted") =>
+  '<span class="pill ' + tone + '">' + escape(value) + "</span>";
+const accessBadge = (value) =>
+  value === "full-access"
+    ? badge(value, "warn")
+    : value === "approval-required"
+      ? badge(value, "good")
+      : badge(value, "muted");
+function table(headers, rows, empty, rawCells = new Set()) {
   return rows.length
     ? '<div class="table"><table><thead><tr>' +
         headers.map((h) => '<th scope="col">' + escape(h) + "</th>").join("") +
         "</tr></thead><tbody>" +
         rows
-          .map((r) => "<tr>" + r.map((c) => "<td>" + escape(c) + "</td>").join("") + "</tr>")
+          .map(
+            (r) =>
+              "<tr>" +
+              r
+                .map((c, index) => "<td>" + (rawCells.has(index) ? c : escape(c)) + "</td>")
+                .join("") +
+              "</tr>",
+          )
           .join("") +
         "</tbody></table></div>"
     : '<p class="muted">' + escape(empty) + "</p>";
@@ -86,20 +166,38 @@ export function dashboard(res, info, csrf, notice = "", code = "") {
   const grantCount = sessions.filter((s) =>
     ["full-access", "approval-required"].includes(s.workspaceGrant),
   ).length;
+  const initial = (
+    String(info.user ?? "U")
+      .trim()
+      .slice(0, 1) || "U"
+  ).toUpperCase();
+  const deviceTone = d ? (d.online ? "good" : "warn") : "muted";
+  const deviceLabel = d ? (d.online ? "Online" : "Offline") : "Not paired";
   const content =
     "<header>" +
     brand +
     '<div class="actions"><a class="button secondary" href="/portal">Refresh</a>' +
     form("logout", csrf, "Sign out") +
     "</div></header>" +
-    '<div class="row"><div><h1>My Access</h1><p class="muted">Signed in as ' +
+    '<section class="profile-hero"><div class="profile-id"><div class="avatar" aria-hidden="true">' +
+    escape(initial) +
+    '</div><div><h1>My Access</h1><div class="profile-meta"><span class="muted">Signed in as <strong>' +
     escape(info.user) +
-    '</p></div><span class="tag">' +
-    escape(info.role) +
-    "</span></div>" +
+    "</strong></span>" +
+    badge(info.role, "accent") +
+    '<span class="pill ' +
+    deviceTone +
+    '"><span class="dot ' +
+    deviceTone +
+    '" aria-hidden="true"></span>' +
+    escape(deviceLabel) +
+    "</span></div></div></div>" +
+    '<div class="muted">' +
+    escape(info.webSessions) +
+    " active browser session(s)</div></section>" +
     (notice ? '<div class="notice" role="status">' + escape(notice) + "</div>" : "") +
     '<div class="grid">' +
-    metric("My device", d ? (d.online ? "Online" : "Offline") : "Not paired") +
+    metric("My device", deviceLabel) +
     metric("MCP sessions", m ? sessions.length : "—") +
     metric(
       "Workspace grants",
@@ -114,12 +212,17 @@ export function dashboard(res, info, csrf, notice = "", code = "") {
         : "—",
     ) +
     "</div>" +
-    '<section class="panel"><h2>My device</h2>' +
+    '<section class="panel"><div class="panel-head"><h2>My device</h2>' +
+    '<span class="pill ' +
+    deviceTone +
+    '"><span class="dot ' +
+    deviceTone +
+    '" aria-hidden="true"></span>' +
+    escape(d ? (d.online ? "Connected" : "Disconnected") : "Not paired") +
+    "</span></div>" +
     (d
       ? '<p class="muted">Enrolled ' +
         escape(date(d.createdAt)) +
-        " · " +
-        escape(d.online ? "Connected" : "Disconnected") +
         "</p><small>MCP endpoint</small><code>" +
         escape(d.mcpUrl) +
         "</code>"
@@ -133,22 +236,32 @@ export function dashboard(res, info, csrf, notice = "", code = "") {
       ? '<div class="actions">' +
         (d
           ? form("devices/revoke", csrf, "Revoke own device", "danger")
-          : form("devices/pair", csrf, "Create enrollment code")) +
+          : form("devices/pair", csrf, "Create enrollment code", "")) +
         "</div>"
       : '<p class="muted">Viewer access: device changes are disabled.</p>') +
     "</section>" +
-    '<section class="panel"><h2>MCP sessions & workspace permissions</h2><p class="muted">' +
+    '<section class="panel"><div class="panel-head"><h2>MCP sessions &amp; workspace permissions</h2><span class="pill muted">' +
+    escape(m ? sessions.length + " session(s)" : "Unavailable") +
+    '</span></div><p class="muted">' +
     (m
       ? "Live device-reported OAuth sessions. Configured grant status is independent of your portal role. The desktop enforces every operation."
       : "Live access information is unavailable. Connect an updated, enrolled SAH desktop device.") +
     "</p>" +
     table(
       ["Client", "OAuth ceiling", "Workspace grant", "Expires"],
-      sessions.map((s) => [s.label, s.access, s.workspaceGrant, date(s.expiresAt)]),
+      sessions.map((s) => [
+        s.label,
+        accessBadge(s.access),
+        accessBadge(s.workspaceGrant),
+        date(s.expiresAt),
+      ]),
       "No scoped OAuth sessions reported. Existing clients appear after token exchange, refresh or their next admitted request.",
+      new Set([1, 2]),
     ) +
     "</section>" +
-    '<section class="panel"><h2>My jobs</h2>' +
+    '<section class="panel"><div class="panel-head"><h2>My jobs</h2><span class="pill muted">' +
+    escape(m ? jobs.length + " reported" : "Unavailable") +
+    "</span></div>" +
     (m?.truncated ? '<p class="muted">Showing a bounded subset of current job records.</p>' : "") +
     table(
       ["Job", "Kind", "Phase", "Updated"],
@@ -156,20 +269,20 @@ export function dashboard(res, info, csrf, notice = "", code = "") {
       "No job metadata reported for your active MCP sessions.",
     ) +
     "</section>" +
-    '<section class="panel"><h2>Recent relay traffic</h2><p class="muted">Transport outcomes for your enrolled route, not proof of a successful tool action. Reset when the relay restarts.</p>' +
+    '<section class="panel"><div class="panel-head"><h2>Recent relay traffic</h2></div><p class="muted">Transport outcomes for your enrolled route, not proof of a successful tool action. Reset when the relay restarts.</p>' +
     table(
       ["Time", "HTTP status", "Outcome"],
       (info.traffic ?? []).map((r) => [date(r.at), r.status, r.outcome]),
       "No recent traffic.",
     ) +
     "</section>" +
-    '<section class="panel"><h2>Account security</h2><p class="muted">' +
+    '<section class="panel"><div class="panel-head"><h2>Account security</h2></div><p class="muted">' +
     escape(info.webSessions) +
     ' active portal browser session(s). Browser sign-out does not revoke MCP OAuth.</p><div class="actions">' +
     form("sessions/revoke-others", csrf, "Sign out other browsers") +
     '</div><details><summary>Change password</summary><form method="post" action="/portal/password"><input type="hidden" name="csrf" value="' +
     escape(csrf) +
-    '"><label for="currentPassword">Current password</label><input id="currentPassword" name="currentPassword" type="password" autocomplete="current-password" required><label for="newPassword">New password (at least 14 characters)</label><input id="newPassword" name="newPassword" type="password" autocomplete="new-password" minlength="14" maxlength="256" required><p class="muted">Changing your password signs out all portal browsers.</p><button type="submit">Change password</button></form></details><h2>Account activity</h2>' +
+    '"><label for="currentPassword">Current password</label><input id="currentPassword" name="currentPassword" type="password" autocomplete="current-password" required><label for="newPassword">New password (at least 14 characters)</label><input id="newPassword" name="newPassword" type="password" autocomplete="new-password" minlength="14" maxlength="256" required><p class="muted">Changing your password signs out all portal browsers.</p><button type="submit">Change password</button></form></details><h3>Account activity</h3>' +
     table(
       ["Time", "Event"],
       info.activity.map((a) => [date(a.at), a.event.replaceAll("_", " ")]),
@@ -177,11 +290,16 @@ export function dashboard(res, info, csrf, notice = "", code = "") {
     ) +
     "</section>" +
     (info.accounts
-      ? '<section class="panel"><h2>Account directory</h2><p class="muted">Administrator view. Provision or disable users using the operator CLI. Private session and job content is not shown.</p>' +
+      ? '<section class="panel"><div class="panel-head"><h2>Account directory</h2><span class="pill">Admin</span></div><p class="muted">Administrator view. Provision or disable users using the operator CLI. Private session and job content is not shown.</p>' +
         table(
           ["User", "Role", "Status"],
-          info.accounts.map((a) => [a.user, a.role, a.enabled ? "Enabled" : "Disabled"]),
+          info.accounts.map((a) => [
+            a.user,
+            a.role,
+            badge(a.enabled ? "Enabled" : "Disabled", a.enabled ? "good" : "danger"),
+          ]),
           "No accounts.",
+          new Set([2]),
         ) +
         "</section>"
       : "") +

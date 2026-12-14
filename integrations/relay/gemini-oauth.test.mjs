@@ -268,7 +268,7 @@ NodeTest.test(
     NodeAssert.match(local.body, /self-declared, not verified/);
     NodeAssert.ok(!local.body.includes("\u202E") && !local.body.includes("\u200B"));
     NodeAssert.match(local.body, /name='access' value='read-only' checked/);
-    NodeAssert.doesNotMatch(local.body, /value='full-access'/);
+    NodeAssert.match(local.body, /value='full-access'/);
     NodeAssert.match(local.body, /type='password' name='code'/);
     NodeAssert.match(local.body, /formnovalidate>Reject/);
     NodeAssert.match(local.body, /prefers-reduced-motion/);
