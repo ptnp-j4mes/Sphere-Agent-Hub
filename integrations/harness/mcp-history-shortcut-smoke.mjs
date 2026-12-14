@@ -107,8 +107,13 @@ try {
   const env = { ...process.env, HOME: home, T3CODE_HOME: base, T3CODE_PORT: String(port) };
   delete env.ELECTRON_RUN_AS_NODE;
   delete env.VITE_DEV_SERVER_URL;
+  const sphereExecutable = path.join(appPath, "Contents/MacOS/Sphere Agent Hub");
+  const executablePath = await fs
+    .access(sphereExecutable)
+    .then(() => sphereExecutable)
+    .catch(() => path.join(appPath, "Contents/MacOS/T3 Agent Hub"));
   electron = await _electron.launch({
-    executablePath: path.join(appPath, "Contents/MacOS/T3 Agent Hub"),
+    executablePath,
     // The synthetic HOME must not open the real macOS Keychain.
     args: ["--use-mock-keychain", "--password-store=basic"],
     env,

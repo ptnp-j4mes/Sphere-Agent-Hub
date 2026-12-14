@@ -34,7 +34,15 @@ APP = next(
     (candidate for candidate in _APP_CANDIDATES if candidate.is_dir()),
     _APP_CANDIDATES[0],
 )
-EXE = APP / "Contents/MacOS/T3 Agent Hub"
+def resolve_app_executable(app_path: Path) -> Path:
+    for name in ("Sphere Agent Hub", "T3 Agent Hub"):
+        candidate = app_path / "Contents/MacOS" / name
+        if candidate.is_file():
+            return candidate
+    return app_path / "Contents/MacOS/Sphere Agent Hub"
+
+
+EXE = resolve_app_executable(APP)
 ENTRY = APP / "Contents/Resources/app.asar/apps/server/dist/bin.mjs"
 RESOURCES = APP / "Contents/Resources/agent-hub"
 CLIENT = HOME / ".local/bin/tunnel-client"
