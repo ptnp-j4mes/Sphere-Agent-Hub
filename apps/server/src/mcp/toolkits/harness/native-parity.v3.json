@@ -2763,8 +2763,7 @@
           "includeHidden": {
             "anyOf": [
               {
-                "type": "boolean",
-                "enum": [false]
+                "type": "boolean"
               },
               {
                 "type": "null"

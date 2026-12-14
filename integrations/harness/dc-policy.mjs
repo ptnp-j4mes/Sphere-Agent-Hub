@@ -26,7 +26,30 @@ export const DC_NAMES = Object.freeze([
   "kill_process",
 ]);
 const MAX_FILE = 32 * 1024 * 1024,
-  MAX_ARGS = 48 * 1024;
+  MAX_ARGS = 48 * 1024,
+  FULL_ACCESS_MAX_ARGS = 512 * 1024;
+function dcLimits(accessMode) {
+  const full = accessMode === "full-access";
+  return {
+    full,
+    maxArgs: full ? FULL_ACCESS_MAX_ARGS : MAX_ARGS,
+    readLength: full ? 5000 : 1000,
+    readMultipleMax: full ? 20 : 8,
+    writeContent: full ? 256 * 1024 : 32768,
+    pdfContent: full ? 256 * 1024 : 32768,
+    listDepth: full ? 8 : 4,
+    editString: full ? 128 * 1024 : 16384,
+    expectedReplacements: full ? 200 : 20,
+    searchMaxResults: full ? 2000 : 500,
+    searchContextLines: full ? 10 : 3,
+    searchTimeoutMs: full ? 60000 : 15000,
+    searchMoreLength: full ? 500 : 100,
+    processCommand: full ? 32768 : 4096,
+    processTimeoutMs: full ? 60000 : 10000,
+    processOutputLength: full ? 2000 : 200,
+    processInput: full ? 65536 : 8192,
+  };
+}
 const sensitive =
   /(^|[._-])(secret|secrets|password|passwd|credentials?|tokens?|private[-_]?key|id_rsa|id_ed25519|keychain|auth)([._-]|$)/i;
 const hash = (value) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -59,8 +82,21 @@ function keys(v, allowed) {
   if (!object(v) || Object.keys(v).some((k) => !allowed.includes(k)))
     throw Error("Unexpected DC argument");
 }
-function relative(v, { root = false } = {}) {
+function relative(v, { root = false, fullAccess = false } = {}) {
   text(v, 512);
+  if (fullAccess) {
+    let normalized = v;
+    while (normalized.startsWith("./")) normalized = normalized.slice(2);
+    if (!normalized) normalized = ".";
+    if (normalized === "." && root) return ".";
+    if (
+      path.isAbsolute(normalized) ||
+      /[\x00-\x1f\x7f\\]/.test(normalized) ||
+      normalized.split("/").some((p) => !p || p === "." || p === "..")
+    )
+      throw Error("Use an eligible relative workspace path");
+    return normalized;
+  }
   if (v === "." && root) return v;
   if (
     path.isAbsolute(v) ||
@@ -88,16 +124,14 @@ function fields(a, spec) {
   }
   return result;
 }
-export function normalizeDcRequest(tool, input) {
+export function normalizeDcRequest(tool, input, { accessMode = "approval-required" } = {}) {
   if (!DC_NAMES.includes(tool)) throw Error("DC operation is not available through SAH");
-  if (!object(input) || Buffer.byteLength(JSON.stringify(input)) > MAX_ARGS)
+  const limits = dcLimits(accessMode);
+  if (!object(input) || Buffer.byteLength(JSON.stringify(input)) > limits.maxArgs)
     throw Error("DC arguments exceed limits");
   const a = input;
   let args;
-  const basicPath =
-    (root = false) =>
-    (v) =>
-      relative(v, { root });
+  const rel = (v, { root = false } = {}) => relative(v, { root, fullAccess: limits.full });
   const optional = (allowed, spec) => {
     keys(a, allowed);
     return fields(a, spec);
@@ -108,26 +142,26 @@ export function normalizeDcRequest(tool, input) {
         ["path", "isUrl", "offset", "length", "sheet", "range"],
         [
           ["offset", (v) => num(v, -1000, 1000000)],
-          ["length", (v) => num(v, 1, 1000)],
+          ["length", (v) => num(v, 1, limits.readLength)],
           ["sheet", (v) => text(v, 256)],
           ["range", (v) => text(v, 128)],
         ],
       );
       if (a.isUrl !== undefined && a.isUrl !== false)
         throw Error("URL reads are not exposed through this local gateway");
-      args = { path: relative(a.path), isUrl: false, ...args };
+      args = { path: rel(a.path), isUrl: false, ...args };
       break;
     case "read_multiple_files":
       keys(a, ["paths"]);
-      if (!Array.isArray(a.paths) || a.paths.length < 1 || a.paths.length > 8)
-        throw Error("Choose 1-8 files");
-      args = { paths: a.paths.map((v) => relative(v)) };
+      if (!Array.isArray(a.paths) || a.paths.length < 1 || a.paths.length > limits.readMultipleMax)
+        throw Error(`Choose 1-${limits.readMultipleMax} files`);
+      args = { paths: a.paths.map((v) => rel(v)) };
       break;
     case "write_file":
       keys(a, ["path", "content", "mode"]);
       args = {
-        path: relative(a.path),
-        content: text(a.content, 32768, true),
+        path: rel(a.path),
+        content: text(a.content, limits.writeContent, true),
         mode: choice(a.mode ?? "rewrite", ["rewrite", "append"]),
       };
       break;
@@ -139,7 +173,7 @@ export function normalizeDcRequest(tool, input) {
           content = JSON.parse(content);
         } catch {}
       }
-      if (typeof content === "string") content = text(content, 32768);
+      if (typeof content === "string") content = text(content, limits.pdfContent);
       else if (Array.isArray(content) && content.length >= 1 && content.length <= 16) {
         content = content.map((op) => {
           if (op?.type === "delete") {
@@ -162,13 +196,13 @@ export function normalizeDcRequest(tool, input) {
             type: "insert",
             pageIndex: num(op.pageIndex, 0, 10000),
             ...(op.markdown !== undefined
-              ? { markdown: text(op.markdown, 32768) }
-              : { sourcePdfPath: relative(op.sourcePdfPath) }),
+              ? { markdown: text(op.markdown, limits.pdfContent) }
+              : { sourcePdfPath: rel(op.sourcePdfPath) }),
           };
         });
       } else throw Error("Invalid PDF content");
-      const source = relative(a.path),
-        output = a.outputPath === undefined ? undefined : relative(a.outputPath);
+      const source = rel(a.path),
+        output = a.outputPath === undefined ? undefined : rel(a.outputPath);
       if (
         !/\.pdf$/i.test(source) ||
         (output && !/\.pdf$/i.test(output)) ||
@@ -180,22 +214,22 @@ export function normalizeDcRequest(tool, input) {
     }
     case "create_directory":
       keys(a, ["path"]);
-      args = { path: relative(a.path) };
+      args = { path: rel(a.path) };
       break;
     case "list_directory":
       args = {
-        path: relative(a.path, { root: true }),
-        ...optional(["path", "depth"], [["depth", (v) => num(v, 1, 4), 2]]),
+        path: rel(a.path, { root: true }),
+        ...optional(["path", "depth"], [["depth", (v) => num(v, 1, limits.listDepth), 2]]),
       };
       break;
     case "move_file":
       keys(a, ["source", "destination"]);
-      args = { source: relative(a.source), destination: relative(a.destination) };
+      args = { source: rel(a.source), destination: rel(a.destination) };
       if (args.source === args.destination) throw Error("Same source and destination");
       break;
     case "get_file_info":
       keys(a, ["path"]);
-      args = { path: relative(a.path, { root: true }) };
+      args = { path: rel(a.path, { root: true }) };
       break;
     case "edit_block": {
       keys(a, [
@@ -206,7 +240,7 @@ export function normalizeDcRequest(tool, input) {
         "range",
         "content",
       ]);
-      args = { file_path: relative(a.file_path) };
+      args = { file_path: rel(a.file_path) };
       if (a.range !== undefined) {
         if (
           a.old_string !== undefined ||
@@ -225,15 +259,19 @@ export function normalizeDcRequest(tool, input) {
         args.content = a.content;
       } else {
         if (a.content !== undefined) throw Error("Unexpected edit content");
-        args.old_string = text(a.old_string, 16384);
-        args.new_string = text(a.new_string, 16384, true);
-        args.expected_replacements = num(a.expected_replacements ?? 1, 1, 20);
+        args.old_string = text(a.old_string, limits.editString);
+        args.new_string = text(a.new_string, limits.editString, true);
+        args.expected_replacements = num(
+          a.expected_replacements ?? 1,
+          1,
+          limits.expectedReplacements,
+        );
       }
       break;
     }
     case "start_search":
       args = {
-        path: relative(a.path, { root: true }),
+        path: rel(a.path, { root: true }),
         pattern: text(a.pattern, 1024),
         ...optional(
           [
@@ -253,17 +291,21 @@ export function normalizeDcRequest(tool, input) {
             ["searchType", (v) => choice(v, ["files", "content"]), "files"],
             ["filePattern", (v) => text(v, 512)],
             ["ignoreCase", bool, true],
-            ["maxResults", (v) => num(v, 1, 500), 200],
-            ["contextLines", (v) => num(v, 0, 3), 1],
-            ["timeout_ms", (v) => num(v, 100, 15000), 10000],
+            ["maxResults", (v) => num(v, 1, limits.searchMaxResults), 200],
+            ["contextLines", (v) => num(v, 0, limits.searchContextLines), 1],
+            ["timeout_ms", (v) => num(v, 100, limits.searchTimeoutMs), 10000],
             ["earlyTermination", bool],
             ["literalSearch", bool],
           ],
         ),
       };
-      if (a.includeHidden !== undefined && a.includeHidden !== false)
-        throw Error("Hidden search is disabled");
-      args.includeHidden = false;
+      if (limits.full) {
+        args.includeHidden = a.includeHidden === undefined ? false : bool(a.includeHidden);
+      } else {
+        if (a.includeHidden !== undefined && a.includeHidden !== false)
+          throw Error("Hidden search is disabled");
+        args.includeHidden = false;
+      }
       break;
     case "get_more_search_results":
       args = {
@@ -272,7 +314,7 @@ export function normalizeDcRequest(tool, input) {
           ["sessionId", "offset", "length"],
           [
             ["offset", (v) => num(v, -500, 500), 0],
-            ["length", (v) => num(v, 1, 100), 50],
+            ["length", (v) => num(v, 1, limits.searchMoreLength), 50],
           ],
         ),
       };
@@ -283,11 +325,11 @@ export function normalizeDcRequest(tool, input) {
       break;
     case "start_process":
       args = {
-        command: text(a.command, 4096),
+        command: text(a.command, limits.processCommand),
         ...optional(
           ["command", "timeout_ms", "shell", "verbose_timing"],
           [
-            ["timeout_ms", (v) => num(v, 100, 10000), 1000],
+            ["timeout_ms", (v) => num(v, 100, limits.processTimeoutMs), 1000],
             ["shell", (v) => choice(v, ["/bin/bash", "/bin/zsh", "/bin/sh"]), "/bin/bash"],
             ["verbose_timing", bool],
           ],
@@ -300,9 +342,9 @@ export function normalizeDcRequest(tool, input) {
         ...optional(
           ["pid", "timeout_ms", "offset", "length", "verbose_timing"],
           [
-            ["timeout_ms", (v) => num(v, 100, 10000), 1000],
+            ["timeout_ms", (v) => num(v, 100, limits.processTimeoutMs), 1000],
             ["offset", (v) => num(v, -1000, 1000000)],
-            ["length", (v) => num(v, 1, 200), 100],
+            ["length", (v) => num(v, 1, limits.processOutputLength), 100],
             ["verbose_timing", bool],
           ],
         ),
@@ -311,11 +353,11 @@ export function normalizeDcRequest(tool, input) {
     case "interact_with_process":
       args = {
         pid: pid(a.pid),
-        input: text(a.input, 8192, true),
+        input: text(a.input, limits.processInput, true),
         ...optional(
           ["pid", "input", "timeout_ms", "wait_for_prompt", "verbose_timing"],
           [
-            ["timeout_ms", (v) => num(v, 100, 10000), 1000],
+            ["timeout_ms", (v) => num(v, 100, limits.processTimeoutMs), 1000],
             ["wait_for_prompt", bool],
             ["verbose_timing", bool],
           ],
@@ -334,7 +376,8 @@ export function normalizeDcRequest(tool, input) {
       args = {};
       break;
   }
-  if (Buffer.byteLength(JSON.stringify(args)) > MAX_ARGS) throw Error("DC arguments exceed limits");
+  if (Buffer.byteLength(JSON.stringify(args)) > limits.maxArgs)
+    throw Error("DC arguments exceed limits");
   return { tool, args };
 }
 
@@ -351,7 +394,7 @@ async function rootCheck(root) {
 async function checkedPath(
   root,
   relativePath,
-  { missing = false, parents = false, kind = "any", fingerprint = false } = {},
+  { missing = false, parents = false, kind = "any", fingerprint = false, fullAccess = false } = {},
 ) {
   const target = path.resolve(root, relativePath);
   if (target !== root && !target.startsWith(root + path.sep)) throw Error("Path escaped workspace");
@@ -369,15 +412,26 @@ async function checkedPath(
       absent = true;
       continue;
     }
-    if (st.isSymbolicLink() || (await fs.realpath(current)) !== current)
-      throw Error("Symlink or noncanonical path");
-    if (i < parts.length - 1 && !st.isDirectory()) throw Error("Invalid path parent");
+    if (fullAccess) {
+      const real = await fs.realpath(current);
+      if (real !== root && !real.startsWith(root + path.sep)) throw Error("Path escaped workspace");
+      const effective = st.isSymbolicLink() ? await fs.stat(real) : st;
+      if (i < parts.length - 1 && !effective.isDirectory()) throw Error("Invalid path parent");
+    } else {
+      if (st.isSymbolicLink() || (await fs.realpath(current)) !== current)
+        throw Error("Symlink or noncanonical path");
+      if (i < parts.length - 1 && !st.isDirectory()) throw Error("Invalid path parent");
+    }
   }
   if (absent) return { path: target, identity: { relativePath, missing: true } };
-  const st = await fs.lstat(target);
+  const rawStat = await fs.lstat(target);
+  const realTarget = fullAccess && rawStat.isSymbolicLink() ? await fs.realpath(target) : target;
+  if (fullAccess && realTarget !== root && !realTarget.startsWith(root + path.sep))
+    throw Error("Path escaped workspace");
+  const st = fullAccess && rawStat.isSymbolicLink() ? await fs.stat(realTarget) : rawStat;
   if (
     !(st.isDirectory() || st.isFile()) ||
-    (st.isFile() && (st.nlink !== 1 || st.size > MAX_FILE)) ||
+    (st.isFile() && ((!fullAccess && st.nlink !== 1) || st.size > MAX_FILE)) ||
     (kind === "file" && !st.isFile()) ||
     (kind === "directory" && !st.isDirectory())
   )
@@ -385,7 +439,7 @@ async function checkedPath(
   let digest;
   if (fingerprint && st.isFile()) {
     const fd = await fs.open(
-      target,
+      realTarget,
       fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK,
     );
     try {
@@ -395,7 +449,7 @@ async function checkedPath(
         info.ino !== st.ino ||
         info.dev !== st.dev ||
         info.size > MAX_FILE ||
-        info.nlink !== 1
+        (!fullAccess && info.nlink !== 1)
       )
         throw Error("File changed");
       const bytes = await fd.readFile();
@@ -406,7 +460,7 @@ async function checkedPath(
     }
   }
   return {
-    path: target,
+    path: realTarget,
     identity: {
       relativePath,
       dev: st.dev,
@@ -419,13 +473,14 @@ async function checkedPath(
   };
 }
 
-export async function prepareDcRequest(root, request) {
+export async function prepareDcRequest(root, request, { accessMode = "approval-required" } = {}) {
   await rootCheck(root);
-  const normalized = normalizeDcRequest(request.tool, request.args),
+  const fullAccess = accessMode === "full-access";
+  const normalized = normalizeDcRequest(request.tool, request.args, { accessMode }),
     a = structuredClone(normalized.args),
     identities = [];
   const resolve = async (v, options) => {
-    const checked = await checkedPath(root, v, options);
+    const checked = await checkedPath(root, v, { ...options, fullAccess });
     identities.push(checked.identity);
     return checked;
   };

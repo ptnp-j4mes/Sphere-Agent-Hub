@@ -583,7 +583,7 @@ const dc_edit_block = Tool.make("t3_dc_edit_block", {
 const dc_start_search = Tool.make("t3_dc_start_search", {
   ...writable,
   description:
-    "Start a file/content search in the workspace. Returns an owned search session ID after result sharing. Hidden search is disabled, maxResults 1-500. In Full Access, runs automatically and returns the result when ready (otherwise a task ID). In supervised mode, local execution and output approval are required. Poll t3_dc_get_result if not terminal.",
+    "Start a file/content search in the workspace. Returns an owned search session ID after result sharing. In Full Access, hidden search is allowed and runs automatically (returning the result when ready, otherwise a task ID). In supervised mode, hidden search is disabled and local execution and output approval are required. Poll t3_dc_get_result if not terminal.",
   parameters: Schema.Struct({
     ...admissionFields,
     goal: optStr,
@@ -593,7 +593,7 @@ const dc_start_search = Tool.make("t3_dc_start_search", {
     filePattern: optStr,
     ignoreCase: optBool,
     maxResults: optNum,
-    includeHidden: Schema.optional(Schema.Literal(false)),
+    includeHidden: optBool,
     contextLines: optNum,
     timeout_ms: optNum,
     earlyTermination: optBool,

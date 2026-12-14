@@ -13,7 +13,8 @@ const exec = promisify(execFile);
 const VERSION = "0.3.5";
 const adapter = fileURLToPath(new URL("./dc-native-child.mjs", import.meta.url));
 const SDK_VERSION = "1.32.1";
-const MAX_RESPONSE = 16 * 1024;
+const MAX_RESPONSE = 16 * 1024,
+  FULL_ACCESS_MAX_RESPONSE = 128 * 1024;
 const IDLE = 5 * 60 * 1000,
   LIFETIME = 15 * 60 * 1000;
 const ACTIVE_LIMIT = 16,
@@ -259,7 +260,7 @@ function workerTransport(runtime, root, env) {
   return transport;
 }
 
-function boundedResult(result) {
+function boundedResult(result, maxResponse = MAX_RESPONSE) {
   const parts = [];
   let omittedMedia = result.structuredContent?.t3OmittedMedia ?? 0,
     truncated = result.structuredContent?.t3Truncated === true;
@@ -268,8 +269,8 @@ function boundedResult(result) {
     else omittedMedia++;
   }
   let text = parts.join("\n");
-  if (Buffer.byteLength(text) > MAX_RESPONSE) {
-    text = Buffer.from(text).subarray(0, MAX_RESPONSE).toString("utf8");
+  if (Buffer.byteLength(text) > maxResponse) {
+    text = Buffer.from(text).subarray(0, maxResponse).toString("utf8");
     truncated = true;
   }
   // Keep the most useful typed state, not arbitrary large structured payloads.
@@ -513,7 +514,10 @@ export function createDcGateway({ runtimeDir, archive, guard = async () => {} })
         "DC has 16 active handles of this type. Wait for completion or stop an owned handle before starting another.",
       );
     await guard(job);
-    const fresh = await prepareDcRequest(job.root, job.dcRequest);
+    const fullAccess = Boolean(job.automationId);
+    const fresh = await prepareDcRequest(job.root, job.dcRequest, {
+      accessMode: fullAccess ? "full-access" : "approval-required",
+    });
     if (fresh.hash !== prepared.hash) throw Error("Approved DC target changed before dispatch");
     let result;
     try {
@@ -555,7 +559,7 @@ export function createDcGateway({ runtimeDir, archive, guard = async () => {} })
         args.sessionId,
         current.searches.get(args.sessionId) || finished(raw),
       );
-    return boundedResult(result);
+    return boundedResult(result, fullAccess ? FULL_ACCESS_MAX_RESPONSE : MAX_RESPONSE);
   }
   return { call, close };
 }

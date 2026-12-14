@@ -558,3 +558,93 @@ test("restart discards every Full Access epoch while preserving independently su
   await assert.rejects(fs.stat(path.join(root, "replay-b.txt")));
   await restarted.close();
 });
+
+test("Full Access supports DC workspace parity (dotfiles, auth filenames, includeHidden, large files, in-workspace symlinks) while still blocking workspace escapes", async (t) => {
+  const { h, root } = await fixture(t);
+  await h.setRemote("client-a", access);
+
+  // Dotfiles, hidden directories, auth/token filenames, and leading ./ paths work in Full Access
+  await wait(h, await queueDc(h, "create_directory", { path: ".github/workflows" }));
+  const writeEnv = await wait(
+    h,
+    await queueDc(h, "write_file", { path: ".env", content: "APP_MODE=dev\n" }),
+  );
+  assert.equal(writeEnv.phase, "completed", writeEnv.error);
+  const writeCi = await wait(
+    h,
+    await queueDc(h, "write_file", {
+      path: "./.github/workflows/ci.yml",
+      content: "name: CI\n",
+    }),
+  );
+  assert.equal(writeCi.phase, "completed", writeCi.error);
+  const writeAuth = await wait(
+    h,
+    await queueDc(h, "write_file", {
+      path: "src-auth.ts",
+      content: "export const token = 'ok';\n",
+    }),
+  );
+  assert.equal(writeAuth.phase, "completed", writeAuth.error);
+
+  const readEnv = await wait(h, await queueDc(h, "read_file", { path: ".env" }));
+  assert.equal(readEnv.phase, "completed", readEnv.error);
+  assert.match(readEnv.dcResult.text, /APP_MODE=dev/);
+
+  // includeHidden: true works in Full Access
+  const searchHidden = await wait(
+    h,
+    await queueDc(h, "start_search", {
+      path: ".",
+      pattern: "APP_MODE",
+      searchType: "content",
+      includeHidden: true,
+      literalSearch: true,
+    }),
+  );
+  assert.equal(searchHidden.phase, "completed", searchHidden.error);
+  const { sessionId } = JSON.parse(searchHidden.dcResult.structuredJson);
+  assert.ok(sessionId);
+  let searchText = searchHidden.dcResult.text;
+  if (!/\.env/.test(searchText)) {
+    const more = await wait(
+      h,
+      await queueDc(h, "get_more_search_results", { sessionId, offset: 0, length: 20 }),
+    );
+    assert.equal(more.phase, "completed", more.error);
+    searchText += "\n" + more.dcResult.text;
+  }
+  assert.match(searchText, /\.env/);
+  await wait(h, await queueDc(h, "stop_search", { sessionId }));
+
+  // Larger file writes (>32 KB) and reads (>16 KB without truncation) work in Full Access
+  const largePayload = "line-content-0123456789\n".repeat(2000); // ~48 KB
+  const writeLarge = await wait(
+    h,
+    await queueDc(h, "write_file", { path: "large.txt", content: largePayload }),
+  );
+  assert.equal(writeLarge.phase, "completed", writeLarge.error);
+  assert.equal(await fs.readFile(path.join(root, "large.txt"), "utf8"), largePayload);
+  const readLarge = await wait(
+    h,
+    await queueDc(h, "read_file", { path: "large.txt", length: 2500 }),
+  );
+  assert.equal(readLarge.phase, "completed", readLarge.error);
+  assert.equal(readLarge.dcResult.truncated, false);
+
+  // In-workspace symlink is allowed; symlink escaping workspace is still refused
+  await fs.symlink(path.join(root, "src-auth.ts"), path.join(root, "auth-link.ts"));
+  const readInLink = await wait(h, await queueDc(h, "read_file", { path: "auth-link.ts" }));
+  assert.equal(readInLink.phase, "completed", readInLink.error);
+  assert.match(readInLink.dcResult.text, /export const token/);
+
+  const outsideDir = path.dirname(root);
+  await fs.symlink(outsideDir, path.join(root, "escape-link"));
+  const escapeLinkJob = await wait(h, await queueDc(h, "list_directory", { path: "escape-link" }));
+  assert.equal(escapeLinkJob.phase, "blocked");
+
+  // Traversal, absolute paths, and URL reads remain blocked even in Full Access
+  await assert.rejects(queueDc(h, "read_file", { path: "../outside.txt" }));
+  await assert.rejects(queueDc(h, "read_file", { path: "/etc/hosts" }));
+  await assert.rejects(queueDc(h, "read_file", { path: "https://example.com", isUrl: true }));
+});

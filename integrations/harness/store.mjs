@@ -158,7 +158,7 @@ function requireAccess(c, access) {
   if (access === "read-only" || (accessMode(c) === "full-access" && access !== "full-access"))
     throw Error("OAuth access ceiling does not permit this operation");
 }
-const MAX_RECORD = 256 * 1024;
+const MAX_RECORD = 1024 * 1024;
 const ID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const SENSITIVE =
   /(^|[._-])(secret|secrets|password|passwd|credentials?|tokens?|private[-_]?key|id_rsa|id_ed25519|keychain|auth)([._-]|$)/i;
@@ -622,7 +622,13 @@ export async function createStore(folder) {
             ? directChanges.map((c) => c.file)
             : normalizeFiles(input.files, relativeFile)
           : null;
-      const dcRequest = input.kind === "dc" ? normalizeDcRequest(input.tool, input.args) : null;
+      const automatic = owner !== null && accessMode(c) === "full-access";
+      const dcRequest =
+        input.kind === "dc"
+          ? normalizeDcRequest(input.tool, input.args, {
+              accessMode: automatic ? "full-access" : "approval-required",
+            })
+          : null;
       const externalRequest =
         input.kind === "external" ? await normalizeExternalRequest(folder, input) : null;
       const agentRequest = input.kind === "agent" ? normalizeAgentRequest(input) : null;
@@ -634,7 +640,6 @@ export async function createStore(folder) {
             : files
               ? files[0]
               : relativeFile(input.file);
-      const automatic = owner !== null && accessMode(c) === "full-access";
       const normalized = {
         kind: input.kind,
         goal: input.goal.trim(),

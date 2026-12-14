@@ -612,7 +612,9 @@ async function createHarnessWithLease(
       sha(JSON.stringify(job.dcRequest)) !== job.dcRequestHash
     )
       throw Error("No valid queued DC request");
-    return prepareDcRequest(job.root, job.dcRequest);
+    return prepareDcRequest(job.root, job.dcRequest, {
+      accessMode: job.automationId ? "full-access" : "approval-required",
+    });
   }
   async function previewExternal(id) {
     const job = await store.get(id);
@@ -900,7 +902,9 @@ async function createHarnessWithLease(
               sha(JSON.stringify(job.dcRequest)) !== job.dcRequestHash
             )
               throw Error("DC call requires explicit local approval");
-            const prepared = await prepareDcRequest(job.root, job.dcRequest);
+            const prepared = await prepareDcRequest(job.root, job.dcRequest, {
+              accessMode: job.automationId ? "full-access" : "approval-required",
+            });
             if (prepared.hash !== expectedHash)
               throw Error("DC request or target changed; reopen approval");
             job = await store.update(job, "running_dc", { approvedDcHash: prepared.hash });
