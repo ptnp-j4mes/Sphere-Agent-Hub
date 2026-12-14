@@ -1,4 +1,6 @@
+import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
+import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import * as NodeCrypto from "node:crypto";
 import { WebSocketServer, WebSocket } from "ws";
@@ -33,6 +35,36 @@ import { privateState, enroll, authenticate } from "./registry.mjs";
 import { initRegistry, enrollUser, authenticateUser, userScopeExists } from "./registry-sqlite.mjs";
 import { createPortal } from "./portal-http.mjs";
 import { dedicatedPortalScope, sanitizePortalSnapshot } from "./portal-telemetry.mjs";
+
+const ICONS_DIR = NodePath.join(NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)), "icons");
+const readIcon = (file) => {
+  try {
+    return NodeFS.readFileSync(NodePath.join(ICONS_DIR, file));
+  } catch {
+    return null;
+  }
+};
+const BRAND_ICONS = new Map([
+  ["/favicon.ico", { body: readIcon("favicon.ico"), type: "image/x-icon" }],
+  ["/favicon-32x32.png", { body: readIcon("favicon-32x32.png"), type: "image/png" }],
+  ["/apple-touch-icon.png", { body: readIcon("apple-touch-icon.png"), type: "image/png" }],
+  ["/icon.png", { body: readIcon("apple-touch-icon.png"), type: "image/png" }],
+]);
+function serveBrandIcon(res, target, method) {
+  if (method !== "GET" && method !== "HEAD") return false;
+  const pathOnly = target.split("?")[0];
+  const asset = BRAND_ICONS.get(pathOnly);
+  if (!asset?.body) return false;
+  res.writeHead(200, {
+    "content-type": asset.type,
+    "content-length": String(asset.body.length),
+    "cache-control": "public, max-age=86400",
+    "x-content-type-options": "nosniff",
+    connection: "close",
+  });
+  res.end(method === "HEAD" ? undefined : asset.body);
+  return true;
+}
 
 const log = (event, extra = {}) =>
   console.log(JSON.stringify({ time: new Date().toISOString(), event, ...extra }));
@@ -486,12 +518,14 @@ export async function createRelay({
         if (closing) return unavailable(res);
         if (target === "/healthz" && method === "GET") return reply(res, 200, "ok");
         if (portal && req.headers.host === portalHost) {
+          if (serveBrandIcon(res, target, method)) return;
           if (target === "/" && method === "GET")
             return reply(res, 303, "", { location: "/portal" });
           if (await portal(req, res)) return;
           return reply(res, 404, "Not exposed");
         }
         if (req.headers.host !== host) return reply(res, 421, "Host not allowed");
+        if (serveBrandIcon(res, target, method)) return;
         // A browser visiting the MCP origin can reach the isolated account portal,
         // without exposing portal sessions or HTML on the tenant MCP origin.
         // Never derive the destination from request headers or query parameters.

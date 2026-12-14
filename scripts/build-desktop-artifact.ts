@@ -3914,6 +3914,10 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
     const relayRoot = path.join(repoRoot, "integrations/relay");
     const nativeRemote = path.join(sidecar, "remote");
     yield* fs.makeDirectory(nativeRemote, { recursive: true });
+    const relayIconsDir = path.join(relayRoot, "icons");
+    if (yield* fs.exists(relayIconsDir)) {
+      yield* fs.copy(relayIconsDir, path.join(nativeRemote, "icons"));
+    }
     for (const name of [
       "protocol.mjs",
       "native-gateway.mjs",
