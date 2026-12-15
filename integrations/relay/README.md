@@ -590,17 +590,18 @@ updates its role and invalidates its browser sessions. Users can change their
 password from My Access and all browser sessions are then revoked. Sign in at
 `https://access-dev.example.com/portal`.
 
-| Portal role | Portal access                                                     |
-| ----------- | ----------------------------------------------------------------- |
-| Admin       | Own device, access monitor and account directory (metadata only)  |
-| Member      | Own device enrollment/revocation, sessions, grant and job monitor |
-| Viewer      | Own read-only monitor; cannot pair or revoke a device             |
+| Portal role   | Portal access                                                                  |
+| ------------- | ------------------------------------------------------------------------------ |
+| Admin         | Own device and monitor, User/Viewer account management, administration audit   |
+| User (member) | Own device enrollment/revocation, sessions, grant and job monitor              |
+| Viewer        | Own read-only monitor; cannot pair or revoke a device or authorize Central MCP |
 
-An administrator provisions or disables accounts using the operator CLI. A
-viewer may still change their own password and sign out browser sessions.
-Portal roles **never** grant or cap the separately authorized MCP OAuth
-session. Set the desired MCP access ceiling and workspace grant in the
-desktop. A Member without an OAuth grant has no MCP execution permission.
+Use the trusted operator CLI to bootstrap and recover Admin accounts. Admins
+manage User/Viewer accounts in the portal. A Viewer may still change their own
+password and sign out browser sessions. With Central MCP enabled, the account
+role gates hosted dedicated ingress. Portal roles do not grant OAuth or
+workspace permissions: set the access ceiling and workspace grant in the
+owning desktop. A User without an OAuth grant has no MCP execution permission.
 
 ### Shared Central MCP Gateway (opt-in)
 
@@ -677,6 +678,39 @@ ChatGPT, Gemini, and DC client interoperability must be verified before
 production rollout. Roll back by disabling `RELAY_CENTRAL_MCP` and
 returning clients to their previously scoped URLs (fresh authorization
 required for central clients).
+
+### Role-based access control and User Management
+
+The access portal provides three fixed roles: **Admin**, **User** (stored as
+`member` for backward compatibility), and **Viewer**. A User can enroll and
+revoke their own device, authorize their own MCP clients, and inspect their own
+account. Viewer can inspect their own account, but cannot pair a device or
+authorize Central MCP. Admin additionally has User Management and a bounded
+administration audit, with no authority to inspect or operate another workspace.
+
+Sign in to the separate access portal as an operator-provisioned Admin and
+open **User Management**. Create User/Viewer accounts, change their roles,
+enable/disable them, reset passwords, or revoke browser and Central MCP
+sessions. Each mutation requires the current Admin password, CSRF validation,
+and a still-valid Admin session checked in the account transaction. Admin
+accounts (including the signed-in Admin) cannot be created or modified by this
+browser workflow; the trusted operator CLI remains the Admin bootstrap and
+recovery mechanism. Account changes are audited with actor/target/action/time.
+New browser-provisioned and reset passwords are randomly generated, shown once,
+and must be changed before access. Never share them through logs or public chat.
+
+Role changes, password resets, account enable/disable, and session revocation
+invalidate the affected account's browser sessions and existing Central MCP
+credential families. Account versions are monotonically updated to prevent old
+Central grants from reviving. With Central MCP enabled, disabled, unprovisioned,
+Viewer, and password-change-required accounts are also refused at the hosted
+dedicated device link, including the scoped compatibility endpoint. Ensure all
+dedicated hosted users are provisioned as active User/Admin before enabling
+Central mode. Named compatibility service profiles and deployments with Central
+MCP disabled keep their existing policy. Scoped OAuth is independently issued
+on the device: re-enabling an account can restore the existing scoped route,
+so revoke its local OAuth grants/device enrollment separately when permanent
+revocation is needed. Already dispatched work cannot be assumed cancelled.
 
 ### Pairing and monitoring
 

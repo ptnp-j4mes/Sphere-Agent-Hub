@@ -1,9 +1,12 @@
 import { randomBytes } from "node:crypto";
+import { hasPortalPermission } from "./portal-store.mjs";
 const escape = (value) =>
   String(value ?? "").replace(
     /[&<>"']/g,
     (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c],
   );
+const roleLabel = (role) =>
+  ({ admin: "Admin", member: "User", viewer: "Viewer" })[role] ?? "Unknown";
 const date = (value) =>
   value && Number.isFinite(new Date(value).getTime())
     ? new Date(value).toISOString().replace("T", " ").slice(0, 19) + " UTC"
@@ -39,8 +42,8 @@ h3{font-size:14.5px;font-weight:700;margin:20px 0 10px}
 p{margin:0 0 14px}
 .muted{color:var(--muted)}
 label{display:block;margin:14px 0 6px;color:var(--muted);font-size:13px;font-weight:600}
-input{font:inherit;width:100%;min-height:44px;padding:10px 13px;background:var(--bg);border:1px solid var(--line);color:var(--ink);border-radius:10px;transition:border-color .15s,box-shadow .15s}
-input:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(139,183,255,.18);outline:none}
+input,select{font:inherit;width:100%;min-height:44px;padding:10px 13px;background:var(--bg);border:1px solid var(--line);color:var(--ink);border-radius:10px;transition:border-color .15s,box-shadow .15s}
+input:focus,select:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(139,183,255,.18);outline:none}
 button,.button{font:inherit;font-size:14px;font-weight:650;display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:40px;background:var(--btn);color:#fff;border:1px solid var(--btn-border);border-radius:10px;padding:8px 15px;text-decoration:none;cursor:pointer;transition:background .15s,border-color .15s,transform .12s}
 button:hover,.button:hover{background:var(--btn-hover);border-color:var(--accent)}
 button:active,.button:active{transform:scale(.99)}
@@ -162,7 +165,7 @@ function table(headers, rows, empty, rawCells = new Set()) {
 export function dashboard(res, info, csrf, notice = "", code = "") {
   const d = info.device,
     m = info.monitor,
-    canManage = info.role !== "viewer",
+    canManage = hasPortalPermission(info, "device:self"),
     sessions = m?.sessions ?? [],
     jobs = m?.jobs ?? [];
   const grantCount = sessions.filter((s) =>
@@ -179,6 +182,9 @@ export function dashboard(res, info, csrf, notice = "", code = "") {
     "<header>" +
     brand +
     '<div class="actions"><a class="button secondary" href="/portal">Refresh</a>' +
+    (hasPortalPermission(info, "users:manage")
+      ? '<a class="button secondary" href="/portal/admin">User Management</a>'
+      : "") +
     form("logout", csrf, "Sign out") +
     "</div></header>" +
     '<section class="profile-hero"><div class="profile-id"><div class="avatar" aria-hidden="true">' +
@@ -186,7 +192,7 @@ export function dashboard(res, info, csrf, notice = "", code = "") {
     '</div><div><h1>My Access</h1><div class="profile-meta"><span class="muted">Signed in as <strong>' +
     escape(info.user) +
     "</strong></span>" +
-    badge(info.role, "accent") +
+    badge(roleLabel(info.role), "accent") +
     '<span class="pill ' +
     deviceTone +
     '"><span class="dot ' +
@@ -292,12 +298,12 @@ export function dashboard(res, info, csrf, notice = "", code = "") {
     ) +
     "</section>" +
     (info.accounts
-      ? '<section class="panel"><div class="panel-head"><h2>Account directory</h2><span class="pill">Admin</span></div><p class="muted">Administrator view. Provision or disable users using the operator CLI. Private session and job content is not shown.</p>' +
+      ? '<section class="panel"><div class="panel-head"><h2>Account directory</h2><span class="pill">Admin</span></div><p class="muted">Administrator view. Open User Management to provision and update User/Viewer accounts. Private session and job content is not shown.</p>' +
         table(
           ["User", "Role", "Status"],
           info.accounts.map((a) => [
             a.user,
-            a.role,
+            roleLabel(a.role),
             badge(a.enabled ? "Enabled" : "Disabled", a.enabled ? "good" : "danger"),
           ]),
           "No accounts.",
@@ -307,4 +313,111 @@ export function dashboard(res, info, csrf, notice = "", code = "") {
       : "") +
     "<footer>Workspace execution and OAuth approval remain enforced by the enrolled desktop. Separate OS accounts or machines are required for untrusted tenants.</footer>";
   portalPage(res, 200, "My Access", content);
+}
+
+export function passwordRequiredPage(res, csrf) {
+  portalPage(
+    res,
+    200,
+    "Change temporary password",
+    "<header>" +
+      brand +
+      form("logout", csrf, "Sign out") +
+      "</header>" +
+      '<section class="panel"><h1>Change temporary password</h1><p>Before using your account or MCP, choose a new password. Restart the client sign-in after changing it.</p>' +
+      '<form method="post" action="/portal/password"><input type="hidden" name="csrf" value="' +
+      escape(csrf) +
+      '"><label for="currentPassword">Temporary password</label><input id="currentPassword" name="currentPassword" type="password" autocomplete="current-password" required>' +
+      '<label for="newPassword">New password (at least 14 characters)</label><input id="newPassword" name="newPassword" type="password" autocomplete="new-password" minlength="14" maxlength="256" required><button type="submit">Change password</button></form></section>',
+  );
+}
+function adminForm(csrf, action, target, label, role = false) {
+  return (
+    '<form method="post" action="/portal/admin/accounts">' +
+    '<input type="hidden" name="csrf" value="' +
+    escape(csrf) +
+    '">' +
+    '<input type="hidden" name="action" value="' +
+    escape(action) +
+    '">' +
+    (target
+      ? '<input type="hidden" name="target" value="' + escape(target) + '">'
+      : '<label>Username<input name="target" autocomplete="off" maxlength="32" pattern="[a-z][a-z0-9_-]{0,31}" required></label>') +
+    (role
+      ? '<label>Role<select name="role"><option value="member">User</option><option value="viewer">Viewer</option></select></label>'
+      : "") +
+    '<label>Confirm your Admin password<input type="password" name="adminPassword" autocomplete="current-password" maxlength="256" required></label>' +
+    '<button type="submit">' +
+    escape(label) +
+    "</button></form>"
+  );
+}
+export function adminPage(res, info, csrf) {
+  if (!hasPortalPermission(info, "users:manage")) throw Error("Administrator permission required");
+  const rows = (info.accounts ?? []).map((a) => [
+    a.user,
+    roleLabel(a.role),
+    badge(a.enabled ? "Enabled" : "Disabled", a.enabled ? "good" : "danger") +
+      (a.passwordRequired ? " " + badge("Password change required", "warn") : ""),
+    a.role === "admin"
+      ? '<span class="muted">Operator-managed Admin</span>'
+      : "<details><summary>Manage account</summary>" +
+        adminForm(csrf, "role", a.user, "Change role", true) +
+        adminForm(
+          csrf,
+          a.enabled ? "disable" : "enable",
+          a.user,
+          a.enabled ? "Disable account" : "Enable account",
+        ) +
+        adminForm(csrf, "reset-password", a.user, "Reset password") +
+        adminForm(csrf, "revoke-sessions", a.user, "Revoke browser and Central MCP sessions") +
+        "</details>",
+  ]);
+  portalPage(
+    res,
+    200,
+    "User Management",
+    "<header>" +
+      brand +
+      '<div class="actions"><a class="button secondary" href="/portal">My Access</a>' +
+      form("logout", csrf, "Sign out") +
+      "</div></header>" +
+      '<section class="profile-hero"><div><h1>User Management</h1><p class="muted">Signed in as ' +
+      escape(info.user) +
+      " · Admin</p></div>" +
+      badge("Admin", "good") +
+      "</section>" +
+      '<section class="panel"><h2>Create account</h2><p class="muted">Create User or Viewer accounts. Admin identities are managed by the trusted operator. Temporary passwords are shown once.</p>' +
+      adminForm(csrf, "create", "", "Create account", true) +
+      "</section>" +
+      '<section class="panel"><h2>Accounts &amp; roles</h2><p class="muted">Changing a role, password or account status invalidates existing browser and Central MCP credentials. Account management never grants access to another workspace.</p>' +
+      table(["User", "Role", "Status", "Actions"], rows, "No accounts.", new Set([2, 3])) +
+      "</section>" +
+      '<section class="panel"><h2>Permission matrix</h2>' +
+      table(
+        ["Permission", "Admin", "User", "Viewer"],
+        [
+          ["Manage own account", "Yes", "Yes", "Yes"],
+          ["Pair / revoke own device", "Yes", "Yes", "No"],
+          ["Authorize own MCP", "Yes", "Yes", "No"],
+          ["Manage User / Viewer accounts", "Yes", "No", "No"],
+          ["View account administration audit", "Yes", "No", "No"],
+          ["Access another workspace", "No", "No", "No"],
+        ],
+        "No permissions.",
+      ) +
+      "</section>" +
+      '<section class="panel"><h2>Administration audit</h2><p class="muted">Account metadata only. Passwords, route secrets, job contents and access tokens are not recorded here.</p>' +
+      table(
+        ["Time", "Actor", "Target", "Action"],
+        (info.adminActivity ?? []).map((a) => [
+          date(a.at),
+          a.actor,
+          a.target,
+          a.event.replaceAll("_", " "),
+        ]),
+        "No administration actions.",
+      ) +
+      "</section><footer>Device-local approval and workspace grants remain separate. Revoking Central MCP sessions does not revoke device-local scoped OAuth grants.</footer>",
+  );
 }

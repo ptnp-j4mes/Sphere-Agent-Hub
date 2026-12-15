@@ -572,10 +572,11 @@ test("central MCP brokers two independent locally approved grants, rotates and r
     portalOrigin = "https://" + portalHost;
   const password = "central-fixture-only-password";
   const f = await fixture(t, { centralMcp: true, userPortal: true, portalHost });
-  const a = await f.enroll("user01", 2),
-    b = await f.enroll("user02", 2);
   await setPortalAccount(f.state, "user01", "member", password);
   await setPortalAccount(f.state, "user02", "member", password);
+  const a = await f.enroll("user01", 2),
+    b = await f.enroll("user02", 2);
+  await setPortalAccount(f.state, "operator", "admin", password);
   const localTokens = new Map(),
     calls = [],
     decisions = [];
@@ -859,9 +860,31 @@ test("central MCP brokers two independent locally approved grants, rotates and r
   const disk = await fs.readFile(path.join(f.state, "central-mcp.sqlite"));
   for (const token of [ta.access_token, ta.refresh_token, ...localTokens.keys()])
     assert.equal(disk.includes(Buffer.from(token)), false, "plaintext credential persisted");
-  await disablePortalAccount(f.state, "user02");
+  const operatorLogin = await formCall(
+    "/portal/login",
+    { user: "operator", password },
+    { host: portalHost, origin: portalOrigin },
+  );
+  assert.equal(operatorLogin.status, 303);
+  const operatorCookie = operatorLogin.headers["set-cookie"][0].split(";")[0];
+  const adminPage = await req("/portal/admin", {
+    headers: { host: portalHost, cookie: operatorCookie },
+  });
+  const adminCsrf = /name="csrf" value="([^"]+)"/.exec(adminPage.text)[1];
+  const adminChange = (action, target, extra = {}) =>
+    formCall(
+      "/portal/admin/accounts",
+      { action, target, csrf: adminCsrf, adminPassword: password, ...extra },
+      { host: portalHost, origin: portalOrigin, cookie: operatorCookie },
+    );
+  assert.equal((await adminChange("disable", "user02")).status, 303);
   assert.equal((await invoke(tb.access_token)).status, 401);
-  await setPortalAccount(f.state, "user02", "member", password);
+  assert.equal((await refresh(tb.refresh_token)).status, 400);
+  const localB = [...localTokens.entries()].find(([, user]) => user === "user02")[0];
+  assert.equal((await invoke(localB, b.scope)).status, 503);
+  await db.link.done;
+  assert.equal((await adminChange("enable", "user02")).status, 303);
+  await f.connect(b, db.g.publicPort);
   assert.equal(
     (await invoke(tb.access_token)).status,
     401,
@@ -870,6 +893,12 @@ test("central MCP brokers two independent locally approved grants, rotates and r
   const replacement = await consent("user02", db);
   const newGrant = JSON.parse((await registerToken(replacement.code, replacement.verifier)).text);
   assert.equal(JSON.parse((await invoke(newGrant.access_token)).text).user, "user02");
+  assert.equal((await adminChange("role", "user02", { role: "viewer" })).status, 303);
+  assert.equal((await invoke(newGrant.access_token)).status, 401);
+  assert.equal((await refresh(newGrant.refresh_token)).status, 400);
+  assert.equal((await invoke(localB, b.scope)).status, 503);
+  assert.equal((await adminChange("role", "user02", { role: "member" })).status, 303);
+  assert.equal((await invoke(newGrant.access_token)).status, 401);
   await revokeUser(f.state, "user02");
   assert.equal((await invoke(newGrant.access_token)).status, 401);
   await f.enroll("user02", 2);

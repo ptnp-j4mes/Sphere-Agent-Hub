@@ -9,10 +9,12 @@ import {
   sessionCookie,
   portalUser,
   changePortalPassword,
+  hasPortalPermission,
+  managePortalAccount,
 } from "./portal-store.mjs";
 import { ownRelayDevice, issueUser, revokeUser } from "./registry-sqlite.mjs";
 import { publicUrls, canonicalTenantScope } from "./protocol.mjs";
-import { dashboard, loginPage, portalPage } from "./portal-ui.mjs";
+import { dashboard, loginPage, portalPage, passwordRequiredPage, adminPage } from "./portal-ui.mjs";
 const baseHeaders = {
   "cache-control": "no-store",
   "x-content-type-options": "nosniff",
@@ -59,6 +61,7 @@ export async function createPortal({
   await initPortalStore(state);
   const attempts = new Map();
   let inFlight = 0;
+  const adminAttempts = new Map();
   const throttle = (user) => {
     const now = Date.now();
     for (const [k, v] of attempts) if (v.until <= now) attempts.delete(k);
@@ -87,7 +90,10 @@ export async function createPortal({
             id: d.deviceId,
             createdAt: d.createdAt,
             online: !!deviceView(d)?.online,
-            mcpUrl: central && canonicalTenantScope(d.scope) ? "https://" + host + "/mcp" : publicUrls(host, d.scope).resource,
+            mcpUrl:
+              central && canonicalTenantScope(d.scope)
+                ? "https://" + host + "/mcp"
+                : publicUrls(host, d.scope).resource,
           }
         : null,
       monitor: same && deviceView(d)?.online ? monitor : null,
@@ -108,35 +114,78 @@ export async function createPortal({
     }
     const token = cookieToken(req.headers.cookie);
     const session = await authenticatePortal(state, token);
-    const escapeHtml = (v) => String(v).replace(/[&<>"']/g, (c) =>
-      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+    const escapeHtml = (v) =>
+      String(v).replace(
+        /[&<>"']/g,
+        (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c],
+      );
     const centralMatch = target?.match(/^\/portal\/central\?ticket=([A-Za-z0-9_-]{43})$/);
     if (central && centralMatch && method === "GET") {
-      const id = centralMatch[1], request = central.ticket(id);
-      if (!request) { respond(res, 400, "Authorization expired"); return true; }
-      if (!session) { loginPage(res, 200, "Sign in to select your SAH device.", id); return true; }
-      if (session.role === "viewer") { respond(res, 403, "Viewer access cannot authorize MCP"); return true; }
-      portalPage(res, 200, "Connect SAH Central MCP",
-        '<h1>Connect SAH Central MCP</h1><p>Application (unverified): <strong>' +
-        escapeHtml(request.name) + '</strong></p><p>Account: <strong>' + escapeHtml(session.user) +
-        '</strong></p><p>Continue to the device-local approval. No workspace access is granted by this portal.</p>' +
-        '<form method="post" action="/portal/central"><input type="hidden" name="csrf" value="' +
-        escapeHtml(session.csrf) + '"><input type="hidden" name="ticket" value="' + id +
-        '"><button type="submit">Continue to my device</button></form>');
+      const id = centralMatch[1],
+        request = central.ticket(id);
+      if (!request) {
+        respond(res, 400, "Authorization expired");
+        return true;
+      }
+      if (!session) {
+        loginPage(res, 200, "Sign in to select your SAH device.", id);
+        return true;
+      }
+      if (!hasPortalPermission(session, "mcp:self")) {
+        respond(res, 403, "MCP access not permitted");
+        return true;
+      }
+      portalPage(
+        res,
+        200,
+        "Connect SAH Central MCP",
+        "<h1>Connect SAH Central MCP</h1><p>Application (unverified): <strong>" +
+          escapeHtml(request.name) +
+          "</strong></p><p>Account: <strong>" +
+          escapeHtml(session.user) +
+          "</strong></p><p>Continue to the device-local approval. No workspace access is granted by this portal.</p>" +
+          '<form method="post" action="/portal/central"><input type="hidden" name="csrf" value="' +
+          escapeHtml(session.csrf) +
+          '"><input type="hidden" name="ticket" value="' +
+          id +
+          '"><button type="submit">Continue to my device</button></form>',
+      );
       return true;
     }
     if (central && target === "/portal/central" && method === "POST") {
       const input = await form(req);
-      if (!session || input.csrf !== session.csrf || Object.keys(input).some((k) => !["csrf","ticket"].includes(k))) {
-        respond(res, 403, "Request refused"); return true;
+      if (
+        !hasPortalPermission(session, "mcp:self") ||
+        input.csrf !== session.csrf ||
+        Object.keys(input).some((k) => !["csrf", "ticket"].includes(k))
+      ) {
+        respond(res, 403, "Request refused");
+        return true;
+      }
+      const fresh = await authenticatePortal(state, token);
+      if (
+        !hasPortalPermission(fresh, "mcp:self") ||
+        fresh.accountVersion !== session.accountVersion ||
+        fresh.csrf !== session.csrf
+      ) {
+        respond(res, 401, "Sign in required");
+        return true;
       }
       try {
-        const location = await central.begin(input.ticket, session);
+        const location = await central.begin(input.ticket, fresh);
         // User-initiated navigation keeps the portal CSP and Strict cookie intact.
-        portalPage(res, 200, "Continue on your device",
-          '<h1>Continue on your device</h1><p>Approve in the browser on the enrolled SAH machine.</p>' +
-          '<a rel="noreferrer" href="' + escapeHtml(location) + '">Open local approval handoff</a>');
-      } catch { respond(res, 400, "Device unavailable or authorization expired. Start again."); }
+        portalPage(
+          res,
+          200,
+          "Continue on your device",
+          "<h1>Continue on your device</h1><p>Approve in the browser on the enrolled SAH machine.</p>" +
+            '<a rel="noreferrer" href="' +
+            escapeHtml(location) +
+            '">Open local approval handoff</a>',
+        );
+      } catch {
+        respond(res, 400, "Device unavailable or authorization expired. Start again.");
+      }
       return true;
     }
     if (target === "/portal/login" && method === "GET") {
@@ -147,9 +196,12 @@ export async function createPortal({
     if (target === "/portal/login" && method === "POST") {
       const input = await form(req);
       const ticket = input.ticket ?? "";
-      if (Object.keys(input).some((k) => !["user","password","ticket"].includes(k)) ||
-          (ticket && !central?.ticket(ticket))) {
-        respond(res, 400, "Invalid login request"); return true;
+      if (
+        Object.keys(input).some((k) => !["user", "password", "ticket"].includes(k)) ||
+        (ticket && !central?.ticket(ticket))
+      ) {
+        respond(res, 400, "Invalid login request");
+        return true;
       }
       if (!throttle(input.user)) {
         respond(res, 429, "Try again later", { "retry-after": "60" });
@@ -167,12 +219,101 @@ export async function createPortal({
         return true;
       }
       res.setHeader("set-cookie", sessionCookie(credential));
-      redirect(res, ticket ? "/portal/central?ticket=" + ticket : "/portal");
+      const signedIn = await authenticatePortal(state, credential);
+      redirect(
+        res,
+        ticket && !signedIn?.passwordRequired ? "/portal/central?ticket=" + ticket : "/portal",
+      );
       return true;
     }
     if (!session) {
       if (target === "/portal" && method === "GET") redirect(res, "/portal/login");
       else respond(res, 401, "Sign in required");
+      return true;
+    }
+    if (session.passwordRequired && !["/portal/password", "/portal/logout"].includes(target)) {
+      if (target === "/portal" && method === "GET") passwordRequiredPage(res, session.csrf);
+      else respond(res, 403, "Change temporary password first");
+      return true;
+    }
+    if (target === "/portal/admin" || target === "/portal/admin/accounts") {
+      if (!hasPortalPermission(session, "users:manage")) {
+        respond(res, 403, "Administrator permission required");
+        return true;
+      }
+      if (target === "/portal/admin" && method === "GET") {
+        const data = await ownPortalInfo(state, session);
+        const current = await authenticatePortal(state, token);
+        if (
+          !hasPortalPermission(current, "users:manage") ||
+          current.accountVersion !== session.accountVersion
+        ) {
+          respond(res, 401, "Sign in required");
+          return true;
+        }
+        adminPage(res, data, session.csrf);
+        return true;
+      }
+      if (target !== "/portal/admin/accounts" || method !== "POST") {
+        respond(res, 405, "Method not allowed");
+        return true;
+      }
+      const input = await form(req);
+      if (
+        input.csrf !== session.csrf ||
+        Object.keys(input).some(
+          (k) => !["csrf", "action", "target", "role", "adminPassword"].includes(k),
+        )
+      ) {
+        respond(res, 403, "Request refused");
+        return true;
+      }
+      const now = Date.now();
+      for (const [key, value] of adminAttempts) if (value.until <= now) adminAttempts.delete(key);
+      const budget = adminAttempts.get(session.user) ?? { until: now + 60000, count: 0 };
+      adminAttempts.set(session.user, budget);
+      if (++budget.count > 12 || inFlight >= 2) {
+        respond(res, 429, "Try again later", { "retry-after": "60" });
+        return true;
+      }
+      let result;
+      inFlight++;
+      try {
+        result = await managePortalAccount(
+          state,
+          session,
+          input.action,
+          input.target,
+          input.role,
+          input.adminPassword,
+        );
+      } catch {
+        respond(res, 403, "Account change refused");
+        return true;
+      } finally {
+        inFlight--;
+      }
+      const current = await authenticatePortal(state, token);
+      if (
+        !hasPortalPermission(current, "users:manage") ||
+        current.accountVersion !== session.accountVersion
+      ) {
+        respond(res, 401, "Sign in required");
+        return true;
+      }
+      if (result.temporary) {
+        portalPage(
+          res,
+          200,
+          "Temporary password",
+          "<h1>Temporary password</h1><p>Account: " +
+            escapeHtml(input.target) +
+            "</p><p>Share this password privately with its owner. It is shown once and must be changed before MCP access.</p>" +
+            '<code id="temporary-password">' +
+            escapeHtml(result.temporary) +
+            '</code><a href="/portal/admin">Back to User Management</a>',
+        );
+      } else redirect(res, "/portal/admin");
       return true;
     }
     if (method === "GET" && (target === "/portal" || target === "/portal/api/me")) {
@@ -262,8 +403,8 @@ export async function createPortal({
       redirect(res, "/portal");
       return true;
     }
-    if (session.role === "viewer") {
-      respond(res, 403, "Viewer access cannot change devices");
+    if (!hasPortalPermission(current, "device:self")) {
+      respond(res, 403, "Device changes not permitted");
       return true;
     }
     let code = "",

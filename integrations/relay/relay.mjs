@@ -18,6 +18,7 @@ import {
   MAX_LINK_BUFFER,
   MAX_RELAY_BUFFER,
   validSecret,
+  dedicatedTenantUser,
   requestDeadline,
   domain,
   route,
@@ -32,8 +33,16 @@ import {
   decodeBody,
 } from "./protocol.mjs";
 import { privateState, enroll, authenticate } from "./registry.mjs";
-import { initRegistry, enrollUser, authenticateUser, userScopeExists } from "./registry-sqlite.mjs";
+import {
+  initRegistry,
+  enrollUser,
+  authenticateUser,
+  userScopeExists,
+  pendingEnrollmentOwner,
+  discardEnrolledDevice,
+} from "./registry-sqlite.mjs";
 import { createPortal } from "./portal-http.mjs";
+import { centralAccountVersion } from "./portal-store.mjs";
 import { createCentralMcp, CENTRAL_CALLBACK } from "./central-mcp.mjs";
 import { dedicatedPortalScope, sanitizePortalSnapshot } from "./portal-telemetry.mjs";
 
@@ -166,8 +175,21 @@ export async function createRelay({
       throw Error("Short native device is not enrolled");
     shortRoutes.push({ scope, resource: shortNativeProfiles[profile].path });
   }
-  const auth = (key) =>
-    multiUser ? authenticateUser(state, host, key) : authenticate(state, host, key);
+  const auth = async (key) => {
+    const device = await (multiUser
+      ? authenticateUser(state, host, key)
+      : authenticate(state, host, key));
+    // In shared Central mode the hosted account policy covers both shared and
+    // dedicated compatibility routes. Reserved service profiles are unchanged.
+    if (
+      device &&
+      centralMcp &&
+      dedicatedPortalScope(device.scope) &&
+      (await centralAccountVersion(state, device.user)) === null
+    )
+      return null;
+    return device;
+  };
   const active = new Map();
   const traffic = new Map();
   const deviceView = (d) => {
@@ -222,8 +244,13 @@ export async function createRelay({
     return promise;
   }
   const central = centralMcp
-    ? await createCentralMcp({ state, host, portalHost, port: () => server.address().port,
-        online: (d) => deviceView(d).online })
+    ? await createCentralMcp({
+        state,
+        host,
+        portalHost,
+        port: () => server.address().port,
+        online: (d) => deviceView(d).online,
+      })
     : null;
   const portal = userPortal
     ? await createPortal({ state, host, portalHost, deviceView, monitorView, trafficView, central })
@@ -450,7 +477,8 @@ export async function createRelay({
           // Authentication responses and streamed messages are never cached.
           headers["cache-control"] = "no-store";
           if (p.central) {
-            if (m.status === 401 || headers["www-authenticate"]) headers["www-authenticate"] = central.challenge;
+            if (m.status === 401 || headers["www-authenticate"])
+              headers["www-authenticate"] = central.challenge;
             delete headers.location;
           }
           if (
@@ -569,10 +597,22 @@ export async function createRelay({
             const routeVersion = input.routeVersion === undefined ? 1 : input.routeVersion;
             if (![1, 2].includes(routeVersion) || (!multiUser && routeVersion !== 1))
               return reply(res, 400, "Unsupported enrollment route version");
+            if (centralMcp) {
+              const owner = await pendingEnrollmentOwner(state, host, input.code);
+              if (
+                !owner ||
+                (dedicatedTenantUser(owner) && (await centralAccountVersion(state, owner)) === null)
+              )
+                return reply(res, 403, "Pairing refused");
+            }
             const credential = await (multiUser
               ? enrollUser(state, host, input.code, routeVersion)
               : enroll(state, host, input.code));
             if (!credential) return reply(res, 403, "Pairing refused");
+            if (centralMcp && !(await auth(credential.key))) {
+              await discardEnrolledDevice(state, host, credential.id);
+              return reply(res, 403, "Pairing refused");
+            }
             devices.enrolled++;
             logger("device_enrolled", { id: credential.id });
             return reply(res, 200, JSON.stringify(credential), {
@@ -583,8 +623,14 @@ export async function createRelay({
           }
         }
         const centralTarget = central && route(method, target) && target === "/mcp";
-        if (central && !centralTarget && (route(method, target) ||
-            (method === "GET" && target.startsWith(CENTRAL_CALLBACK + "?") && target.length <= 8192))) {
+        if (
+          central &&
+          !centralTarget &&
+          (route(method, target) ||
+            (method === "GET" &&
+              target.startsWith(CENTRAL_CALLBACK + "?") &&
+              target.length <= 8192))
+        ) {
           if (!rate("central:" + target.split("?")[0], 180))
             return reply(res, 429, "Try again later", { "retry-after": "60" });
           return await central.handle(req, res);
@@ -602,7 +648,8 @@ export async function createRelay({
           }))
           .find((r) => r.path);
         const routed =
-          centralRoute ?? shortRequest ??
+          centralRoute ??
+          shortRequest ??
           (v2Path
             ? { scope: geminiV2Scope, path: v2Path }
             : rootRequest
@@ -720,9 +767,13 @@ export async function createRelay({
         try {
           const payload = method === "POST" ? await body(req) : Buffer.alloc(0);
           if (pending.get(id) !== p) return;
-          if (!(await stillAuthorized(a)) ||
-              (centralRoute && !(await central.validRoute(centralRoute))) ||
-              res.destroyed || closing || pending.get(id) !== p) {
+          if (
+            !(await stillAuthorized(a)) ||
+            (centralRoute && !(await central.validRoute(centralRoute))) ||
+            res.destroyed ||
+            closing ||
+            pending.get(id) !== p
+          ) {
             finish(id, "disconnected", false);
             return;
           }

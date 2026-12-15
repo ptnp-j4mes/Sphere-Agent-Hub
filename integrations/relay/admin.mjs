@@ -17,7 +17,7 @@ if (multi) {
   } else if (action === "portal-disable" && user && !role) {
     await disablePortalAccount(folder, user);
     console.log(
-      "Portal account disabled; browser sessions revoked. Device and MCP OAuth grants are separate.",
+      "Portal account disabled; browser and Central MCP credentials invalidated. In Central mode, dedicated ingress is blocked. Revoke device enrollment and local OAuth separately for permanent scoped revocation.",
     );
   } else if (action === "pair" && user) {
     console.log(
