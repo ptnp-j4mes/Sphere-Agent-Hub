@@ -3,6 +3,9 @@ import { create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import type { ReactNode } from "react";
 import { McpPairingSection } from "./McpPairingSection";
+import { ensureLocalApi } from "../../localApi";
+
+vi.mock("../../localApi", () => ({ ensureLocalApi: vi.fn() }));
 
 vi.mock("./settingsLayout", () => ({
   SettingsSection: ({ title, children }: { title: string; children: ReactNode }) => (
@@ -625,4 +628,26 @@ it("verifies the shared Central MCP URL separately without replacing the scoped 
   expect(writeText).toHaveBeenCalledWith(url);
   await act(async () => button("Copy MCP URL").props.onClick());
   expect(writeText).toHaveBeenCalledWith(scopedUrl);
+});
+
+it("opens the fixed Hosted User Management shortcut without accepting another URL or starting a relay", async () => {
+  const openExternal = vi.fn(async (_url: string) => {});
+  vi.mocked(ensureLocalApi).mockReturnValue({ shell: { openExternal } } as unknown as ReturnType<
+    typeof ensureLocalApi
+  >);
+  let relayHost = "dev-mcp.biccorp.com";
+  const run = vi.fn(async () => ({
+    ok: true,
+    data: { paired: true, phase: "connected", pending: 0, host: relayHost },
+  }));
+  await act(async () => {
+    renderer = create(<McpPairingSection run={run} report={vi.fn()} />);
+  });
+  await act(async () => button("User Management (Admin)").props.onClick());
+  expect(openExternal).toHaveBeenCalledWith("https://dev-mcp.biccorp.com/admin");
+  await act(async () => button("Open Access Portal").props.onClick());
+  expect(openExternal).toHaveBeenCalledWith("https://dev-mcp.biccorp.com/");
+  await useNgrok();
+  expect(button("User Management (Admin)")).toBeUndefined();
+  expect(run.mock.calls.length).toBeGreaterThan(0);
 });

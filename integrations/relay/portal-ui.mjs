@@ -76,6 +76,9 @@ details form{margin-top:10px;max-width:420px}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden}
 footer{margin-top:24px;padding-top:16px;border-top:1px solid var(--line);color:var(--muted);font-size:12.5px}
 .login footer{margin-top:20px;padding-top:14px}
+.directory-filters{display:grid;grid-template-columns:minmax(150px,2fr) minmax(120px,1fr) minmax(150px,1fr) auto;gap:10px;align-items:end;margin:16px 0}.directory-filters label{margin:0}.directory-filters .actions{padding-bottom:2px}.directory-filters input,.directory-filters select{display:block;margin-top:5px}
+@media(max-width:900px){.directory-filters{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:480px){.directory-filters{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:700px){main{padding:18px 14px 44px}.grid{grid-template-columns:repeat(2,1fr)}.panel,.profile-hero{padding:16px}.login{padding:24px 20px}h1{font-size:22px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;transform:none!important}}
 `;
@@ -116,7 +119,7 @@ const form = (path, csrf, label, style = "secondary") =>
   '" type="submit">' +
   escape(label) +
   "</button></form>";
-export function loginPage(res, status = 200, message = "", ticket = "") {
+export function loginPage(res, status = 200, message = "", ticket = "", adminView = false) {
   portalPage(
     res,
     status,
@@ -127,6 +130,7 @@ export function loginPage(res, status = 200, message = "", ticket = "") {
       (message ? '<p class="notice" role="alert">' + escape(message) + "</p>" : "") +
       '<form method="post" action="/portal/login">' +
       (ticket ? '<input type="hidden" name="ticket" value="' + escape(ticket) + '">' : "") +
+      (adminView ? '<input type="hidden" name="view" value="admin">' : "") +
       '<label for="user">Username</label><input id="user" name="user" autocomplete="username" maxlength="32" required><label for="password">Password</label><input id="password" type="password" name="password" autocomplete="current-password" maxlength="256" required><button type="submit">Sign in</button></form><footer>Account provisioning is handled by your administrator. Portal sign-in does not grant MCP access.</footer></section></div>',
   );
 }
@@ -331,7 +335,7 @@ export function passwordRequiredPage(res, csrf) {
       '<label for="newPassword">New password (at least 14 characters)</label><input id="newPassword" name="newPassword" type="password" autocomplete="new-password" minlength="14" maxlength="256" required><button type="submit">Change password</button></form></section>',
   );
 }
-function adminForm(csrf, action, target, label, role = false) {
+function adminForm(csrf, action, target, label, role = false, selectedRole = "member") {
   return (
     '<form method="post" action="/portal/admin/accounts">' +
     '<input type="hidden" name="csrf" value="' +
@@ -344,7 +348,10 @@ function adminForm(csrf, action, target, label, role = false) {
       ? '<input type="hidden" name="target" value="' + escape(target) + '">'
       : '<label>Username<input name="target" autocomplete="off" maxlength="32" pattern="[a-z][a-z0-9_-]{0,31}" required></label>') +
     (role
-      ? '<label>Role<select name="role"><option value="member">User</option><option value="viewer">Viewer</option></select></label>'
+      ? '<label>Role<select name="role">' +
+        option("member", "User", selectedRole) +
+        option("viewer", "Viewer", selectedRole) +
+        "</select></label>"
       : "") +
     '<label>Confirm your Admin password<input type="password" name="adminPassword" autocomplete="current-password" maxlength="256" required></label>' +
     '<button type="submit">' +
@@ -352,17 +359,37 @@ function adminForm(csrf, action, target, label, role = false) {
     "</button></form>"
   );
 }
-export function adminPage(res, info, csrf) {
+const option = (value, label, selected) =>
+  '<option value="' +
+  escape(value) +
+  '"' +
+  (selected === value ? " selected" : "") +
+  ">" +
+  escape(label) +
+  "</option>";
+export function adminPage(res, info, csrf, filters = { q: "", role: "", status: "" }) {
   if (!hasPortalPermission(info, "users:manage")) throw Error("Administrator permission required");
-  const rows = (info.accounts ?? []).map((a) => [
+  const accounts = info.accounts ?? [];
+  const filtered = accounts.filter(
+    (a) =>
+      (!filters.q || a.user.includes(filters.q)) &&
+      (!filters.role || a.role === filters.role) &&
+      (!filters.status ||
+        (filters.status === "enabled" && a.enabled) ||
+        (filters.status === "disabled" && !a.enabled) ||
+        (filters.status === "pending" && a.passwordRequired)),
+  );
+  const rows = filtered.map((a) => [
     a.user,
     roleLabel(a.role),
     badge(a.enabled ? "Enabled" : "Disabled", a.enabled ? "good" : "danger") +
       (a.passwordRequired ? " " + badge("Password change required", "warn") : ""),
+    badge(a.deviceStatus ?? "Not enrolled", a.deviceStatus === "Online" ? "good" : "muted"),
+    date(a.updatedAt),
     a.role === "admin"
       ? '<span class="muted">Operator-managed Admin</span>'
       : "<details><summary>Manage account</summary>" +
-        adminForm(csrf, "role", a.user, "Change role", true) +
+        adminForm(csrf, "role", a.user, "Change role", true, a.role) +
         adminForm(
           csrf,
           a.enabled ? "disable" : "enable",
@@ -387,11 +414,43 @@ export function adminPage(res, info, csrf) {
       " · Admin</p></div>" +
       badge("Admin", "good") +
       "</section>" +
-      '<section class="panel"><h2>Create account</h2><p class="muted">Create User or Viewer accounts. Admin identities are managed by the trusted operator. Temporary passwords are shown once.</p>' +
+      '<div class="grid">' +
+      metric("Total accounts", accounts.length) +
+      metric("Enabled", accounts.filter((a) => a.enabled).length) +
+      metric("Disabled", accounts.filter((a) => !a.enabled).length) +
+      metric("Devices online", accounts.filter((a) => a.deviceStatus === "Online").length) +
+      "</div>" +
+      '<section class="panel"><div class="panel-head"><h2>Accounts &amp; roles</h2>' +
+      '<span class="pill">' +
+      escape(filtered.length + " of " + accounts.length + " accounts") +
+      "</span></div>" +
+      '<details id="create-account"><summary>Create user</summary><p class="muted">Create User or Viewer accounts. Admin identities are operator-managed. Temporary passwords are shown once.</p>' +
       adminForm(csrf, "create", "", "Create account", true) +
-      "</section>" +
-      '<section class="panel"><h2>Accounts &amp; roles</h2><p class="muted">Changing a role, password or account status invalidates existing browser and Central MCP credentials. Account management never grants access to another workspace.</p>' +
-      table(["User", "Role", "Status", "Actions"], rows, "No accounts.", new Set([2, 3])) +
+      "</details>" +
+      '<form class="directory-filters" method="get" action="/portal/admin">' +
+      '<label>Search username<input type="search" name="q" maxlength="32" pattern="[A-Za-z0-9_-]{0,32}" value="' +
+      escape(filters.q) +
+      '" placeholder="Search users"></label>' +
+      '<label>Role<select name="role">' +
+      option("", "All roles", filters.role) +
+      option("admin", "Admin", filters.role) +
+      option("member", "User", filters.role) +
+      option("viewer", "Viewer", filters.role) +
+      "</select></label>" +
+      '<label>Status<select name="status">' +
+      option("", "All statuses", filters.status) +
+      option("enabled", "Enabled", filters.status) +
+      option("disabled", "Disabled", filters.status) +
+      option("pending", "Password change required", filters.status) +
+      "</select></label>" +
+      '<div class="actions"><button type="submit">Filter</button><a class="button secondary" href="/portal/admin">Clear</a></div></form>' +
+      '<p class="muted">Changing a role, password or account status invalidates existing browser and Central MCP credentials. Device state is metadata only. Account management never grants access to another workspace.</p>' +
+      table(
+        ["User", "Role", "Status", "Device", "Updated", "Actions"],
+        rows,
+        "No matching accounts.",
+        new Set([2, 3, 5]),
+      ) +
       "</section>" +
       '<section class="panel"><h2>Permission matrix</h2>' +
       table(

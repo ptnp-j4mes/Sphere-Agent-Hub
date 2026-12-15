@@ -689,7 +689,12 @@ authorize Central MCP. Admin additionally has User Management and a bounded
 administration audit, with no authority to inspect or operate another workspace.
 
 Sign in to the separate access portal as an operator-provisioned Admin and
-open **User Management**. Create User/Viewer accounts, change their roles,
+open **User Management** (or visit the fixed MCP-host shortcut `/admin`, or
+use **Settings → Connections → MCP Pairing → User Management (Admin)** in the
+desktop). The shortcut redirects to the isolated portal sign-in, never serves
+admin data on the MCP origin. The directory shows account counts, username,
+role and status filters, device online/offline metadata and account actions.
+Create User/Viewer accounts, change their roles,
 enable/disable them, reset passwords, or revoke browser and Central MCP
 sessions. Each mutation requires the current Admin password, CSRF validation,
 and a still-valid Admin session checked in the account transaction. Admin

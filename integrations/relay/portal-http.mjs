@@ -12,7 +12,7 @@ import {
   hasPortalPermission,
   managePortalAccount,
 } from "./portal-store.mjs";
-import { ownRelayDevice, issueUser, revokeUser } from "./registry-sqlite.mjs";
+import { ownRelayDevice, issueUser, revokeUser, listUsers } from "./registry-sqlite.mjs";
 import { publicUrls, canonicalTenantScope } from "./protocol.mjs";
 import { dashboard, loginPage, portalPage, passwordRequiredPage, adminPage } from "./portal-ui.mjs";
 const baseHeaders = {
@@ -188,16 +188,19 @@ export async function createPortal({
       }
       return true;
     }
-    if (target === "/portal/login" && method === "GET") {
-      if (session) redirect(res, "/portal");
-      else loginPage(res);
+    if (["/portal/login", "/portal/login?view=admin"].includes(target) && method === "GET") {
+      const adminView = target === "/portal/login?view=admin";
+      if (session)
+        redirect(res, adminView && !session.passwordRequired ? "/portal/admin" : "/portal");
+      else loginPage(res, 200, adminView ? "Sign in to User Management." : "", "", adminView);
       return true;
     }
     if (target === "/portal/login" && method === "POST") {
       const input = await form(req);
       const ticket = input.ticket ?? "";
       if (
-        Object.keys(input).some((k) => !["user", "password", "ticket"].includes(k)) ||
+        Object.keys(input).some((k) => !["user", "password", "ticket", "view"].includes(k)) ||
+        (input.view !== undefined && (input.view !== "admin" || !!ticket)) ||
         (ticket && !central?.ticket(ticket))
       ) {
         respond(res, 400, "Invalid login request");
@@ -215,14 +218,20 @@ export async function createPortal({
         inFlight--;
       }
       if (!credential) {
-        loginPage(res, 401, "Invalid username or password.", ticket);
+        loginPage(res, 401, "Invalid username or password.", ticket, input.view === "admin");
         return true;
       }
       res.setHeader("set-cookie", sessionCookie(credential));
       const signedIn = await authenticatePortal(state, credential);
       redirect(
         res,
-        ticket && !signedIn?.passwordRequired ? "/portal/central?ticket=" + ticket : "/portal",
+        signedIn?.passwordRequired
+          ? "/portal"
+          : ticket
+            ? "/portal/central?ticket=" + ticket
+            : input.view === "admin"
+              ? "/portal/admin"
+              : "/portal",
       );
       return true;
     }
@@ -236,13 +245,54 @@ export async function createPortal({
       else respond(res, 403, "Change temporary password first");
       return true;
     }
-    if (target === "/portal/admin" || target === "/portal/admin/accounts") {
+    const adminDirectory = target === "/portal/admin" || target.startsWith("/portal/admin?");
+    if (adminDirectory || target === "/portal/admin/accounts") {
       if (!hasPortalPermission(session, "users:manage")) {
         respond(res, 403, "Administrator permission required");
         return true;
       }
-      if (target === "/portal/admin" && method === "GET") {
+      if (adminDirectory && method === "GET") {
+        if (target.length > 512) {
+          respond(res, 400, "Invalid filters");
+          return true;
+        }
+        const query = new URLSearchParams(target.slice("/portal/admin".length));
+        const seen = new Set();
+        for (const [key] of query) {
+          if (!["q", "role", "status"].includes(key) || seen.has(key)) {
+            respond(res, 400, "Invalid filters");
+            return true;
+          }
+          seen.add(key);
+        }
+        const filters = {
+          q: (query.get("q") ?? "").toLowerCase(),
+          role: query.get("role") ?? "",
+          status: query.get("status") ?? "",
+        };
+        if (
+          !/^[a-z0-9_-]{0,32}$/.test(filters.q) ||
+          !["", "admin", "member", "viewer"].includes(filters.role) ||
+          !["", "enabled", "disabled", "pending"].includes(filters.status)
+        ) {
+          respond(res, 400, "Invalid filters");
+          return true;
+        }
         const data = await ownPortalInfo(state, session);
+        // Device status metadata only; never disclose device identifiers,
+        // scopes, tokens or private session/workspace content.
+        const devices = new Map(
+          (await listUsers(state))
+            .filter((d) => d.host === host && d.deviceId)
+            .map((d) => [
+              d.user,
+              deviceView({ scope: d.scope, deviceId: d.deviceId })?.online ? "Online" : "Offline",
+            ]),
+        );
+        data.accounts = (data.accounts ?? []).map((a) => ({
+          ...a,
+          deviceStatus: devices.get(a.user) ?? "Not enrolled",
+        }));
         const current = await authenticatePortal(state, token);
         if (
           !hasPortalPermission(current, "users:manage") ||
@@ -251,7 +301,7 @@ export async function createPortal({
           respond(res, 401, "Sign in required");
           return true;
         }
-        adminPage(res, data, session.csrf);
+        adminPage(res, data, session.csrf, filters);
         return true;
       }
       if (target !== "/portal/admin/accounts" || method !== "POST") {

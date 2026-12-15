@@ -574,6 +574,12 @@ export async function createRelay({
             location: `https://${portalHost}/portal/login`,
             "referrer-policy": "no-referrer",
           });
+        // Fixed navigation only. Never serve admin data on the MCP origin.
+        if (portal && target === "/admin" && (method === "GET" || method === "HEAD"))
+          return reply(res, 303, "", {
+            location: `https://${portalHost}/portal/login?view=admin`,
+            "referrer-policy": "no-referrer",
+          });
         if (target === "/readyz" && method === "GET") {
           let ready = false;
           for (const a of active.values()) if (await stillAuthorized(a)) ready = true;
