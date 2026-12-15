@@ -25,10 +25,15 @@ const password = "test-fixture-only-password";
 function request(
   port,
   url,
-  { method = "GET", hostname = portalHost, cookie, fields, headers = {} } = {},
+  { method = "GET", hostname = portalHost, cookie, fields, json, headers = {} } = {},
 ) {
   return new Promise((resolve, reject) => {
-    const body = fields === undefined ? undefined : new URLSearchParams(fields).toString();
+    const body =
+      json !== undefined
+        ? JSON.stringify(json)
+        : fields === undefined
+          ? undefined
+          : new URLSearchParams(fields).toString();
     const req = http.request(
       {
         hostname: "127.0.0.1",
@@ -41,7 +46,8 @@ function request(
           ...(body === undefined
             ? {}
             : {
-                "content-type": "application/x-www-form-urlencoded",
+                "content-type":
+                  json !== undefined ? "application/json" : "application/x-www-form-urlencoded",
                 "content-length": Buffer.byteLength(body),
               }),
           ...headers,
@@ -388,4 +394,138 @@ test("local monitoring filters active OAuth owners, grants and job metadata", as
   assert.equal(portalSessionId(token, resource + "x"), null);
   assert.equal(dedicatedPortalScope("/desktop01/" + portalToken()), false);
   assert.equal(sanitizePortalSnapshot({ sessions: Array(257).fill({}), jobs: [] }), null);
+});
+
+test("Admin manages only User/Viewer accounts with step-up, CSRF, password rotation and audited revocation", async (t) => {
+  const f = await fixture(t, { centralMcp: true });
+  for (const [user, role] of [
+    ["operator", "admin"],
+    ["second-admin", "admin"],
+    ["alice", "member"],
+    ["viewer01", "viewer"],
+  ])
+    await setPortalAccount(f.state, user, role, password);
+  const admin = await login(f.port, "operator"),
+    alice = await login(f.port, "alice"),
+    viewer = await login(f.port, "viewer01");
+  const ac = await csrf(f.port, admin),
+    uc = await csrf(f.port, alice),
+    vc = await csrf(f.port, viewer);
+  const mutate = (action, target, extra = {}, cookie = admin, token = ac) =>
+    post(f.port, "/portal/admin/accounts", cookie, {
+      action,
+      target,
+      csrf: token,
+      adminPassword: password,
+      ...extra,
+    });
+  assert.equal((await request(f.port, "/portal/admin")).status, 401);
+  assert.equal((await request(f.port, "/portal/admin", { cookie: alice })).status, 403);
+  assert.equal((await request(f.port, "/portal/admin", { cookie: viewer })).status, 403);
+  assert.equal((await mutate("role", "alice", { role: "admin" }, alice, uc)).status, 403);
+  assert.equal((await mutate("create", "evil", { role: "member" }, viewer, vc)).status, 403);
+  assert.equal((await mutate("disable", "alice", {}, admin, "wrong")).status, 403);
+  assert.equal(
+    (
+      await post(
+        f.port,
+        "/portal/admin/accounts",
+        admin,
+        {
+          csrf: ac,
+          action: "disable",
+          target: "alice",
+          adminPassword: password,
+        },
+        { origin: "https://" + host },
+      )
+    ).status,
+    403,
+  );
+  assert.equal((await mutate("disable", "operator")).status, 403);
+  assert.equal((await mutate("reset-password", "second-admin")).status, 403);
+  assert.equal((await mutate("role", "alice", { role: "admin" })).status, 403);
+  assert.equal(
+    (await mutate("disable", "alice", { adminPassword: "wrong-fixture-password" })).status,
+    403,
+  );
+  const page = await request(f.port, "/portal/admin", { cookie: admin });
+  assert.equal(page.status, 200);
+  assert.match(page.text, /Permission matrix/);
+  assert.match(page.text, /Operator-managed Admin/);
+  assert.match(page.text, /Administration audit/);
+  assert.equal((await me(f.port, alice)).accounts, undefined);
+  assert.equal((await me(f.port, alice)).adminActivity, undefined);
+  assert.deepEqual((await me(f.port, alice)).permissions, [
+    "account:self",
+    "device:self",
+    "mcp:self",
+  ]);
+  assert.deepEqual((await me(f.port, viewer)).permissions, ["account:self"]);
+  const created = await mutate("create", "new-user", { role: "member" });
+  assert.equal(created.status, 200, created.text);
+  assert.equal(created.headers["cache-control"], "no-store");
+  const temp = /id="temporary-password">([A-Za-z0-9_-]{43})<\/code>/.exec(created.text)[1];
+  const temporaryCookie = await login(f.port, "new-user", temp);
+  const tc = await csrf(f.port, temporaryCookie);
+  assert.match(
+    (await request(f.port, "/portal", { cookie: temporaryCookie })).text,
+    /Change temporary password/,
+  );
+  assert.equal((await request(f.port, "/portal/api/me", { cookie: temporaryCookie })).status, 403);
+  assert.equal(
+    (await post(f.port, "/portal/devices/pair", temporaryCookie, { csrf: tc })).status,
+    403,
+  );
+  const next = "new-user-rotated-fixture-password";
+  assert.equal(
+    (
+      await post(f.port, "/portal/password", temporaryCookie, {
+        csrf: tc,
+        currentPassword: temp,
+        newPassword: next,
+      })
+    ).status,
+    303,
+  );
+  assert.equal((await request(f.port, "/portal/api/me", { cookie: temporaryCookie })).status, 401);
+  const userCookie = await login(f.port, "new-user", next);
+  assert.equal((await me(f.port, userCookie)).role, "member");
+  const pending = await issueUser(f.state, host, "alice");
+  assert.equal((await mutate("role", "alice", { role: "viewer" })).status, 303);
+  const enrollment = await request(f.port, "/device/pair", {
+    method: "POST",
+    hostname: host,
+    json: { code: pending, routeVersion: 2 },
+  });
+  assert.equal(enrollment.status, 403);
+  assert.equal(await ownRelayDevice(f.state, host, "alice"), null);
+  assert.equal((await request(f.port, "/portal/api/me", { cookie: alice })).status, 401);
+  const downgraded = await login(f.port, "alice");
+  assert.deepEqual((await me(f.port, downgraded)).permissions, ["account:self"]);
+  assert.equal(
+    (
+      await post(f.port, "/portal/devices/pair", downgraded, {
+        csrf: await csrf(f.port, downgraded),
+      })
+    ).status,
+    403,
+  );
+  assert.equal((await mutate("revoke-sessions", "new-user")).status, 303);
+  assert.equal((await request(f.port, "/portal/api/me", { cookie: userCookie })).status, 401);
+  const reset = await mutate("reset-password", "new-user");
+  assert.equal(reset.status, 200, reset.text);
+  const resetTemp = /id="temporary-password">([A-Za-z0-9_-]{43})<\/code>/.exec(reset.text)[1];
+  assert.notEqual(resetTemp, temp);
+  const resetCookie = await login(f.port, "new-user", resetTemp);
+  assert.equal((await request(f.port, "/portal/api/me", { cookie: resetCookie })).status, 403);
+  const directory = await me(f.port, admin);
+  assert.equal(directory.accounts.find((a) => a.user === "new-user").passwordRequired, 1);
+  assert.ok(
+    directory.adminActivity.some(
+      (a) => a.actor === "operator" && a.target === "alice" && a.event === "admin_role",
+    ),
+  );
+  for (const secret of [temp, resetTemp, password, next])
+    assert.equal(JSON.stringify(directory).includes(secret), false);
 });

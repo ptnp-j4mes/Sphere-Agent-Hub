@@ -104,6 +104,26 @@ export async function issueUser(folder, host, user) {
     }),
   );
 }
+// A Central-mode relay checks the account policy before consuming a code.
+export async function pendingEnrollmentOwner(folder, host, code) {
+  if (!validSecret(code)) return null;
+  return use(
+    folder,
+    (db) =>
+      db
+        .prepare("SELECT user_id FROM enrollment WHERE host=? AND code_hash=? AND expires>?")
+        .get(domain(host), digest(code), Date.now())?.user_id ?? null,
+  );
+}
+// Only discard the exact newly created device if its policy changed during
+// enrollment. Never revoke an unrelated replacement or its pending code.
+export async function discardEnrolledDevice(folder, host, id) {
+  return use(folder, (db) =>
+    transaction(db, () =>
+      db.prepare("DELETE FROM devices WHERE host=? AND id=?").run(domain(host), id),
+    ),
+  );
+}
 export async function enrollUser(folder, host, code, routeVersion = 1) {
   host = domain(host);
   if (!validSecret(code) || ![1, 2].includes(routeVersion)) return null;

@@ -7,7 +7,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { privateState } from "./registry.mjs";
 import { ownRelayDevice } from "./registry-sqlite.mjs";
-import { centralAccountVersion } from "./portal-store.mjs";
+import { centralAccountVersion, hasPortalPermission } from "./portal-store.mjs";
 import { callbackOK } from "./oauth-callbacks.mjs";
 import {
   canonicalTenantScope,
@@ -315,10 +315,11 @@ export async function createCentralMcp({ state, host, portalHost, port, online }
   }
   async function begin(id, session) {
     const auth = take(tickets, id);
-    if (!auth || !session || session.role === "viewer")
+    if (!auth || !hasPortalPermission(session, "mcp:self"))
       throw Error("Authorization expired or refused");
     const account_version = await centralAccountVersion(state, session.user);
-    if (account_version === null) throw Error("Authorization expired or refused");
+    if (account_version === null || account_version !== session.accountVersion)
+      throw Error("Authorization expired or refused");
     const d = await ownRelayDevice(state, host, session.user);
     if (!d || !dedicatedTenantScope(d.scope) || !canonicalTenantScope(d.scope) || !online(d))
       throw Error("Enroll a v2 SAH device and bring it online first");
