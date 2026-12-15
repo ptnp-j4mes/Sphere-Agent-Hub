@@ -3998,7 +3998,7 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
     // endpoint, so it adds neither a public listener nor a bundled dependency.
     const dcBridgeResources = path.join(sidecar, "dc-bridge");
     yield* fs.makeDirectory(dcBridgeResources, { recursive: true });
-    for (const name of ["state.mjs", "client.mjs", "oauth.mjs", "cli.mjs"]) {
+    for (const name of ["state.mjs", "client.mjs", "oauth.mjs", "cli.mjs", "pairing.mjs"]) {
       yield* fs.copyFile(
         path.join(repoRoot, "integrations/dc-bridge", name),
         path.join(dcBridgeResources, name),

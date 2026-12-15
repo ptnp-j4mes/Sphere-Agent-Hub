@@ -9,10 +9,14 @@ and Dev Relay remain unchanged.
 
 1. Open the packaged Sphere Agent Hub and choose MCP Driven plus a dedicated
    workspace in **Settings > Agent Manager > Runtime & Access**.
-2. Under **Access Gateway**, enable Desktop Commander Bridge. Use the
-   displayed command with the `login` subcommand in the Mac's terminal.
-3. Open the authorization URL locally, verify that the client is named
-   **SAH Desktop Commander Bridge**, and approve it using normal SAH OAuth.
+2. Under **Settings > Connections > Desktop Commander · Local pairing**,
+   enable the bridge, choose Read only or Supervised access, and select
+   **Pair Desktop Commander**. Approve the local confirmation to open the
+   browser and display a single-use pairing code in SAH.
+3. Verify that the browser page is named **SAH Desktop Commander Bridge**,
+   select the matching scope, paste the code and approve. Do not share
+   the code. Use **Test DC connection** to verify MCP tool discovery.
+   The terminal OAuth flow remains available for other scopes.
 4. Load OAuth sessions in Runtime & Access, select this client, and grant
    supervised access (or explicitly approved Full Access). SAH requires the
    existing local confirmation. A separate OAuth client does not inherit

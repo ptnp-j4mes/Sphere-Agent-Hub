@@ -1,4 +1,4 @@
-import { BrowserWindow, ipcMain, dialog, safeStorage } from "electron";
+import { BrowserWindow, ipcMain, dialog, safeStorage, shell } from "electron";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import { createHarness, withDeadline } from "./controller.mjs";
@@ -17,7 +17,15 @@ import { readLines, replaceExact } from "./commander/engine.mjs";
 import { loopbackPort } from "../remote/native-gateway.mjs";
 import { domain } from "../remote/protocol.mjs";
 import { normalizeGroupIds } from "../remote/tool-groups.mjs";
-import { configure as configureBridge, status as bridgeStatus } from "../dc-bridge/state.mjs";
+import {
+  configure as configureBridge,
+  status as bridgeStatus,
+  config as bridgeConfig,
+  credential as bridgeCredential,
+} from "../dc-bridge/state.mjs";
+import { createBridgePairing } from "../dc-bridge/pairing.mjs";
+import { refreshCredential } from "../dc-bridge/oauth.mjs";
+import { BridgeClient } from "../dc-bridge/client.mjs";
 const here = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
 const url = NodeURL.pathToFileURL(NodePath.join(here, "harness.html")).href;
 const channel = "t3-standalone-harness:action";
@@ -69,6 +77,12 @@ export function createHarnessPanel(options) {
     shellQuote(bridgeFolder);
   const bridgeEndpoint = async () =>
     "http://127.0.0.1:" + loopbackPort(await options.backend()) + "/mcp";
+  const bridgePairing = createBridgePairing({
+    dir: bridgeFolder,
+    backendEndpoint: bridgeEndpoint,
+    bearer: () => options.bearer(),
+    openAuthorization: (url) => shell.openExternal(url),
+  });
   async function bridgeInfo() {
     const state = await bridgeStatus(bridgeFolder);
     let endpoint = null;
@@ -80,6 +94,7 @@ export function createHarnessPanel(options) {
       endpoint,
       endpointMatches: state.url === endpoint && !!endpoint,
       command: bridgeCommand(),
+      pairing: bridgePairing.status(),
     };
   }
   let bridgeChanging = false;
@@ -474,7 +489,58 @@ export function createHarnessPanel(options) {
           };
         }
         if (operation === "dc-bridge-status") return { ok: true, data: await bridgeInfo() };
+        if (operation === "dc-bridge-start-sign-in") {
+          const access = params.access;
+          if (!["read-only", "approval-required"].includes(access))
+            throw Error("Choose Read only or Supervised access");
+          if (bridgeChanging || bridgePairing.active()) throw Error("DC enrollment is busy");
+          if (
+            !(await confirm(
+              "Pair Desktop Commander on this Mac?",
+              "Open the local SAH OAuth approval page and create a one-time " +
+                (access === "read-only" ? "Read only" : "Supervised") +
+                " code. Select the same scope in the browser. This does not grant workspace access.",
+              "Start DC pairing",
+            ))
+          )
+            return { ok: true, cancelled: true };
+          if (bridgeChanging) throw Error("DC enrollment is busy");
+          const approval = await bridgePairing.start(access);
+          if (!authorized() || parent.isDestroyed() || disposed) {
+            await bridgePairing.cancel();
+            throw Error("Agent Manager is no longer active");
+          }
+          return { ok: true, data: { ...approval, bridge: await bridgeInfo() } };
+        }
+        if (operation === "dc-bridge-cancel-sign-in") {
+          await bridgePairing.cancel();
+          return { ok: true, data: await bridgeInfo() };
+        }
+        if (operation === "dc-bridge-test") {
+          if (bridgeChanging || bridgePairing.active()) throw Error("Finish DC sign-in first");
+          const cfg = await bridgeConfig(bridgeFolder);
+          if (!cfg.enabled || cfg.url !== (await bridgeEndpoint()))
+            throw Error("Enable the current local DC Bridge first");
+          const saved = await refreshCredential(bridgeFolder, cfg);
+          if (!saved) throw Error("DC Bridge sign-in required");
+          const client = new BridgeClient(cfg.url, saved.token, {
+            timeoutMs: 5000,
+            guard: async () => {
+              const live = await bridgeCredential(bridgeFolder, cfg);
+              if (!live || live.token !== saved.token)
+                throw Error("Bridge access changed; sign in again");
+            },
+          });
+          try {
+            await client.connect();
+            const tools = await client.list();
+            return { ok: true, data: { toolCount: tools.length } };
+          } finally {
+            await client.close();
+          }
+        }
         if (operation === "dc-bridge-enable" || operation === "dc-bridge-disable") {
+          if (bridgePairing.active()) throw Error("Cancel the pending DC sign-in first");
           if (bridgeChanging) throw Error("Bridge access change in progress");
           bridgeChanging = true;
           try {
@@ -1031,6 +1097,7 @@ export function createHarnessPanel(options) {
     initialize,
     close: async () => {
       disposed = true;
+      await bridgePairing.cancel();
       if (integratedRegistered) {
         ipcMain.removeHandler(integratedChannel);
         integratedRegistered = false;

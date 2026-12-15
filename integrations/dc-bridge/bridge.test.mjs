@@ -10,6 +10,7 @@ import * as NodeURL from "node:url";
 import { configure, config, credential, endpoint, saveCredential, status } from "./state.mjs";
 import { BridgeClient } from "./client.mjs";
 import { login } from "./oauth.mjs";
+import { createBridgePairing } from "./pairing.mjs";
 
 const cli = NodeURL.fileURLToPath(new URL("./cli.mjs", import.meta.url));
 async function fixture(t) {
@@ -31,8 +32,13 @@ const runCli = (dir, ...args) =>
     child.on("error", reject);
     child.on("close", (code) => resolve({ code, stdout, stderr }));
   });
-async function mock(t, { badMetadata = false, fault, refreshable = false } = {}) {
+async function mock(
+  t,
+  { badMetadata = false, fault, refreshable = false, expiredPairing = false } = {},
+) {
   const calls = [],
+    pairings = [],
+    revoked = [],
     tokens = new Set(["native-fixture-token"]),
     sessions = new Map();
   let origin,
@@ -49,6 +55,20 @@ async function mock(t, { badMetadata = false, fault, refreshable = false } = {})
       res.writeHead(status, { "content-type": "application/json", ...headers });
       res.end(JSON.stringify(data));
     };
+    if (route === "/api/auth/pairing-token") {
+      NodeAssert.equal(req.headers.authorization, "Bearer fixture-admin");
+      pairings.push(JSON.parse(text));
+      return json(200, {
+        id: "fixture-pairing-id",
+        credential: "fixture-pairing-code",
+        expiresAt: new Date(Date.now() + (expiredPairing ? -1000 : 300000)).toISOString(),
+      });
+    }
+    if (route === "/api/auth/pairing-links/revoke") {
+      NodeAssert.equal(req.headers.authorization, "Bearer fixture-admin");
+      revoked.push(JSON.parse(text).id);
+      return json(200, { revoked: true });
+    }
     if (route === "/.well-known/oauth-protected-resource/mcp")
       return json(200, { resource: origin + "/mcp", authorization_servers: [origin] });
     if (route === "/.well-known/oauth-authorization-server")
@@ -184,6 +204,8 @@ async function mock(t, { badMetadata = false, fault, refreshable = false } = {})
   return {
     url: origin + "/mcp",
     calls,
+    pairings,
+    revoked,
     tokens,
     sessions,
     get sideEffects() {
@@ -423,3 +445,105 @@ NodeTest.test(
     NodeAssert.equal((await credential(dir)).token, renewed.token);
   },
 );
+
+NodeTest.test(
+  "desktop pairing opens only the local bridge, issues supervised code, then revokes it after real OAuth",
+  async (t) => {
+    const dir = await fixture(t),
+      m = await mock(t);
+    await configure(dir, true, m.url);
+    let authorization;
+    const pairing = createBridgePairing({
+      dir,
+      backendEndpoint: async () => m.url,
+      bearer: async () => "fixture-admin",
+      openAuthorization: async (url) => {
+        authorization = url;
+      },
+    });
+    await NodeAssert.rejects(pairing.start("full-access"), /Read only or Supervised/);
+    NodeAssert.equal(m.pairings.length, 0);
+    const approval = await pairing.start("approval-required");
+    NodeAssert.equal(pairing.status().phase, "awaiting-approval");
+    NodeAssert.equal(approval.code, "fixture-pairing-code");
+    NodeAssert.equal(new URL(authorization).origin + "/mcp", m.url);
+    NodeAssert.deepEqual(m.pairings[0].scopes, ["orchestration:read", "orchestration:operate"]);
+    await NodeAssert.rejects(pairing.start("read-only"), /already pending/);
+    await m.approve(authorization);
+    await pairing.waitForCompletion();
+    NodeAssert.equal(pairing.status().phase, "signed-in");
+    NodeAssert.equal((await status(dir)).signedIn, true);
+    NodeAssert.deepEqual(m.revoked, ["fixture-pairing-id"]);
+    NodeAssert.equal(JSON.stringify(pairing.status()).includes(approval.code), false);
+    const list = await runCli(dir, "tools", "list");
+    NodeAssert.equal(list.code, 0, list.stderr);
+    NodeAssert.equal(JSON.parse(list.stdout).tools.length, 2);
+  },
+);
+
+NodeTest.test(
+  "desktop pairing cancellation closes callback, revokes code and leaves no saved credential",
+  async (t) => {
+    const dir = await fixture(t),
+      m = await mock(t);
+    await configure(dir, true, m.url);
+    let authorization;
+    const pairing = createBridgePairing({
+      dir,
+      backendEndpoint: async () => m.url,
+      bearer: async () => "fixture-admin",
+      openAuthorization: async (url) => {
+        authorization = url;
+      },
+    });
+    await pairing.start("read-only");
+    NodeAssert.deepEqual(m.pairings[0].scopes, ["orchestration:read"]);
+    await pairing.cancel();
+    NodeAssert.equal(pairing.status().phase, "cancelled");
+    NodeAssert.deepEqual(m.revoked, ["fixture-pairing-id"]);
+    NodeAssert.equal((await status(dir)).signedIn, false);
+    await NodeAssert.rejects(fetch(new URL(authorization).searchParams.get("redirect_uri")));
+  },
+);
+
+NodeTest.test(
+  "desktop pairing refuses nonlocal authorization and never mints a code",
+  async (t) => {
+    const dir = await fixture(t),
+      m = await mock(t);
+    await configure(dir, true, m.url);
+    let opened = false;
+    const pairing = createBridgePairing({
+      dir,
+      backendEndpoint: async () => m.url,
+      bearer: async () => "fixture-admin",
+      openAuthorization: async () => {
+        opened = true;
+      },
+      signIn: async (_dir, { onAuthorize }) =>
+        onAuthorize("https://example.invalid/oauth/mcp/authorize"),
+    });
+    await NodeAssert.rejects(pairing.start("approval-required"), /DC sign-in failed/);
+    await pairing.waitForCompletion();
+    NodeAssert.equal(opened, false);
+    NodeAssert.equal(m.pairings.length, 0);
+    NodeAssert.equal(pairing.status().phase, "failed");
+  },
+);
+
+NodeTest.test("desktop pairing revokes an expired code before returning it", async (t) => {
+  const dir = await fixture(t),
+    m = await mock(t, { expiredPairing: true });
+  await configure(dir, true, m.url);
+  const pairing = createBridgePairing({
+    dir,
+    backendEndpoint: async () => m.url,
+    bearer: async () => "fixture-admin",
+    openAuthorization: async () => {},
+  });
+  await NodeAssert.rejects(pairing.start("approval-required"), /DC sign-in failed/);
+  await pairing.waitForCompletion();
+  NodeAssert.equal(pairing.status().phase, "failed");
+  NodeAssert.equal((await status(dir)).signedIn, false);
+  NodeAssert.deepEqual(m.revoked, ["fixture-pairing-id"]);
+});

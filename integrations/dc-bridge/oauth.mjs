@@ -17,7 +17,8 @@ async function request(url, options = {}) {
   }
   return jsonResponse(response, 65536);
 }
-export async function login(dir, { onAuthorize, timeoutMs = 300000 } = {}) {
+export async function login(dir, { onAuthorize, timeoutMs = 300000, signal } = {}) {
+  signal?.throwIfAborted();
   const c = await config(dir);
   if (!c.enabled) throw Error("Enable DC Bridge in the local Agent Manager first");
   const resource = endpoint(c.url),
@@ -47,6 +48,8 @@ export async function login(dir, { onAuthorize, timeoutMs = 300000 } = {}) {
   });
   // An early error during registration must not produce an unhandled rejection.
   codePromise.catch(() => {});
+  const cancel = () => rejectCode(Error("SAH OAuth sign-in cancelled"));
+  signal?.addEventListener("abort", cancel, { once: true });
   const server = http.createServer((req, res) => {
     const reply = (status, message) => {
       res.writeHead(status, {
@@ -117,9 +120,11 @@ export async function login(dir, { onAuthorize, timeoutMs = 300000 } = {}) {
       code_challenge: challenge,
       code_challenge_method: "S256",
     });
+    signal?.throwIfAborted();
     timer = setTimeout(() => rejectCode(Error("SAH OAuth approval timed out")), timeoutMs);
     await onAuthorize?.(authorization.href);
     const code = await codePromise;
+    signal?.throwIfAborted();
     const token = await request(routes.token_endpoint, {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded" },
@@ -132,6 +137,7 @@ export async function login(dir, { onAuthorize, timeoutMs = 300000 } = {}) {
         resource: resource.href,
       }),
     });
+    signal?.throwIfAborted();
     if (String(token.token_type).toLowerCase() !== "bearer")
       throw Error("Unsupported OAuth token type");
     await saveCredential(
@@ -148,6 +154,7 @@ export async function login(dir, { onAuthorize, timeoutMs = 300000 } = {}) {
           },
     );
   } finally {
+    signal?.removeEventListener("abort", cancel);
     clearTimeout(timer);
     server.closeAllConnections();
     await new Promise((resolve) => server.close(() => resolve()));

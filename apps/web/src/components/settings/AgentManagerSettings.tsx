@@ -61,6 +61,7 @@ import {
 import { SettingsPageContainer, SettingsSection, SettingsRow } from "./settingsLayout";
 import { APP_BASE_NAME } from "~/branding";
 import { McpPairingSection } from "./McpPairingSection";
+import { DesktopCommanderPairingSection } from "./DesktopCommanderPairingSection";
 import { McpToolGroupsSection } from "./McpToolGroupsSection";
 
 const TABS = [
@@ -3213,83 +3214,6 @@ function nextJobAction(j: Job): [string, string] | undefined {
   };
   return stages[j.phase];
 }
-type BridgeInfo = {
-  enabled: boolean;
-  signedIn: boolean;
-  expiresAt: number | null;
-  endpoint: string | null;
-  endpointMatches: boolean;
-  command: string;
-};
-function AccessGatewayPanel(p: ContextProps) {
-  const { data } = useData<BridgeInfo>(p, "dc-bridge-status");
-  return (
-    <SettingsSection id="mcp-access-gateway" title="Access Gateway">
-      <SettingsRow
-        title="Native MCP"
-        description={
-          data?.endpoint ?? "Direct OAuth connection through the existing SAH MCP server."
-        }
-        control={<Badge variant="secondary">Native</Badge>}
-      />
-      <SettingsRow
-        title="Desktop Commander Bridge"
-        description="Use the existing DC connection to invoke the same local SAH MCP tools."
-        control={
-          <Badge variant={data?.enabled && data.endpointMatches ? "success" : "secondary"}>
-            {!data?.enabled
-              ? "Disabled"
-              : !data.endpointMatches
-                ? "Endpoint changed"
-                : data.signedIn
-                  ? "Credential saved"
-                  : "Sign-in required"}
-          </Badge>
-        }
-      />
-      <Box>
-        <Buttons>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={!data || p.busy || !data.endpoint || (data.enabled && data.endpointMatches)}
-            onClick={() => void p.change("dc-bridge-enable", {})}
-          >
-            {data?.enabled ? "Reconfigure bridge" : "Enable bridge"}
-          </Button>
-          <Button
-            size="sm"
-            variant="destructive-outline"
-            disabled={!data?.enabled || p.busy}
-            onClick={() => void p.change("dc-bridge-disable", {})}
-          >
-            Disable bridge
-          </Button>
-        </Buttons>
-        {data?.enabled && data.endpointMatches && (
-          <>
-            <Text>
-              Run this command in a local terminal, then approve the separate OAuth client in your
-              browser.
-            </Text>
-            <Details value={data.command + " login"} />
-            <Text>
-              After signing in, select the SAH Desktop Commander Bridge session under Remote access
-              and grant the desired Harness access. DC can then run:
-            </Text>
-            <Details value={data.command + " tools list"} />
-            <Details value={data.command + " call t3_harness_list '{}'"} />
-          </>
-        )}
-        <Text>
-          Both routes use the same SAH runtime. MCP Driven supports multiple individually approved
-          workspace grants. A saved credential is not proof of a live OAuth session. Disabling the
-          bridge removes its local credential; revoke its OAuth session in Connections separately.
-        </Text>
-      </Box>
-    </SettingsSection>
-  );
-}
 function RemoteAccessPanel(p: ContextProps) {
   const [state, setState] = useState<Runtime | null>(null);
   const [clients, setClients] = useState<Client[]>([]);
@@ -4012,8 +3936,8 @@ export function AgentConnectionsSettings() {
         <div>
           <h2 className="text-lg font-semibold tracking-tight">MCP Connections</h2>
           <Text>
-            Pair ChatGPT, Claude, or Gemini, grant workspace access, and connect external MCP
-            servers.
+            Pair ChatGPT, Claude, Gemini, or Desktop Commander, grant workspace access, and connect
+            external MCP servers.
           </Text>
         </div>
         <Button size="sm" variant="outline" onClick={refresh}>
@@ -4062,9 +3986,10 @@ export function AgentConnectionsSettings() {
       )}
       <div className="space-y-1">
         <p className="px-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-          Step 1 · Pair Web AI &amp; Policy
+          Step 1 · Pair Web AI or Desktop Commander
         </p>
         <McpPairingSection run={run} report={report} />
+        <DesktopCommanderPairingSection run={run} report={report} />
       </div>
       {props ? (
         <>
@@ -4082,8 +4007,8 @@ export function AgentConnectionsSettings() {
           </div>
           <SettingsSection title="Advanced & Legacy">
             <SettingsRow
-              title="Tool groups, Desktop Commander Bridge, and diagnostics"
-              description="Optional settings for legacy DC Bridge, grouped tool filtering, and connection probes."
+              title="Tool groups and diagnostics"
+              description="Optional grouped tool filtering and connection probes."
               control={
                 <Button
                   size="sm"
@@ -4099,7 +4024,6 @@ export function AgentConnectionsSettings() {
           {showAdvanced && (
             <div className="space-y-4">
               <McpToolGroupsSection run={run} report={report} />
-              <AccessGatewayPanel {...props} />
               <DiagnosticsPanel {...props} />
             </div>
           )}
