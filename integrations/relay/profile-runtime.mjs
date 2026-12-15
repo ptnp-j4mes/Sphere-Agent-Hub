@@ -2,8 +2,8 @@
 // managed ingress is owned by this app; starting it never grants a workspace.
 import { createNativeController } from "./native-controller.mjs";
 import { createManagedRelay, profileFolder } from "./managed-relay.mjs";
-import { probePublicMcp } from "./ops-public-probe.mjs";
-import { domain, publicUrls, shortNativeProfiles } from "./protocol.mjs";
+import { probePublicMcp, probeCentralMcp } from "./ops-public-probe.mjs";
+import { domain, publicUrls, shortNativeProfiles, canonicalTenantScope } from "./protocol.mjs";
 import * as NodePath from "node:path";
 import { privateFolder, privateJSON, atomicJSON } from "./native-gateway.mjs";
 import { groupRegistryView, normalizeGroupIds } from "./tool-groups.mjs";
@@ -14,12 +14,24 @@ const checked = (value = "native") => {
   return value;
 };
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+function centralEndpoint(state) {
+  if (!state?.paired || !state.deviceId || !state.host || !state.mcpUrl) return "";
+  try {
+    const scope = new URL(state.mcpUrl).pathname;
+    if (!canonicalTenantScope(scope) || publicUrls(state.host, scope).resource !== state.mcpUrl)
+      return "";
+    return publicUrls(state.host).resource;
+  } catch {
+    return "";
+  }
+}
 export function createProfileRuntime(
   options,
   {
     createController = createNativeController,
     createIngress = createManagedRelay,
     probe = probePublicMcp,
+    centralProbe = probeCentralMcp,
   } = {},
 ) {
   const controllers = new Map();
@@ -129,7 +141,7 @@ export function createProfileRuntime(
         };
       const c = await get(profile);
       const s = c.state();
-      if (profile === "hosted") return s;
+      if (profile === "hosted") return { ...s, centralMcpUrl: centralEndpoint(s) };
       const host = ingress?.host || s.host || (await get("native")).state().host || "";
       return {
         ...s,
@@ -138,6 +150,30 @@ export function createProfileRuntime(
           : {}),
         managedHost: host,
         managedPhase: ingress ? (ingress.alive() ? "connected" : "failed") : "stopped",
+      };
+    },
+    checkCentralMcp: async () => {
+      available();
+      const c = await get("hosted");
+      const before = c.state(),
+        url = centralEndpoint(before);
+      if (!url) throw Error("Central MCP requires a canonical Hosted Relay enrollment");
+      // No caller-provided URL, redirects, credentials, or MCP tool execution.
+      const result = await centralProbe(before.host);
+      const after = c.state();
+      if (
+        closing ||
+        transition ||
+        after.deviceId !== before.deviceId ||
+        after.mcpUrl !== before.mcpUrl ||
+        centralEndpoint(after) !== url
+      )
+        throw Error("Hosted enrollment changed during discovery");
+      return {
+        url,
+        scopedUrl: before.mcpUrl,
+        available: result.status === "ok",
+        checkedAt: result.observedAt,
       };
     },
     toolGroups: async () => ({

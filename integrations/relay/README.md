@@ -634,7 +634,7 @@ through the v2 Hosted flow; never silently migrate an existing grant.
 
 1. Provision a member/admin portal account and enroll its SAH desktop using
    the existing single-use enrollment code. Start the hosted reverse link.
-2. Open My Access to copy the shared MCP URL. Register that URL in the client
+2. Open My Access to copy the shared MCP URL, or use Settings → Connections → MCP Pairing → Central MCP to verify public OAuth discovery and copy the shared URL. Register that URL in the client
    with OAuth and dynamic client registration (S256 PKCE).
 3. Sign in to the access portal, confirm the displayed account and requesting
    client, and follow the handoff link on that account's enrolled machine.

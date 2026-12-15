@@ -57,6 +57,7 @@ type Status = {
   fullAccessPairing?: boolean;
   host?: string;
   mcpUrl?: string;
+  centralMcpUrl?: string;
   managedHost?: string;
   managedPhase?: string;
   autoStart?: boolean;
@@ -64,6 +65,7 @@ type Status = {
   workspaceConfigured?: boolean;
 };
 type Approval = { code: string; expiresAt: string };
+type CentralCheck = { url: string; scopedUrl: string; available: boolean; checkedAt: string };
 type Props = {
   run: (action: string, input?: Record<string, unknown>) => Promise<DesktopAgentManagerResponse>;
   report: (error: unknown) => void;
@@ -78,6 +80,7 @@ export function McpPairingSection({ run, report }: Props) {
   const [status, setStatus] = useState<Status | null>(null);
   const [access, setAccess] = useState("read-only");
   const [approval, setApproval] = useState<Approval | null>(null);
+  const [centralCheck, setCentralCheck] = useState<CentralCheck | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [allowEnvInFullAccess, setAllowEnvInFullAccess] = useState(false);
@@ -244,6 +247,51 @@ export function McpPairingSection({ run, report }: Props) {
       ? status.mcpUrl!
       : ""
     : status?.mcpUrl || prospective;
+  const centralUrl =
+    hosted &&
+    status?.paired &&
+    defaultUrl &&
+    validMcpUrl(status.centralMcpUrl ?? "") &&
+    status.centralMcpUrl === new URL(defaultUrl).origin + "/mcp"
+      ? status.centralMcpUrl
+      : "";
+  const currentCentralCheck =
+    centralCheck?.url === centralUrl && centralCheck.scopedUrl === defaultUrl ? centralCheck : null;
+  const checkCentral = async () => {
+    if (!centralUrl || lock.current) return;
+    lock.current = true;
+    setBusy(true);
+    setCentralCheck(null);
+    setMessage("");
+    try {
+      const result = await run("manager", { operation: "native-central-mcp-check", params: {} });
+      const data = result.data as Partial<CentralCheck> | undefined;
+      if (
+        !result.ok ||
+        data?.url !== centralUrl ||
+        data.scopedUrl !== defaultUrl ||
+        typeof data.available !== "boolean" ||
+        typeof data.checkedAt !== "string" ||
+        !Number.isFinite(Date.parse(data.checkedAt))
+      )
+        throw Error(result.message ?? "Central MCP discovery unavailable.");
+      if (live.current) setCentralCheck(data as CentralCheck);
+    } catch (error) {
+      if (live.current) report(error);
+    } finally {
+      lock.current = false;
+      if (live.current) setBusy(false);
+    }
+  };
+  const copyCentralUrl = async () => {
+    if (!centralUrl || !currentCentralCheck?.available) return;
+    try {
+      await navigator.clipboard.writeText(centralUrl);
+      if (live.current) setMessage("Central MCP URL copied.");
+    } catch {
+      if (live.current) setMessage("Clipboard unavailable. Copy the Central MCP URL manually.");
+    }
+  };
   const effectiveUrl = hosted ? defaultUrl : savedUrl || defaultUrl;
   const displayedUrl = urlDraft ?? effectiveUrl;
   const urlDirty = displayedUrl !== effectiveUrl;
@@ -287,6 +335,7 @@ export function McpPairingSection({ run, report }: Props) {
     setHost("");
     setStatus(null);
     setApproval(null);
+    setCentralCheck(null);
     setMessage("");
   };
   const openPortal = async () => {
@@ -333,7 +382,7 @@ export function McpPairingSection({ run, report }: Props) {
               <div>
                 <div className="text-sm font-semibold">SAH Hosted Relay</div>
                 <p className="text-xs text-muted-foreground">
-                  Dedicated per-user relay route with Full Access OAuth support
+                  Hosted device enrollment, shared Central MCP and legacy scoped OAuth
                 </p>
               </div>
               <Badge variant={status?.phase === "connected" ? "success" : "secondary"}>
@@ -384,9 +433,9 @@ export function McpPairingSection({ run, report }: Props) {
               </div>
             </div>
             <p className="text-xs text-muted-foreground">
-              New hosted enrollments use /mcp/&#123;user-id&#125;/&#123;route-id&#125;. The enrolled
-              URL is authoritative, not shared /mcp/native or Gemini compatibility routes. Use ngrok
-              mode for its separate client profiles.
+              New hosted enrollments retain a scoped URL for compatibility. Central MCP uses the
+              shared /mcp URL only when the operator enables the broker. Use ngrok mode for its
+              separate client profiles.
             </p>
             {status?.paired &&
               defaultUrl &&
@@ -478,9 +527,69 @@ export function McpPairingSection({ run, report }: Props) {
             </label>
           </div>
         )}
+        {hosted && (
+          <div className="space-y-3 rounded-xl border border-border bg-card/40 p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="text-sm font-semibold">Central MCP</div>
+                <p className="text-xs text-muted-foreground">
+                  One public URL. Your own account and enrolled device.
+                </p>
+              </div>
+              <Badge variant={currentCentralCheck?.available ? "success" : "secondary"}>
+                {!centralUrl
+                  ? "Enrollment required"
+                  : currentCentralCheck?.available
+                    ? "Discovery verified"
+                    : currentCentralCheck
+                      ? "Not available"
+                      : "Not checked"}
+              </Badge>
+            </div>
+            <label className="block space-y-1.5 text-sm font-medium">
+              <span>Shared MCP URL</span>
+              <Input
+                nativeInput
+                readOnly
+                aria-label="Central MCP URL"
+                value={centralUrl}
+                placeholder="Available after v2 Hosted device enrollment"
+              />
+            </label>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={busy || !centralUrl}
+                onClick={() => void checkCentral()}
+              >
+                Check Central MCP
+              </Button>
+              <Button
+                size="sm"
+                disabled={busy || !centralUrl || !currentCentralCheck?.available}
+                onClick={() => void copyCentralUrl()}
+              >
+                Copy Central MCP URL
+              </Button>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Verify the shared gateway before connecting a client. Sign in through the Access
+              Portal, then approve on this device using Read only or Supervised. Discovery does not
+              verify authenticated tool execution. The device must be connected to use MCP.
+            </p>
+            {currentCentralCheck && (
+              <p className="text-xs text-muted-foreground">
+                {currentCentralCheck.available
+                  ? "Central broker discovery and anonymous access checks passed."
+                  : "The broker is disabled, unreachable, or discovery is invalid. Use the scoped URL until the operator resolves this."}
+              </p>
+            )}
+          </div>
+        )}
         <div className="space-y-2 rounded-xl border border-border bg-muted/20 p-3.5">
           <label className="block space-y-1.5 text-sm font-medium">
-            <span>MCP server URL</span>
+            <span>{hosted ? "Scoped MCP URL (compatibility)" : "MCP server URL"}</span>
             <Input
               nativeInput
               aria-label="Profile MCP URL"

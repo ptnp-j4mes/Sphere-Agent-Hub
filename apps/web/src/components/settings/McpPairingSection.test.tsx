@@ -586,3 +586,43 @@ it("offers Clear pending when multiple OAuth approvals block Full Access", async
     params: { profile: "hosted" },
   });
 });
+
+it("verifies the shared Central MCP URL separately without replacing the scoped fallback", async () => {
+  const scopedUrl = "https://dev-mcp.biccorp.com/mcp/user01/" + "a".repeat(43);
+  const url = "https://dev-mcp.biccorp.com/mcp";
+  let available = false;
+  const writeText = vi.fn(async () => {});
+  vi.stubGlobal("navigator", { clipboard: { writeText } });
+  const run = vi.fn(async (_action: string, input?: Record<string, unknown>) => {
+    if (input?.operation === "native-central-mcp-check")
+      return { ok: true, data: { url, scopedUrl, available, checkedAt: new Date().toISOString() } };
+    return {
+      ok: true,
+      data: {
+        paired: true,
+        phase: "connected",
+        pending: 0,
+        host: "dev-mcp.biccorp.com",
+        mcpUrl: scopedUrl,
+        centralMcpUrl: url,
+      },
+    };
+  });
+  await act(async () => {
+    renderer = create(<McpPairingSection run={run} report={vi.fn()} />);
+  });
+  expect(button("Copy Central MCP URL").props.disabled).toBe(true);
+  await act(async () => button("Check Central MCP").props.onClick());
+  expect(button("Copy Central MCP URL").props.disabled).toBe(true);
+  available = true;
+  await act(async () => button("Check Central MCP").props.onClick());
+  expect(run).toHaveBeenCalledWith("manager", {
+    operation: "native-central-mcp-check",
+    params: {},
+  });
+  expect(button("Copy Central MCP URL").props.disabled).toBe(false);
+  await act(async () => button("Copy Central MCP URL").props.onClick());
+  expect(writeText).toHaveBeenCalledWith(url);
+  await act(async () => button("Copy MCP URL").props.onClick());
+  expect(writeText).toHaveBeenCalledWith(scopedUrl);
+});

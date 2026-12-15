@@ -285,3 +285,44 @@ NodeTest.test("hosted enrollment stays independent of the managed ngrok lifecycl
   await runtime.close();
   NodeAssert.ok(observed.includes("hosted:close"));
 });
+
+NodeTest.test(
+  "Central discovery uses only the currently enrolled Hosted device and rejects stale results",
+  async () => {
+    const host = "central.example.com",
+      scope = "/mcp/member01/" + "a".repeat(43);
+    let state = { paired: true, host, deviceId: "device-a", mcpUrl: "https://" + host + scope };
+    let observed = [],
+      mutate = false;
+    const runtime = createProfileRuntime(
+      { baseDir: "/tmp/fixture-central" },
+      {
+        createController: async (opts) => {
+          NodeAssert.equal(opts.dedicatedOnly, true);
+          return { state: () => ({ ...state }), close: async () => {} };
+        },
+        centralProbe: async (target) => {
+          observed.push(target);
+          if (mutate) state = { ...state, deviceId: "device-b" };
+          return { status: "ok", observedAt: "2026-12-15T00:00:00.000Z" };
+        },
+      },
+    );
+    try {
+      NodeAssert.equal(
+        (await runtime.diagnostics("hosted")).centralMcpUrl,
+        "https://" + host + "/mcp",
+      );
+      NodeAssert.equal((await runtime.checkCentralMcp()).available, true);
+      NodeAssert.deepEqual(observed, [host]);
+      mutate = true;
+      await NodeAssert.rejects(runtime.checkCentralMcp(), /enrollment changed/);
+      state = { ...state, mcpUrl: "https://" + host + "/member01/" + "b".repeat(43) };
+      NodeAssert.equal((await runtime.diagnostics("hosted")).centralMcpUrl, "");
+      await NodeAssert.rejects(runtime.checkCentralMcp(), /canonical/);
+      NodeAssert.deepEqual(observed, [host, host]);
+    } finally {
+      await runtime.close();
+    }
+  },
+);

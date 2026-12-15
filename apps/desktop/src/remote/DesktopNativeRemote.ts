@@ -26,6 +26,7 @@ interface NativeRemoteOptions {
     profile?: McpClientProfile,
   ) => Promise<{ readonly code: string; readonly expiresAt: string }>;
   readonly clearNativePending?: (profile?: McpClientProfile) => Promise<unknown>;
+  readonly checkCentralMcp?: () => Promise<unknown>;
   readonly isTrustedManagerRenderer?: (event: IpcMainInvokeEvent, request?: unknown) => boolean;
 }
 interface NativeRemotePanel {
@@ -42,6 +43,7 @@ interface NativeRemotePanel {
     profile?: McpClientProfile,
   ) => Promise<{ readonly code: string; readonly expiresAt: string }>;
   readonly clearPending?: (profile?: McpClientProfile) => Promise<unknown>;
+  readonly checkCentralMcp?: () => Promise<unknown>;
 }
 
 const trustedManagerRenderers = new WeakSet<WebContents>();
@@ -78,6 +80,7 @@ const connectionActions = new Set([
 const connectionOperations = new Set([
   "overview",
   "native-pairing-status",
+  "native-central-mcp-check",
   "native-pairing-open",
   "native-pairing-code",
   "native-pairing-clear",
@@ -200,6 +203,11 @@ function harness(): Promise<NativeRemotePanel> {
           const issue = (await remote()).createOAuthCode;
           if (!issue) throw Error("Native MCP pairing unavailable.");
           return issue(access, profile);
+        },
+        checkCentralMcp: async () => {
+          const check = (await remote()).checkCentralMcp;
+          if (!check) throw Error("Central MCP discovery unavailable");
+          return check();
         },
         clearNativePending: async (profile) => {
           const clear = (await remote()).clearPending;
