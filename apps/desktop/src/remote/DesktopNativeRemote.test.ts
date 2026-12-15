@@ -32,6 +32,7 @@ describe("Agent Manager desktop sender policy", () => {
     expect(isTrustedManagerRenderer(event, history("checkpoint-restore"))).toBe(false);
     for (const op of [
       "native-pairing-status",
+      "native-central-mcp-check",
       "native-pairing-open",
       "native-pairing-code",
       "native-managed-start",
@@ -74,6 +75,7 @@ describe("Connections route capability boundary", () => {
     for (const op of [
       "overview",
       "native-pairing-status",
+      "native-central-mcp-check",
       "native-pairing-open",
       "native-pairing-code",
       "native-managed-start",

@@ -39,7 +39,7 @@ function get(url) {
     req.on("error", reject);
   });
 }
-export async function probePublicMcp(host, scope = "", request = get) {
+export async function probePublicMcp(host, scope = "", request = get, requireCentral = false) {
   const urls = publicUrls(host, scope);
   const checks = [
     [
@@ -50,6 +50,7 @@ export async function probePublicMcp(host, scope = "", request = get) {
         return (
           r.status === 200 &&
           d.resource === urls.resource &&
+          (!requireCentral || d.sah_central_gateway_version === 1) &&
           JSON.stringify(d.authorization_servers) === JSON.stringify([urls.issuer])
         );
       },
@@ -101,6 +102,10 @@ export async function probePublicMcp(host, scope = "", request = get) {
     checks: results,
   };
 }
+// Only the opt-in shared broker advertises this marker. A legacy root endpoint
+// can pass ordinary OAuth discovery and must not be mistaken for Central MCP.
+export const probeCentralMcp = (host, request = get) => probePublicMcp(host, "", request, true);
+
 if (process.argv[1] && import.meta.url === NodeURL.pathToFileURL(process.argv[1]).href) {
   try {
     const [host, scope = "", ...rest] = process.argv.slice(2);

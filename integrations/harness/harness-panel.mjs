@@ -409,12 +409,22 @@ export function createHarnessPanel(options) {
               workspaceConfigured: Boolean(harnessStatus?.config?.root),
               ...(typeof state?.host === "string" ? { host: state.host } : {}),
               ...(typeof state?.mcpUrl === "string" ? { mcpUrl: state.mcpUrl } : {}),
+              ...(typeof state?.centralMcpUrl === "string"
+                ? { centralMcpUrl: state.centralMcpUrl }
+                : {}),
               ...(typeof state?.managedHost === "string" ? { managedHost: state.managedHost } : {}),
               ...(typeof state?.managedPhase === "string"
                 ? { managedPhase: state.managedPhase }
                 : {}),
             },
           };
+        }
+        if (operation === "native-central-mcp-check") {
+          if (!authorized() || !options.checkCentralMcp || Object.keys(params).length !== 0)
+            throw Error("Central MCP discovery unavailable");
+          const result = await options.checkCentralMcp();
+          if (!authorized() || disposed) throw Error("Agent Manager is no longer active");
+          return { ok: true, data: result };
         }
         if (operation === "native-pairing-open") {
           if (!options.openNativeRelay || !authorized()) throw Error("Native relay unavailable");
@@ -481,6 +491,9 @@ export function createHarnessPanel(options) {
               autoStart: state?.autoStart === true,
               ...(typeof state?.host === "string" ? { host: state.host } : {}),
               ...(typeof state?.mcpUrl === "string" ? { mcpUrl: state.mcpUrl } : {}),
+              ...(typeof state?.centralMcpUrl === "string"
+                ? { centralMcpUrl: state.centralMcpUrl }
+                : {}),
               ...(typeof state?.managedHost === "string" ? { managedHost: state.managedHost } : {}),
               ...(typeof state?.managedPhase === "string"
                 ? { managedPhase: state.managedPhase }

@@ -162,6 +162,10 @@ export function createNativePanel(options) {
       if (disposed) throw Error("Remote panel is shutting down");
       return runtime.clearPending(profile);
     },
+    checkCentralMcp: async () => {
+      if (disposed) throw Error("Remote panel is shutting down");
+      return runtime.checkCentralMcp();
+    },
     diagnostics: async (profile = "native") => {
       if (disposed)
         return { paired: false, phase: "unavailable", pending: 0, managedPhase: "stopped" };
