@@ -17,3 +17,6 @@
 !portal-telemetry.mjs
 !icons
 !icons/*
+
+!central-mcp.mjs
+!oauth-callbacks.mjs

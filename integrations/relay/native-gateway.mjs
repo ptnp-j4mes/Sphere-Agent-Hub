@@ -1,3 +1,4 @@
+import { callbackOK, isGeminiCallback, callbackProviderLabel } from "./oauth-callbacks.mjs";
 import {
   APPROVAL_VFX_MARKUP,
   APPROVAL_VFX_PARENT,
@@ -114,51 +115,7 @@ const esc = (v) =>
     /[&<>"']/g,
     (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c],
   );
-// Official Connected Apps OAuth redirects. Restrict to the documented
-// exact hosts and opaque r/a callback paths, never arbitrary googleusercontent
-// subdomains, URL normalization tricks, or redirect targets from query data.
-const geminiCallbackHosts = new Set([
-  "oauth-redirect.googleusercontent.com",
-  "oauth-redirect-sandbox.googleusercontent.com",
-  "oauth-redirect-test.googleusercontent.com",
-]);
-const isGeminiCallback = (url) => geminiCallbackHosts.has(url.host);
-const claudeCallbackHosts = new Set(["claude.ai", "claude.com"]);
-const isClaudeCallback = (url) =>
-  claudeCallbackHosts.has(url.host) && url.pathname === "/api/mcp/auth_callback";
-const callbackProviderLabel = (url) =>
-  isGeminiCallback(url) ? "Gemini / Google" : isClaudeCallback(url) ? "Claude" : "ChatGPT";
-export function callbackOK(value, response = false) {
-  // eslint-disable-next-line no-control-regex -- Reject ambiguous URL control characters.
-  if (typeof value !== "string" || value.length > 4096 || /[\\#\x00-\x20\x7f]/.test(value))
-    return false;
-  try {
-    const u = new URL(value);
-    const base = value.split("?")[0];
-    if (
-      u.protocol !== "https:" ||
-      u.username ||
-      u.password ||
-      u.hash ||
-      (!response && value.includes("?")) ||
-      base.includes("%") ||
-      base.includes("..") ||
-      base !== u.origin + u.pathname
-    )
-      return false;
-    if (u.host === "chatgpt.com")
-      return (
-        u.pathname === "/connector_platform_oauth_redirect" ||
-        /^\/connector\/oauth\/[A-Za-z0-9_-]{1,200}$/.test(u.pathname)
-      );
-    if (isClaudeCallback(u)) return true;
-    return (
-      isGeminiCallback(u) && /^\/[ra]\/[A-Za-z0-9_~.-]+(?:\/[A-Za-z0-9_~.-]+)*$/.test(u.pathname)
-    );
-  } catch {
-    return false;
-  }
-}
+export { callbackOK } from "./oauth-callbacks.mjs";
 export async function privateFolder(folder) {
   await NodeFSP.mkdir(folder, { recursive: true, mode: 0o700 });
   const st = await NodeFSP.lstat(folder);
@@ -367,8 +324,8 @@ const page = (res, title, content, status = 200, headers = {}, animationOrigin) 
 
 // A valid allowlisted callback is not sufficient: bind it to the exact
 // original authorization request, including the client-specific path.
-function matchesCallback(value, expected) {
-  return callbackOK(value, true) && value.split("?")[0] === expected;
+function matchesCallback(value, expected, allowed = callbackOK) {
+  return allowed(value, true) && value.split("?")[0] === expected;
 }
 // Limit unverified application names to visible text; directional overrides
 // and invisible format/control characters must not impersonate the provider.
@@ -440,6 +397,17 @@ export async function createNativeGateway({
           .slice(0, 32) + ".t3-mcp.invalid"
       : host;
   const backendOrigin = "https://" + backendHost;
+  // Broker callback is only accepted on dedicated canonical devices. It is
+  // an exact HTTPS address on the configured relay, never a user-supplied host.
+  // It intentionally does not qualify for automatic Full Access.
+  const brokerCallback = "https://" + host + "/oauth/mcp/central-callback";
+  const allowBroker = canonicalTenantScope(scope) && dedicatedPortalScope(scope) && !rootPublic && !gemini && !grouped;
+  const allowedCallback = (value, response = false) =>
+    callbackOK(value, response) ||
+    (allowBroker && typeof value === "string" && value.length <= 4096 &&
+      !/[\\#\x00-\x20\x7f]/.test(value) &&
+      (response ? value.split("?")[0] === brokerCallback : value === brokerCallback));
+  const providerFor = (value) => value === brokerCallback ? "SAH Central Gateway" : callbackProviderLabel(new URL(value));
 
   // The backend issues its normal origin-bound authorization codes. On a
   // tenant device the gateway translates only its own exact public resource,
@@ -453,7 +421,7 @@ export async function createNativeGateway({
     return fields;
   }
   function callback(value) {
-    if (!callbackOK(value, true)) throw Error("Invalid callback");
+    if (!allowedCallback(value, true)) throw Error("Invalid callback");
     if (!scope) return value;
     const u = new URL(value);
     if (u.searchParams.getAll("iss").length !== 1 || u.searchParams.get("iss") !== backendOrigin)
@@ -858,7 +826,7 @@ export async function createNativeGateway({
           !Array.isArray(redirects) ||
           !redirects.length ||
           redirects.length > 6 ||
-          !redirects.every((r) => callbackOK(r))
+          !redirects.every((r) => allowedCallback(r))
         )
           return json(res, 400, {
             error: "invalid_redirect_uri",
@@ -881,7 +849,7 @@ export async function createNativeGateway({
             !(ledger[refreshHash(f.refresh_token)] > Date.now() / 1000)
           )
             return json(res, 400, { error: "invalid_grant" });
-        } else if (f.grant_type !== "authorization_code" || !callbackOK(f.redirect_uri)) {
+        } else if (f.grant_type !== "authorization_code" || !allowedCallback(f.redirect_uri)) {
           return json(res, 400, { error: "invalid_request" });
         }
         const forwarded = scope
@@ -899,7 +867,7 @@ export async function createNativeGateway({
         const auth = translateResource(params(query));
         if (auth.dpop_jkt !== undefined)
           return send(res, 400, "Device proof is not supported by this relay");
-        if (!callbackOK(auth.redirect_uri))
+        if (!allowedCallback(auth.redirect_uri))
           return send(res, 400, "Only approved ChatGPT, Claude and Gemini callbacks are allowed");
         const r = await small(
           "GET",
@@ -907,7 +875,7 @@ export async function createNativeGateway({
         );
         const loc = r.headers.location ?? "";
         if (r.status !== 302 || !loc.startsWith("/connect-agent?")) {
-          if (r.status === 302 && matchesCallback(loc, auth.redirect_uri))
+          if (r.status === 302 && matchesCallback(loc, auth.redirect_uri, allowedCallback))
             return send(res, 302, "", { location: callback(loc) });
           return send(res, 400, "SAH rejected authorization");
         }
@@ -922,7 +890,7 @@ export async function createNativeGateway({
         try {
           onApproval();
         } catch {}
-        const providerLabel = callbackProviderLabel(new URL(auth.redirect_uri));
+        const providerLabel = providerFor(auth.redirect_uri);
         return page(
           res,
           "Continue on your Mac",
@@ -982,7 +950,7 @@ export async function createNativeGateway({
         "<p>Choose the access level and enter your local one-time pairing code to connect this agent.</p>" +
           "<div class='notice'><strong>Only approve a connection you started.</strong> Never paste a pairing code into a chat or external website.</div>" +
           "<dl class='details'><div><dt class='meta-label'>Callback provider</dt><dd><span class='provider-tag'><strong>" +
-          callbackProviderLabel(new URL(p.auth.redirect_uri)) +
+          providerFor(p.auth.redirect_uri) +
           "</strong></span></dd></div><div><dt class='meta-label'>Requesting application</dt><dd><strong><bdi>" +
           esc(displayClientName(p.detail.clientName)) +
           "</bdi></strong><span class='unverified'>self-declared, not verified</span></dd></div><div><dt class='meta-label'>OAuth callback</dt><dd class='address'>" +
@@ -1068,7 +1036,7 @@ export async function createNativeGateway({
       Buffer.from(JSON.stringify({ authorization: p.auth, decision })),
     );
     const d = JSON.parse(r.data);
-    if (r.status !== 200 || !matchesCallback(d.redirectTo, p.auth.redirect_uri))
+    if (r.status !== 200 || !matchesCallback(d.redirectTo, p.auth.redirect_uri, allowedCallback))
       return page(
         res,
         "Approval not completed",
@@ -1076,15 +1044,16 @@ export async function createNativeGateway({
         400,
       );
     const destination = callback(d.redirectTo);
-    if (isGeminiCallback(new URL(destination))) {
+    const brokerDestination = p.auth.redirect_uri === brokerCallback;
+    if (isGeminiCallback(new URL(destination)) || brokerDestination) {
       // Do not relax the local consent form CSP for Google's multi-hop
       // redirect. A fresh user-initiated link navigation keeps that policy.
       return page(
         res,
-        "Continue to Gemini",
+        brokerDestination ? "Continue to SAH Central Gateway" : "Continue to Gemini",
         "<p>Return to the app promptly to finish the OAuth sign-in.</p><p><a rel='noreferrer' href='" +
           esc(destination) +
-          "' class='action primary'>Continue to Gemini</a></p>",
+          "' class='action primary'>" + (brokerDestination ? "Finish central sign-in" : "Continue to Gemini") + "</a></p>",
       );
     }
     return send(res, 303, "", { location: destination });

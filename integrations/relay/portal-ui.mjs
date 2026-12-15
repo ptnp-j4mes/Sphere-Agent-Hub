@@ -113,7 +113,7 @@ const form = (path, csrf, label, style = "secondary") =>
   '" type="submit">' +
   escape(label) +
   "</button></form>";
-export function loginPage(res, status = 200, message = "") {
+export function loginPage(res, status = 200, message = "", ticket = "") {
   portalPage(
     res,
     status,
@@ -122,7 +122,9 @@ export function loginPage(res, status = 200, message = "") {
       brand +
       '<span class="pill">Access portal</span></header><div class="login-shell"><section class="login"><div class="login-top"><div><h1>Sign in</h1><p class="sub-copy">Manage your enrolled device and monitor MCP access.</p></div></div>' +
       (message ? '<p class="notice" role="alert">' + escape(message) + "</p>" : "") +
-      '<form method="post" action="/portal/login"><label for="user">Username</label><input id="user" name="user" autocomplete="username" maxlength="32" required><label for="password">Password</label><input id="password" type="password" name="password" autocomplete="current-password" maxlength="256" required><button type="submit">Sign in</button></form><footer>Account provisioning is handled by your administrator. Portal sign-in does not grant MCP access.</footer></section></div>',
+      '<form method="post" action="/portal/login">' +
+      (ticket ? '<input type="hidden" name="ticket" value="' + escape(ticket) + '">' : "") +
+      '<label for="user">Username</label><input id="user" name="user" autocomplete="username" maxlength="32" required><label for="password">Password</label><input id="password" type="password" name="password" autocomplete="current-password" maxlength="256" required><button type="submit">Sign in</button></form><footer>Account provisioning is handled by your administrator. Portal sign-in does not grant MCP access.</footer></section></div>',
   );
 }
 const metric = (label, val) =>

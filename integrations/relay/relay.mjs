@@ -34,6 +34,7 @@ import {
 import { privateState, enroll, authenticate } from "./registry.mjs";
 import { initRegistry, enrollUser, authenticateUser, userScopeExists } from "./registry-sqlite.mjs";
 import { createPortal } from "./portal-http.mjs";
+import { createCentralMcp, CENTRAL_CALLBACK } from "./central-mcp.mjs";
 import { dedicatedPortalScope, sanitizePortalSnapshot } from "./portal-telemetry.mjs";
 
 const ICONS_DIR = NodePath.join(NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)), "icons");
@@ -112,6 +113,7 @@ export async function createRelay({
   logger = log,
   multiUser = false,
   userPortal = false,
+  centralMcp = false,
   portalHost = null,
   rootScope = null,
   geminiV2Scope = null,
@@ -137,6 +139,8 @@ export async function createRelay({
     portalHost = domain(portalHost);
     if (portalHost === host) throw Error("User portal requires a separate HTTPS hostname");
   }
+  if (centralMcp && (!multiUser || !userPortal || rootScope !== null))
+    throw Error("Central MCP requires multi-user portal mode and an unassigned root endpoint");
   if (multiUser) await initRegistry(state);
   if (rootScope !== null) {
     if (!multiUser) throw Error("Hosted root requires multi-user mode");
@@ -217,8 +221,12 @@ export async function createRelay({
     }
     return promise;
   }
+  const central = centralMcp
+    ? await createCentralMcp({ state, host, portalHost, port: () => server.address().port,
+        online: (d) => deviceView(d).online })
+    : null;
   const portal = userPortal
-    ? await createPortal({ state, host, portalHost, deviceView, monitorView, trafficView })
+    ? await createPortal({ state, host, portalHost, deviceView, monitorView, trafficView, central })
     : null;
 
   let pairing = false,
@@ -441,6 +449,10 @@ export async function createRelay({
           const headers = filterHeaders(m.headers, "response");
           // Authentication responses and streamed messages are never cached.
           headers["cache-control"] = "no-store";
+          if (p.central) {
+            if (m.status === 401 || headers["www-authenticate"]) headers["www-authenticate"] = central.challenge;
+            delete headers.location;
+          }
           if (
             headers["x-t3-request-outcome"] !== undefined &&
             !["unknown", "not-dispatched"].includes(headers["x-t3-request-outcome"])
@@ -570,6 +582,15 @@ export async function createRelay({
             pairing = false;
           }
         }
+        const centralTarget = central && route(method, target) && target === "/mcp";
+        if (central && !centralTarget && (route(method, target) ||
+            (method === "GET" && target.startsWith(CENTRAL_CALLBACK + "?") && target.length <= 8192))) {
+          if (!rate("central:" + target.split("?")[0], 180))
+            return reply(res, 429, "Try again later", { "retry-after": "60" });
+          return await central.handle(req, res);
+        }
+        const centralRoute = centralTarget ? await central.resolve(req) : null;
+        if (centralTarget && !centralRoute) return central.unauthorized(res);
         // A root resource maps to precisely one administrator-selected,
         // separately enrolled device. Its old scoped route is not an alias.
         const v2Path = geminiV2Scope !== null ? versionedGeminiRoute(method, target) : null;
@@ -581,7 +602,7 @@ export async function createRelay({
           }))
           .find((r) => r.path);
         const routed =
-          shortRequest ??
+          centralRoute ?? shortRequest ??
           (v2Path
             ? { scope: geminiV2Scope, path: v2Path }
             : rootRequest
@@ -615,6 +636,7 @@ export async function createRelay({
         )
           return reply(res, 400, "Device proof is not supported by this relay");
         const a = active.get(routed.scope);
+        if (centralRoute && a && a.id !== centralRoute.deviceId) return central.unauthorized(res);
         if (userPortal && key === "/mcp" && dedicatedPortalScope(routed.scope) && a) {
           let recorded = false;
           const record = () => {
@@ -652,6 +674,7 @@ export async function createRelay({
           return reply(res, 429, "Try again later", { "retry-after": "60" });
         }
         const headers = filterHeaders(req.headers, "request");
+        if (centralRoute) headers.authorization = centralRoute.authorization;
         // Reserve before the first body read. Both pending slots and total
         // buffered uploads are bounded; unknown lengths reserve the maximum.
         const rawLength = req.headers["content-length"];
@@ -680,6 +703,7 @@ export async function createRelay({
           res,
           ws: a.ws,
           path: routed.path,
+          central: !!centralRoute,
           head: false,
           seq: 0,
           waiting: false,
@@ -696,7 +720,9 @@ export async function createRelay({
         try {
           const payload = method === "POST" ? await body(req) : Buffer.alloc(0);
           if (pending.get(id) !== p) return;
-          if (!(await stillAuthorized(a)) || res.destroyed || closing || pending.get(id) !== p) {
+          if (!(await stillAuthorized(a)) ||
+              (centralRoute && !(await central.validRoute(centralRoute))) ||
+              res.destroyed || closing || pending.get(id) !== p) {
             finish(id, "disconnected", false);
             return;
           }
@@ -818,6 +844,7 @@ export async function createRelay({
     await stop(server);
     await stop(monitor);
     await new Promise((resolve) => wss.close(resolve));
+    central?.close();
     throw error;
   }
   return {
@@ -836,6 +863,7 @@ export async function createRelay({
         await stop(server);
         await stop(monitor);
         await new Promise((resolve) => wss.close(resolve));
+        central?.close();
       })()),
   };
 }
@@ -847,6 +875,7 @@ if (process.argv[1] && import.meta.url === NodeURL.pathToFileURL(process.argv[1]
     port: Number(process.env.RELAY_PORT ?? 44080),
     multiUser: process.env.RELAY_MULTI_USER === "1",
     userPortal: process.env.RELAY_USER_PORTAL === "1",
+    centralMcp: process.env.RELAY_CENTRAL_MCP === "1",
     portalHost: process.env.RELAY_USER_PORTAL_HOST || null,
     rootScope: process.env.RELAY_ROOT_SCOPE || null,
     geminiV2Scope: process.env.RELAY_GEMINI_V2_SCOPE || null,

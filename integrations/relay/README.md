@@ -602,6 +602,82 @@ Portal roles **never** grant or cap the separately authorized MCP OAuth
 session. Set the desired MCP access ceiling and workspace grant in the
 desktop. A Member without an OAuth grant has no MCP execution permission.
 
+### Shared Central MCP Gateway (opt-in)
+
+All enrolled accounts may use the same connector URL, e.g.
+`https://dev-mcp.biccorp.com/mcp`. The hosted relay is an OAuth broker;
+it never dispatches a request based on a user name, route or device ID
+supplied by an MCP caller. The broker identifies the account in the
+separate access portal, verifies the enrolled device, and completes the
+existing local SAH OAuth approval on that device.
+
+Enable this only on an authorized hosted relay with the isolated portal:
+
+```dotenv
+RELAY_MULTI_USER=1
+RELAY_USER_PORTAL=1
+RELAY_CENTRAL_MCP=1
+RELAY_PUBLIC_HOST=dev-mcp.biccorp.com
+RELAY_USER_PORTAL_HOST=access-dev.example.com
+RELAY_ROOT_SCOPE=
+```
+
+Replace the example portal host with the configured access portal DNS/TLS
+hostname. The shared root and the old single-device root are mutually
+exclusive. Both HTTPS origins must be reachable, and the MCP ingress must
+allow the exact `/oauth/mcp/central-callback` GET path (included in the
+updated example). Do not expose local approval routes. Deploy the updated
+relay **and** update each enrolled SAH desktop before using the feature.
+Existing canonical v2 scoped routes and other named compatibility profiles
+are unchanged. Older v1 enrollments must explicitly revoke and re-enroll
+through the v2 Hosted flow; never silently migrate an existing grant.
+
+1. Provision a member/admin portal account and enroll its SAH desktop using
+   the existing single-use enrollment code. Start the hosted reverse link.
+2. Open My Access to copy the shared MCP URL. Register that URL in the client
+   with OAuth and dynamic client registration (S256 PKCE).
+3. Sign in to the access portal, confirm the displayed account and requesting
+   client, and follow the handoff link on that account's enrolled machine.
+4. In SAH Settings → Connections, create a local Read only or Supervised
+   OAuth pairing code for the pending request. Approve locally.
+5. Finish the client authorization. Each authorization produces its own
+   device-local OAuth grant and central credential family.
+
+The central broker is separate from the device's OAuth authority. Its
+opaque access/refresh credentials are distinct from scoped endpoint
+credentials. The SQLite broker registry stores only hashes of public
+credentials and AES-256-GCM encrypted device-local credentials; the
+encryption/signing master key is a service-owned 0600 file in the private
+state volume. The relay decrypts only the credential associated with the
+authenticated grant and forwards it to that exact enrolled device. The
+desktop validates its own OAuth token, workspace permissions, and MCP
+transport-session ownership as before. The broker never grants Full Access.
+The account version and exact device enrollment ID are bound to every
+grant. Password reset/change, account disable/re-provision, device revoke
+or replacement invalidate central access. Refresh credentials rotate; a
+replayed refresh invalidates the central grant family. A disconnected
+device yields an unavailable response, never a different device or a
+replayed tool invocation.
+
+Protect both `central-mcp.key` and `central-mcp.sqlite` as sensitive
+service state. Do not copy them into general logs, release artifacts or
+source control. The existing registry recovery workflow restores identities
+for re-enrollment, not live central credentials. Loss of the key or
+registry requires clients to authorize again. In-flight browser sign-ins
+are intentionally short-lived and lost on a relay restart; existing
+credential families survive a normal restart.
+
+Current scope: one enrolled device per account, multiple independent
+OAuth grants per device, and the existing local MCP session ownership.
+This is not a multi-device selector within one account, SSO, a remote
+workspace sandbox, or a replacement for Desktop Commander's separate
+product-specific pairing protocol. Use the dedicated Gemini compatibility
+profiles if a client requires their static tool catalogs; actual hosted
+ChatGPT, Gemini, and DC client interoperability must be verified before
+production rollout. Roll back by disabling `RELAY_CENTRAL_MCP` and
+returning clients to their previously scoped URLs (fresh authorization
+required for central clients).
+
 ### Pairing and monitoring
 
 1. Sign in as the member. Select Create enrollment code in My Device.

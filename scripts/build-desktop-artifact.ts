@@ -3921,6 +3921,8 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
     for (const name of [
       "protocol.mjs",
       "native-gateway.mjs",
+      "oauth-callbacks.mjs",
+      "central-mcp.mjs",
       "approval-vfx.mjs",
       "sakuga-vfx-core.js.txt",
       "LICENSE.sakuga-vfx.txt",
