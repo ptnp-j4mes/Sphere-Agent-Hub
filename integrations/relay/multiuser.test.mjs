@@ -562,3 +562,201 @@ test("v2 enrollment is negotiated, one-use and reserved profiles cannot take can
     path: "/mcp",
   });
 });
+
+// Use actual relay, native gateway and the portal. The fake backend represents
+// the existing local OAuth authority and records the exact grants it issues.
+test("central MCP brokers two independent locally approved grants, rotates and revokes without cross-routing", async (t) => {
+  const { createHash } = await import("node:crypto");
+  const { setPortalAccount, disablePortalAccount } = await import("./portal-store.mjs");
+  const portalHost = "access-multi.example.com", portalOrigin = "https://" + portalHost;
+  const password = "central-fixture-only-password";
+  const f = await fixture(t, { centralMcp: true, userPortal: true, portalHost });
+  const a = await f.enroll("user01", 2), b = await f.enroll("user02", 2);
+  await setPortalAccount(f.state, "user01", "member", password);
+  await setPortalAccount(f.state, "user02", "member", password);
+  const localTokens = new Map(), calls = [], decisions = [];
+  const callbackPath = "/oauth/mcp/central-callback";
+  const encode = (obj) => new URLSearchParams(obj).toString();
+  const sha = (v) => createHash("sha256").update(v).digest("base64url");
+  async function gateway(credential, user) {
+    const localCodes = new Map(), localRefresh = new Map(), clients = new Map();
+    const port = await f.server(async (req, res) => {
+      let raw = "";
+      for await (const chunk of req) raw += chunk;
+      const url = new URL(req.url, "https://" + req.headers.host);
+      const reply = (status, value) => {
+        res.writeHead(status, { "content-type": "application/json" });
+        res.end(JSON.stringify(value));
+      };
+      if (url.pathname === "/oauth/mcp/register") {
+        const data = JSON.parse(raw);
+        assert.deepEqual(data.redirect_uris, [origin + callbackPath]);
+        const id = secret(); clients.set(id, data);
+        return reply(201, { client_id: id });
+      }
+      if (url.pathname === "/oauth/mcp/authorize") {
+        assert.ok(clients.has(url.searchParams.get("client_id")));
+        res.writeHead(302, { location: "/connect-agent?fixture=1" });
+        return res.end();
+      }
+      if (url.pathname === "/oauth/mcp/approval")
+        return reply(200, { clientName: "Test connector", environmentHost: req.headers.host });
+      if (url.pathname === "/oauth/mcp/decision") {
+        const { authorization, decision } = JSON.parse(raw);
+        decisions.push({ user, decision });
+        assert.equal(decision._tag, "pairing-code");
+        assert.equal(decision.access, "approval-required");
+        const code = secret();
+        localCodes.set(code, authorization);
+        const dest = new URL(authorization.redirect_uri);
+        dest.searchParams.set("code", code);
+        dest.searchParams.set("state", authorization.state);
+        dest.searchParams.set("iss", url.origin);
+        return reply(200, { redirectTo: dest.href });
+      }
+      if (url.pathname === "/oauth/mcp/token") {
+        const p = Object.fromEntries(new URLSearchParams(raw));
+        const isRefresh = p.grant_type === "refresh_token";
+        const grant = isRefresh ? localRefresh.get(p.refresh_token) : localCodes.get(p.code);
+        if (!grant || grant.client_id !== p.client_id || p.resource !== url.origin + "/mcp" ||
+            (!isRefresh && sha(p.code_verifier) !== grant.code_challenge))
+          return reply(400, { error: "invalid_grant" });
+        if (isRefresh) localRefresh.delete(p.refresh_token); else localCodes.delete(p.code);
+        const token = secret(), refresh = secret();
+        localRefresh.set(refresh, grant); localTokens.set(token, user);
+        return reply(200, { token_type: "Bearer", access_token: token, refresh_token: refresh,
+          expires_in: 3600, refresh_expires_in: 7200, scope: "orchestration:read orchestration:operate" });
+      }
+      if (url.pathname === "/mcp") {
+        const token = req.headers.authorization?.slice(7);
+        if (localTokens.get(token) !== user) return reply(401, { error: "invalid_token" });
+        calls.push(user);
+        return reply(200, { user });
+      }
+      return reply(404, {});
+    });
+    const g = await createNativeGateway({ host, scope: credential.scope, folder: path.join(f.folder, user),
+      backend: async () => "http://127.0.0.1:" + port + "/" });
+    f.resources.push(() => g.close());
+    const link = await f.connect(credential, g.publicPort);
+    return { g, link };
+  }
+  const da = await gateway(a, "user01"), db = await gateway(b, "user02");
+  const req = (target, options) => call(f.relay.port, target, options);
+  const formCall = (target, data, headers = {}) => req(target, { method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded", ...headers }, body: encode(data) });
+  const invoke = (token, resource = "/mcp", extra = {}) => req(resource, { method: "POST",
+    headers: { authorization: "Bearer " + token, ...extra }, body: { jsonrpc: "2.0", id: 1, method: "tools/list" } });
+  const meta = JSON.parse((await req("/.well-known/oauth-protected-resource/mcp")).text);
+  assert.equal(meta.resource, origin + "/mcp");
+  assert.deepEqual(meta.authorization_servers, [origin]);
+  assert.equal((await req("/mcp")).headers["www-authenticate"],
+    'Bearer resource_metadata="' + origin + '/.well-known/oauth-protected-resource/mcp"');
+  assert.equal((await req("/oauth/mcp/register", { method: "POST", body: { redirect_uris: ["https://evil.example"] } })).status, 400);
+  const registration = await req("/oauth/mcp/register", { method: "POST",
+    body: { client_name: "ChatGPT fixture", redirect_uris: [callback] } });
+  assert.equal(registration.status, 201, registration.text);
+  const client = JSON.parse(registration.text).client_id;
+  const registerToken = (code, verifier) => formCall("/oauth/mcp/token", { grant_type: "authorization_code",
+    code, code_verifier: verifier, client_id: client, redirect_uri: callback, resource: origin + "/mcp" });
+  async function consent(user, device) {
+    const verifier = secret(), state = secret();
+    const auth = await req("/oauth/mcp/authorize?" + encode({ client_id: client, redirect_uri: callback,
+      response_type: "code", state, code_challenge_method: "S256", code_challenge: sha(verifier), resource: origin + "/mcp" }));
+    assert.equal(auth.status, 303, auth.text);
+    const portalUrl = new URL(auth.headers.location);
+    assert.equal(portalUrl.origin, portalOrigin);
+    const ticket = portalUrl.searchParams.get("ticket");
+    const signIn = await req(portalUrl.pathname + portalUrl.search, { headers: { host: portalHost } });
+    assert.match(signIn.text, new RegExp(ticket));
+    const login = await formCall("/portal/login", { user, password, ticket }, { host: portalHost, origin: portalOrigin });
+    assert.equal(login.status, 303, login.text);
+    const cookie = login.headers["set-cookie"][0].split(";")[0];
+    const confirm = await req(login.headers.location, { headers: { host: portalHost, cookie } });
+    assert.equal(confirm.status, 200, confirm.text);
+    const csrf = /name="csrf" value="([^"]+)"/.exec(confirm.text)[1];
+    assert.equal((await formCall("/portal/central", { csrf: "wrong", ticket }, { host: portalHost, origin: portalOrigin, cookie })).status, 403);
+    assert.equal((await formCall("/portal/central", { csrf, ticket, user: "other" }, { host: portalHost, origin: portalOrigin, cookie })).status, 403);
+    const next = await formCall("/portal/central", { csrf, ticket }, { host: portalHost, origin: portalOrigin, cookie });
+    assert.equal(next.status, 200, next.text);
+    const link = new URL(/href="(https:[^"]+)"/.exec(next.text)[1].replaceAll("&amp;", "&"));
+    const handoff = await req(link.pathname + link.search);
+    assert.equal(handoff.status, 200, handoff.text);
+    const local = new URL(/href='(http:\/\/127\.0\.0\.1:\d+\/approve\?ticket=[^']+)'/.exec(handoff.text)[1]);
+    assert.equal(local.port, String(device.g.approvalPort));
+    const approval = await fetch(local);
+    assert.equal(approval.status, 200);
+    const page = await approval.text();
+    assert.match(page, /SAH Central Gateway/);
+    assert.doesNotMatch(page, /value='full-access'/);
+    const localCsrf = /name='csrf' value='([^']+)'/.exec(page)[1];
+    const submit = await fetch(local.origin + "/approve", { method: "POST", redirect: "manual",
+      headers: { origin: local.origin, "content-type": "application/x-www-form-urlencoded" },
+      body: encode({ ticket: local.searchParams.get("ticket"), csrf: localCsrf, decision: "approve",
+        access: "approval-required", code: "fixture-pairing-code" }) });
+    assert.equal(submit.status, 200);
+    const approved = await submit.text();
+    const redirect = new URL(/href='(https:[^']+)'/.exec(approved)[1].replaceAll("&amp;", "&"));
+    assert.equal(redirect.pathname, callbackPath);
+    const broker = await req(redirect.pathname + redirect.search);
+    assert.equal(broker.status, 303, broker.text);
+    const result = new URL(broker.headers.location);
+    assert.equal(result.origin + result.pathname, callback);
+    assert.equal(result.searchParams.get("iss"), origin);
+    assert.equal(result.searchParams.get("state"), state);
+    assert.equal((await req(redirect.pathname + redirect.search)).status, 400);
+    return { code: result.searchParams.get("code"), verifier };
+  }
+  const ca = await consent("user01", da);
+  const cb = await consent("user02", db);
+  const ra = await registerToken(ca.code, ca.verifier), rb = await registerToken(cb.code, cb.verifier);
+  assert.equal(ra.status, 200, ra.text); assert.equal(rb.status, 200, rb.text);
+  assert.equal((await registerToken(ca.code, ca.verifier)).status, 400);
+  const ta = JSON.parse(ra.text), tb = JSON.parse(rb.text);
+  assert.notEqual(ta.access_token, tb.access_token);
+  assert.equal(localTokens.has(ta.access_token), false);
+  assert.equal((await invoke(ta.access_token, a.scope)).status, 401);
+  assert.equal((await invoke(tb.access_token, a.scope)).status, 401);
+  assert.equal((await invoke([...localTokens.keys()][0])).status, 401);
+  for (const [i, result] of (await Promise.all(Array.from({ length: 8 }, (_, i) =>
+    invoke(i % 2 ? ta.access_token : tb.access_token)))).entries()) {
+    assert.equal(result.status, 200, result.text);
+    assert.equal(JSON.parse(result.text).user, i % 2 ? "user01" : "user02");
+  }
+  // An offline target must never silently use another connected device.
+  da.link.close();
+  await da.link.done;
+  assert.equal((await invoke(ta.access_token)).status, 503);
+  assert.equal(JSON.parse((await invoke(tb.access_token)).text).user, "user02");
+  await f.connect(a, da.g.publicPort);
+  assert.equal(JSON.parse((await invoke(ta.access_token)).text).user, "user01");
+  const bad = await consent("user01", da);
+  assert.equal((await registerToken(bad.code, secret())).status, 400);
+  assert.equal((await registerToken(bad.code, bad.verifier)).status, 400);
+  const refresh = (token) => formCall("/oauth/mcp/token", { grant_type: "refresh_token", refresh_token: token,
+    client_id: client, resource: origin + "/mcp" });
+  const refreshed = await refresh(ta.refresh_token);
+  assert.equal(refreshed.status, 200, refreshed.text);
+  const tc = JSON.parse(refreshed.text);
+  assert.equal(JSON.parse((await invoke(tc.access_token)).text).user, "user01");
+  assert.equal((await refresh(ta.refresh_token)).status, 400);
+  assert.equal((await invoke(tc.access_token)).status, 401);
+  await disablePortalAccount(f.state, "user01");
+  assert.equal((await invoke(ta.access_token)).status, 401);
+  const disk = await fs.readFile(path.join(f.state, "central-mcp.sqlite"));
+  for (const token of [ta.access_token, ta.refresh_token, ...localTokens.keys()])
+    assert.equal(disk.includes(Buffer.from(token)), false, "plaintext credential persisted");
+  await disablePortalAccount(f.state, "user02");
+  assert.equal((await invoke(tb.access_token)).status, 401);
+  await setPortalAccount(f.state, "user02", "member", password);
+  assert.equal((await invoke(tb.access_token)).status, 401, "old account-version grant must not revive");
+  const replacement = await consent("user02", db);
+  const newGrant = JSON.parse((await registerToken(replacement.code, replacement.verifier)).text);
+  assert.equal(JSON.parse((await invoke(newGrant.access_token)).text).user, "user02");
+  await revokeUser(f.state, "user02");
+  assert.equal((await invoke(newGrant.access_token)).status, 401);
+  await f.enroll("user02", 2);
+  assert.equal((await invoke(newGrant.access_token)).status, 401, "old device grant must not revive");
+  assert.ok(calls.includes("user01") && calls.includes("user02"));
+  assert.equal(decisions.length, 4);
+});

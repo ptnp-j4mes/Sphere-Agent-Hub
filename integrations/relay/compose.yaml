@@ -3,6 +3,7 @@ services:
     build: .
     environment:
       RELAY_MULTI_USER: "${RELAY_MULTI_USER:-0}"
+      RELAY_CENTRAL_MCP: "${RELAY_CENTRAL_MCP:-0}"
       RELAY_USER_PORTAL: "${RELAY_USER_PORTAL:-0}"
       RELAY_USER_PORTAL_HOST: "${RELAY_USER_PORTAL_HOST:-}"
       RELAY_ROOT_SCOPE: "${RELAY_ROOT_SCOPE:-}"

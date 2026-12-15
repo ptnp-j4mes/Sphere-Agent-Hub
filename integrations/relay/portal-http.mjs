@@ -11,7 +11,7 @@ import {
   changePortalPassword,
 } from "./portal-store.mjs";
 import { ownRelayDevice, issueUser, revokeUser } from "./registry-sqlite.mjs";
-import { publicUrls } from "./protocol.mjs";
+import { publicUrls, canonicalTenantScope } from "./protocol.mjs";
 import { dashboard, loginPage, portalPage } from "./portal-ui.mjs";
 const baseHeaders = {
   "cache-control": "no-store",
@@ -54,6 +54,7 @@ export async function createPortal({
   deviceView,
   monitorView,
   trafficView,
+  central = null,
 }) {
   await initPortalStore(state);
   const attempts = new Map();
@@ -86,7 +87,7 @@ export async function createPortal({
             id: d.deviceId,
             createdAt: d.createdAt,
             online: !!deviceView(d)?.online,
-            mcpUrl: publicUrls(host, d.scope).resource,
+            mcpUrl: central && canonicalTenantScope(d.scope) ? "https://" + host + "/mcp" : publicUrls(host, d.scope).resource,
           }
         : null,
       monitor: same && deviceView(d)?.online ? monitor : null,
@@ -107,6 +108,37 @@ export async function createPortal({
     }
     const token = cookieToken(req.headers.cookie);
     const session = await authenticatePortal(state, token);
+    const escapeHtml = (v) => String(v).replace(/[&<>"']/g, (c) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+    const centralMatch = target?.match(/^\/portal\/central\?ticket=([A-Za-z0-9_-]{43})$/);
+    if (central && centralMatch && method === "GET") {
+      const id = centralMatch[1], request = central.ticket(id);
+      if (!request) { respond(res, 400, "Authorization expired"); return true; }
+      if (!session) { loginPage(res, 200, "Sign in to select your SAH device.", id); return true; }
+      if (session.role === "viewer") { respond(res, 403, "Viewer access cannot authorize MCP"); return true; }
+      portalPage(res, 200, "Connect SAH Central MCP",
+        '<h1>Connect SAH Central MCP</h1><p>Application (unverified): <strong>' +
+        escapeHtml(request.name) + '</strong></p><p>Account: <strong>' + escapeHtml(session.user) +
+        '</strong></p><p>Continue to the device-local approval. No workspace access is granted by this portal.</p>' +
+        '<form method="post" action="/portal/central"><input type="hidden" name="csrf" value="' +
+        escapeHtml(session.csrf) + '"><input type="hidden" name="ticket" value="' + id +
+        '"><button type="submit">Continue to my device</button></form>');
+      return true;
+    }
+    if (central && target === "/portal/central" && method === "POST") {
+      const input = await form(req);
+      if (!session || input.csrf !== session.csrf || Object.keys(input).some((k) => !["csrf","ticket"].includes(k))) {
+        respond(res, 403, "Request refused"); return true;
+      }
+      try {
+        const location = await central.begin(input.ticket, session);
+        // User-initiated navigation keeps the portal CSP and Strict cookie intact.
+        portalPage(res, 200, "Continue on your device",
+          '<h1>Continue on your device</h1><p>Approve in the browser on the enrolled SAH machine.</p>' +
+          '<a rel="noreferrer" href="' + escapeHtml(location) + '">Open local approval handoff</a>');
+      } catch { respond(res, 400, "Device unavailable or authorization expired. Start again."); }
+      return true;
+    }
     if (target === "/portal/login" && method === "GET") {
       if (session) redirect(res, "/portal");
       else loginPage(res);
@@ -114,6 +146,11 @@ export async function createPortal({
     }
     if (target === "/portal/login" && method === "POST") {
       const input = await form(req);
+      const ticket = input.ticket ?? "";
+      if (Object.keys(input).some((k) => !["user","password","ticket"].includes(k)) ||
+          (ticket && !central?.ticket(ticket))) {
+        respond(res, 400, "Invalid login request"); return true;
+      }
       if (!throttle(input.user)) {
         respond(res, 429, "Try again later", { "retry-after": "60" });
         return true;
@@ -126,11 +163,11 @@ export async function createPortal({
         inFlight--;
       }
       if (!credential) {
-        loginPage(res, 401, "Invalid username or password.");
+        loginPage(res, 401, "Invalid username or password.", ticket);
         return true;
       }
       res.setHeader("set-cookie", sessionCookie(credential));
-      redirect(res, "/portal");
+      redirect(res, ticket ? "/portal/central?ticket=" + ticket : "/portal");
       return true;
     }
     if (!session) {

@@ -152,6 +152,14 @@ export function cookieToken(header) {
     ? values[0].slice("__Host-sah_portal=".length)
     : "";
 }
+// Central OAuth grants are independent from browser sessions. Disabled accounts
+// and read-only portal viewers cannot dispatch or refresh a central grant.
+export async function centralAccountVersion(folder, user) {
+  if (!portalUser(user)) return null;
+  return use(folder, (db) => db.prepare(
+    "SELECT updated_at FROM accounts WHERE user_id=? AND enabled=1 AND role IN ('admin','member')"
+  ).get(user)?.updated_at ?? null);
+}
 export async function authenticatePortal(folder, token) {
   if (!TOKEN.test(token)) return null;
   return use(
