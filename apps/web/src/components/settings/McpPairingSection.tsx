@@ -338,8 +338,11 @@ export function McpPairingSection({ run, report }: Props) {
     setCentralCheck(null);
     setMessage("");
   };
-  const openPortal = async () => {
-    const url = `https://${status?.host || hostedDefaultHost}/`;
+  const openPortal = async (admin = false) => {
+    const relayHost = status?.host || hostedDefaultHost;
+    // Only launch a fixed path on the configured Hosted Relay.
+    if (!/^[a-z0-9.-]+$/.test(relayHost)) return;
+    const url = `https://${relayHost}/${admin ? "admin" : ""}`;
     if (!validMcpUrl(url)) return;
     try {
       await ensureLocalApi().shell.openExternal(url);
@@ -400,11 +403,15 @@ export function McpPairingSection({ run, report }: Props) {
             </label>
             <p className="text-xs text-muted-foreground">
               Sign in in your browser, generate your own enrollment code, then pair this device in
-              the local relay panel. Portal sign-in does not grant MCP or workspace access.
+              the local relay panel. Portal sign-in does not grant MCP or workspace access. User
+              Management opens the isolated browser portal and requires an Admin account.
             </p>
             <div className="flex flex-wrap gap-2">
               <Button size="sm" variant="outline" onClick={() => void openPortal()}>
                 Open Access Portal
+              </Button>
+              <Button size="sm" variant="outline" onClick={() => void openPortal(true)}>
+                User Management (Admin)
               </Button>
               <Button
                 size="sm"

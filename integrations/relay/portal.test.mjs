@@ -529,3 +529,89 @@ test("Admin manages only User/Viewer accounts with step-up, CSRF, password rotat
   for (const secret of [temp, resetTemp, password, next])
     assert.equal(JSON.stringify(directory).includes(secret), false);
 });
+
+test("User Management navigation is isolated and directory filters expose metadata to Admin only", async (t) => {
+  const f = await fixture(t, { centralMcp: true });
+  for (const [user, role] of [
+    ["operator", "admin"],
+    ["alpha", "member"],
+    ["beta", "viewer"],
+    ["offline-user", "member"],
+  ])
+    await setPortalAccount(f.state, user, role, password);
+  await disablePortalAccount(f.state, "beta");
+  const device = await f.pair("alpha", 2);
+  await f.connect(device);
+  await f.pair("offline-user", 2);
+  for (const method of ["GET", "HEAD"]) {
+    const shortcut = await request(f.port, "/admin", { hostname: host, method });
+    assert.equal(shortcut.status, 303);
+    assert.equal(shortcut.headers.location, origin + "/portal/login?view=admin");
+    assert.equal(shortcut.headers["set-cookie"], undefined);
+    assert.equal(shortcut.headers["referrer-policy"], "no-referrer");
+  }
+  assert.equal(
+    (await request(f.port, "/admin?next=https://evil.example", { hostname: host })).status,
+    404,
+  );
+  assert.equal((await request(f.port, "/admin", { hostname: host, method: "POST" })).status, 404);
+  assert.equal((await request(f.port, "/portal/admin", { hostname: host })).status, 404);
+  const screen = await request(f.port, "/portal/login?view=admin");
+  assert.match(screen.text, /name="view" value="admin"/);
+  assert.equal(
+    (
+      await post(f.port, "/portal/login", null, {
+        user: "operator",
+        password,
+        view: "https://evil.example",
+      })
+    ).status,
+    400,
+  );
+  const signedIn = await post(f.port, "/portal/login", null, {
+    user: "operator",
+    password,
+    view: "admin",
+  });
+  assert.equal(signedIn.status, 303);
+  assert.equal(signedIn.headers.location, "/portal/admin");
+  const cookie = signedIn.headers["set-cookie"][0].split(";")[0];
+  const userCookie = await login(f.port, "alpha");
+  assert.equal(
+    (await request(f.port, "/portal/admin?role=member", { cookie: userCookie })).status,
+    403,
+  );
+  assert.equal((await request(f.port, "/portal/admin?role=member")).status, 401);
+  const page = await request(f.port, "/portal/admin", { cookie });
+  assert.equal(page.status, 200);
+  assert.match(page.text, /Total accounts/);
+  assert.match(page.text, /Devices online/);
+  assert.match(page.text, /4 of 4 accounts/);
+  assert.match(page.text, /<td>alpha<\/td>[\s\S]*?Online/);
+  assert.match(page.text, /<td>offline-user<\/td>[\s\S]*?Offline/);
+  assert.doesNotMatch(page.text, new RegExp(device.key));
+  assert.ok(!page.text.includes(device.scope));
+  assert.ok(!page.text.includes(device.id));
+  const filtered = await request(f.port, "/portal/admin?q=ALP&role=member&status=enabled", {
+    cookie,
+  });
+  assert.equal(filtered.status, 200);
+  assert.match(filtered.text, /1 of 4 accounts/);
+  assert.match(filtered.text, /<td>alpha<\/td>/);
+  assert.doesNotMatch(filtered.text, /<td>offline-user<\/td>|<td>beta<\/td>/);
+  const disabled = await request(f.port, "/portal/admin?status=disabled", { cookie });
+  assert.match(disabled.text, /<td>beta<\/td>/);
+  assert.doesNotMatch(disabled.text, /<td>alpha<\/td>/);
+  const none = await request(f.port, "/portal/admin?q=absent", { cookie });
+  assert.match(none.text, /No matching accounts/);
+  for (const query of [
+    "q=%3Cscript%3E",
+    "role=owner",
+    "status=bad",
+    "role=member&role=admin",
+    "next=https://evil.example",
+  ])
+    assert.equal((await request(f.port, "/portal/admin?" + query, { cookie })).status, 400);
+  const off = await fixture(t, { userPortal: false, centralMcp: false });
+  assert.equal((await request(off.port, "/admin", { hostname: host })).status, 404);
+});
